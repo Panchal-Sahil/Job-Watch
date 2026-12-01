@@ -10,6 +10,7 @@ below is the property that pins it.
 
 import os
 import sys
+import threading
 import unittest
 from unittest import mock
 
@@ -390,6 +391,31 @@ class TestRun(unittest.TestCase):
         self.assertEqual(sorted(c[0] for c in calls), [1, 2, 3])
         self.assertEqual({c[2] for c in calls}, set("ABC"))
         self.assertTrue(all(c[1] == 3 for c in calls))
+
+    def test_interrupt_drops_the_queue_and_does_not_wait(self):
+        release, worker_done = threading.Event(), threading.Event()
+        fetched = []
+
+        def fetch(board):
+            fetched.append(board["name"])
+            if len(fetched) == 2:  # in flight when the interrupt lands
+                release.wait(timeout=5)
+                worker_done.set()
+            return board["name"], [], None
+
+        def interrupt(*_):
+            raise KeyboardInterrupt
+
+        boards = [{"name": n, "type": "greenhouse", "url": "https://x"} for n in "ABCDE"]
+        # Only one worker, so anything past the second board can only come off the queue.
+        with self.assertRaises(KeyboardInterrupt):
+            jobwatch.run(boards, fetch, set(), FILTERS, workers=1, on_board=interrupt)
+        self.assertFalse(worker_done.is_set(), "run() waited for the in-flight fetch")
+        release.set()
+        for t in threading.enumerate():
+            if t.name.startswith("jobwatch"):
+                t.join(timeout=5)
+        self.assertLessEqual(len(fetched), 2)
 
 
 class TestReportLines(unittest.TestCase):

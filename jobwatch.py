@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 from adapters import common
 from adapters import ADAPTERS
 from adapters import workday as workday_mod
+from runtime import run_cli, write_atomic
 
 HERE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE / "config.json"
@@ -201,13 +202,19 @@ def run(boards, fetch, seen, filters, *, workers, raw=False, on_board=None):
         return fetch(board), time.monotonic() - start
 
     results = []
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    # Not `with`: its exit waits for every queued board, which would swallow a Ctrl+C.
+    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="jobwatch")
+    try:
         futures = [pool.submit(timed, b) for b in _schedule(boards)]
         for done, fut in enumerate(as_completed(futures), 1):
             (name, jobs, error), elapsed = fut.result()
             results.append((name, jobs, error))
             if on_board:
                 on_board(done, len(futures), name, elapsed, jobs, error)
+    except BaseException:
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    pool.shutdown()
 
     # Diff + filter sequentially — keeps `seen` mutation single-threaded.
     seen_after, shown, new_jobs, failed = set(seen), set(), [], []
@@ -305,8 +312,8 @@ def main():
     out_path.write_text("\n".join(lines) + "\n")
     print(f"  Saved to {out_path.relative_to(HERE)}")
 
-    SEEN_PATH.write_text(json.dumps(sorted(result.seen), indent=0))
+    write_atomic(SEEN_PATH, json.dumps(sorted(result.seen), indent=0))
 
 
 if __name__ == "__main__":
-    main()
+    run_cli(main)
