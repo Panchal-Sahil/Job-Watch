@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from adapters import ADAPTERS
+from runtime import write_atomic
 
 HERE = Path(__file__).resolve().parent.parent
 CONFIG_PATH = HERE / "config.json"
@@ -36,7 +37,7 @@ def _append_to_config(entry):
         prev = text.rfind("}", 0, marker)
         new = text[:prev + 1] + ",\n" + block + text[prev + 1:]
         json.loads(new)
-        CONFIG_PATH.write_text(new)
+        write_atomic(CONFIG_PATH, new)
         return "(end, fallback)", sum(b.get("type") == new_type for b in boards) + 1
 
     same = [i for i, b in enumerate(boards) if b.get("type") == new_type]
@@ -55,7 +56,7 @@ def _append_to_config(entry):
         label = f"(new '{new_type}' group)"
 
     json.loads(new)
-    CONFIG_PATH.write_text(new)
+    write_atomic(CONFIG_PATH, new)
     return label, len(same) + 1
 
 

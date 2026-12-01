@@ -74,6 +74,9 @@ How to read it:
 
 **Run it as often as you like.** Each run only surfaces what's new.
 
+**Ctrl+C stops it immediately.** Results fetched so far are dropped and `seen.json` is left
+as it was, so your next run still shows everything the interrupted one would have.
+
 ### About `seen.json`
 This file is jobwatch's memory of every job it has already shown you. You normally never
 touch it. Two useful tricks:
@@ -333,6 +336,7 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
 ```
 jobwatch.py         The main program — run this to check for jobs.
 probe.py            Thin launcher for the probe tool (python3 probe.py ...).
+runtime.py          Ctrl+C handling and safe file writes, shared by both.
 config.json         YOUR data: the list of boards + your filters. Edit this.
 seen.json           jobwatch's memory of jobs already shown (auto-managed, deletable).
 

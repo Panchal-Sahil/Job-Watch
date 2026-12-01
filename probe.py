@@ -7,6 +7,7 @@
 """
 
 from probe.cli import main
+from runtime import run_cli
 
 if __name__ == "__main__":
-    main()
+    run_cli(main)

@@ -19,6 +19,7 @@ probe-list.md
 # Config backups
 *.bak
 *.bak2
+*.tmp
 
 # Local-only files (kept on disk, not tracked)
 CLAUDE.md
