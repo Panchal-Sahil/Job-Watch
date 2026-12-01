@@ -12,6 +12,7 @@ seen.json
 *.out
 output/
 baseline.timing
+*.log
 
 # probe.py scratch input list
 probe-list.md
@@ -26,3 +27,4 @@ CLAUDE.md
 .python-version
 .vscode
 *.txt
+docs/agents/
