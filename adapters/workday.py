@@ -211,7 +211,8 @@ def _fetch_capped(pool, endpoint, root):
                            for off in range(_PAGE_LIMIT, total, _PAGE_LIMIT)]))
     unique = {}
     for p in (p for postings in pages for p in postings):
-        unique.setdefault(p.get("externalPath") or id(p), p)
+        key = p.get("externalPath") or (p.get("title"), tuple(p.get("bulletFields") or ()))
+        unique.setdefault(key, p)
     return [list(unique.values())]
 
 

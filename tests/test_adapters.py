@@ -1088,6 +1088,21 @@ class TestWorkdayCap(AdapterTestCase):
         details = [c[1] for c in fake.calls if c[0] == "GET"]
         self.assertEqual(len(details), len(set(details)))
 
+    def test_posting_without_a_path_comes_back_once(self):
+        """Some Accenture postings have no `externalPath`; keyed on nothing, they
+        came back once per slice that held them (live: one req id six times)."""
+        postings = [(i, {"jobFamilyGroup": ["eng" if i % 2 else "ops"]}) for i in range(2500)]
+        route = self._server(postings)
+
+        def pathless(url, **kw):
+            resp = route(url, **kw)
+            for p in resp.json()["jobPostings"]:
+                del p["externalPath"]
+            return resp
+
+        jobs, _ = self._fetch(pathless)
+        self._assert_all_once(jobs, 2500)
+
     def test_slice_no_facet_can_narrow_is_read_to_the_cap(self):
         """Every posting is full time, so no split helps: read what the cap
         allows instead of failing the board or re-reading page 0 past it."""
