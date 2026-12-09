@@ -209,52 +209,104 @@ def fetch_successfactors(board):
     return _fetch_classic(parsed, company)
 
 
+# Classic RMK breaks sort ties per startrow window, so overlapping windows disagree
+# and one offset pass repeats some jobs and skips others, whatever the sort column.
+# Each pass pages under another order until every job the search page declares has
+# been seen. Past its end the tile search wraps to page 0 instead of answering
+# empty, so a pass stops at that total, never "when the page is empty".
+_CLASSIC_SORTS = (("referencedate", "desc"), ("referencedate", "asc"),
+                  ("sort_title", "asc"), ("sort_location", "asc"))
+_PAGINATION_LABEL = re.compile(r'class="paginationLabel"[^>]*>(.*?)</span>', re.S)
+_TILE = re.compile(r'<li class="job-tile.*?</li>', re.S)
+_TILE_FIELDS = re.compile(
+    r'<li class="job-tile job-id-(\d+).*?data-url="([^"]+)".*?'
+    r'section-title title"[^>]*>(.*?)</span>', re.S)
+_TILE_LOCATION = re.compile(r'class="[^"]*job-location[^"]*"[^>]*>(.*?)</span>', re.S)
+
+
+def _declared_total(page_html):
+    """Jobs the search page declares ("Results 1 – 25 of 1,348"), or None when it
+    has no pagination label, which is how an empty search renders."""
+    label = _PAGINATION_LABEL.search(page_html)
+    counts = re.findall(r"<b>([^<]*)</b>", label.group(1)) if label else []
+    digits = re.sub(r"\D", "", counts[-1]) if counts else ""
+    return int(digits) if digits else None
+
+
+def _parse_tile(tile, netloc, company):
+    m = _TILE_FIELDS.search(tile)
+    if not m:
+        return None
+    jid, data_url, title = m.group(1), m.group(2), m.group(3)
+    ml = _TILE_LOCATION.search(tile)
+    if ml:
+        location = re.sub(r"<[^>]+>|\s+", " ", ml.group(1)).strip()
+    else:  # TELUS-style: recover City+PROV from slug
+        parts = unquote(data_url).split("/job/")[-1].rsplit("/", 2)[0].split("-")
+        city = parts[0] if parts else ""
+        prov = next((p for p in reversed(parts) if p in CA_PROV), "")
+        location = f"{city}, {prov}" if prov else city
+    return {
+        "id": f"sf:{netloc}:{jid}",
+        "title": html.unescape(re.sub(r"<[^>]+>|\s+", " ", title)).strip(),
+        "location": html.unescape(location).strip(),
+        "posted": "",
+        "url": f"https://{netloc}{data_url}",
+        "company": company,
+    }
+
+
 def _fetch_classic(parsed, company):
-    """Classic RMK tile endpoint."""
+    """Classic RMK tile endpoint, paged against the total its search page declares."""
     path = re.sub(r"/(search|searchjobs|SearchJobs)/?$", "/tile-search-results/",
                   parsed.path, flags=re.I)
     if "tile-search-results" not in path:
         path = path.rstrip("/") + "/tile-search-results/"
-    base = f"https://{parsed.netloc}{path}"
-    query = parsed.query
+    netloc, query = parsed.netloc, parsed.query
+    base = f"https://{netloc}{path}"
+    search_url = f"https://{netloc}{re.sub(r'tile-search-results/?$', 'search/', path)}"
     ua = {"User-Agent": BROWSER_UA}
 
-    tile_re = re.compile(
-        r'<li class="job-tile job-id-(\d+).*?data-url="([^"]+)".*?'
-        r'section-title title"[^>]*>(.*?)</span>', re.S)
-    loc_re = re.compile(r'class="[^"]*job-location[^"]*"[^>]*>(.*?)</span>', re.S)
-
-    jobs, startrow = [], 0
-    while True:
-        sep = "&" if query else ""
-        r = HTTP.get(f"{base}?{query}{sep}startrow={startrow}", headers=ua, timeout=TIMEOUT)
+    def get(url):
+        r = HTTP.get(url, headers=ua, timeout=TIMEOUT)
         r.raise_for_status()
-        tiles = re.findall(r"<li class=\"job-tile.*?</li>", r.text, re.S)
-        if not tiles:
-            break
-        for t in tiles:
-            m = tile_re.search(t)
-            if not m:
-                continue
-            jid, data_url, title = m.group(1), m.group(2), m.group(3)
-            ml = loc_re.search(t)
-            if ml:
-                location = re.sub(r"<[^>]+>|\s+", " ", ml.group(1)).strip()
-            else:  # TELUS-style: recover City+PROV from slug
-                parts = unquote(data_url).split("/job/")[-1].rsplit("/", 2)[0].split("-")
-                city = parts[0] if parts else ""
-                prov = next((p for p in reversed(parts) if p in CA_PROV), "")
-                location = f"{city}, {prov}" if prov else city
-            jobs.append({
-                "id": f"sf:{parsed.netloc}:{jid}",
-                "title": html.unescape(re.sub(r"<[^>]+>|\s+", " ", title)).strip(),
-                "location": html.unescape(location).strip(),
-                "posted": "",
-                "url": f"https://{parsed.netloc}{data_url}",
-                "company": company,
-            })
-        startrow += len(tiles)
-        if len(tiles) < 10 or startrow > 2000:
-            break
-        polite_sleep(0.3)
-    return jobs
+        return r.text
+
+    def declared():
+        return _declared_total(get(f"{search_url}?{query}" if query else search_url))
+
+    def tiles(sort, direction, startrow):
+        params = "&".join(p for p in (query, f"sortColumn={sort}",
+                                      f"sortDirection={direction}",
+                                      f"startrow={startrow}") if p)
+        return _TILE.findall(get(f"{base}?{params}"))
+
+    jobs = {}
+
+    def collect(page):
+        for tile in page:
+            job = _parse_tile(tile, netloc, company)
+            if job and job["id"] not in jobs:
+                jobs[job["id"]] = job
+
+    total = declared()
+    if total is None:
+        if tiles(*_CLASSIC_SORTS[0], 0):
+            raise RuntimeError(f"SuccessFactors {netloc}: search page declares no total")
+        return []
+    for sort, direction in _CLASSIC_SORTS:
+        startrow = 0
+        while startrow < total:
+            page = tiles(sort, direction, startrow)
+            if not page:
+                break
+            collect(page)
+            startrow += len(page)
+            polite_sleep(0.3)
+        if len(jobs) >= total:
+            return list(jobs.values())
+        total = declared() or 0  # the board can change mid-fetch, even empty out
+        if len(jobs) >= total:
+            return list(jobs.values())
+    raise RuntimeError(f"SuccessFactors {netloc}: {len(jobs)} of {total} jobs "
+                       f"after {len(_CLASSIC_SORTS)} sort orders")
