@@ -73,6 +73,10 @@ A board's own `"query"` takes precedence; leave it unset to use the default.
   a `"name"` — the host can't supply one. Fetches the whole board from the
   public staffing API. If the URL is a company page that links to ADP, pin
   `"cid"` (and optionally `"ccId"`, `"lang"`) as board fields; probe does this.
+- **BambooHR**: fetches the whole board from the public `/careers/list` JSON.
+  Remote postings have no office address. Their location comes from the region
+  BambooHR lists for the role instead, with a `(Remote)` suffix
+  (e.g. `Toronto, Ontario, Canada (Remote)`).
 
 Phenom, SuccessFactors, Eightfold, the iCIMS careers-home SPA, JazzHR, Jobvite,
 Avature, Yello, and ZohoRecruit scrape HTML or search by keyword. A site
