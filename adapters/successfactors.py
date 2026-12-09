@@ -16,9 +16,31 @@ _MODERN_LOC_KEYS = ("jobLocationShort", "displayLocation", "location", "city",
                     "mfield1", "mfield2", "mfield3")
 _LOC_LIKE = re.compile(r"[A-Za-z].*,\s*[A-Z]{2}\b")
 
+# The page declares its own result-card fields; some sites keep location only in
+# custom ones (HCL: custprimecity + custCountryRegion), which no fixed key list covers.
+_CARD_FIELD = re.compile(r"jobResultsCardFields\.push\(\s*\{(.*?)\}\s*\)", re.S)
+_CARD_LOC_RANK = (("city", 0), ("locat", 0), ("country", 2),
+                  ("state", 1), ("province", 1), ("region", 1))
 
-def _modern_location(resp):
-    """Best-effort location from a modern-API job. Strips embedded HTML."""
+
+def _card_location_keys(page_html):
+    """Location-like card fields declared on the page, city before country."""
+    ranked = []
+    for block in _CARD_FIELD.findall(page_html):
+        fid = re.search(r'fieldId:\s*"([^"]+)"', block)
+        label = re.search(r'label:\s*"([^"]*)"', block)
+        if not fid:
+            continue
+        text = f"{fid.group(1)} {label.group(1) if label else ''}".lower()
+        rank = next((r for word, r in _CARD_LOC_RANK if word in text), None)
+        if rank is not None:
+            ranked.append((rank, fid.group(1)))
+    return [fid for _, fid in sorted(ranked, key=lambda x: x[0])]
+
+
+def _modern_location(resp, card_keys=()):
+    """Best-effort location from a modern-API job. Strips embedded HTML.
+    `card_keys` (from _card_location_keys) are the last resort."""
     def clean(val):
         vals = val if isinstance(val, list) else [val]
         out = []
@@ -39,7 +61,8 @@ def _modern_location(resp):
             vals = clean(val)
             if vals and any(_LOC_LIKE.search(v) for v in vals):
                 return "; ".join(vals)
-    return ""
+    vals = [v for key in card_keys if resp.get(key) for v in clean(resp[key])]
+    return ", ".join(dict.fromkeys(vals))
 
 
 def _detect_locale(html):
@@ -57,6 +80,7 @@ def _fetch_modern(url, netloc, company):
     except requests.RequestException:
         return None
     locale = _detect_locale(resp.text)
+    card_keys = _card_location_keys(resp.text)
     api = f"https://{netloc}/services/recruiting/v1/jobs"
     jobs, seen, page = [], set(), 0
     while page < 200:
@@ -94,7 +118,7 @@ def _fetch_modern(url, netloc, company):
             jobs.append({
                 "id": f"sf:{netloc}:{jid}",
                 "title": html.unescape(title),
-                "location": _modern_location(resp),
+                "location": _modern_location(resp, card_keys),
                 "posted": resp.get("unifiedStandardStart", "") or "",
                 "url": f"https://{netloc}/job/{quote(str(url_title))}/{jid}-{locale}",
                 "company": company,

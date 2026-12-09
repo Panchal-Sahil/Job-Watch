@@ -17,8 +17,9 @@ Shipped:
 
 **The floor is Workday.** A Workday-only run takes ~305s: wd5 and wd1 each need ~3000
 pages at 8 page threads per pod. With 12 or 16 page threads, wd3 returned 105–162 HTTP
-429s, including detail lookups that quietly fall back to "N Locations". Keep
-`_PAGE_WORKERS = 8`. Server-side country facets were rejected: HR mis-tags countries.
+429s, including detail lookups that quietly fell back to "N Locations" (detail lookups
+now retry like page fetches, but a lookup that exhausts its retries still falls back).
+Keep `_PAGE_WORKERS = 8`. Server-side country facets were rejected: HR mis-tags countries.
 Raising `max_workers` can't beat the pod floor.
 
 Not done:

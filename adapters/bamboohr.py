@@ -5,6 +5,18 @@ from urllib.parse import urlparse
 from adapters.common import BROWSER_UA, HTTP, TIMEOUT
 
 
+def _ats_location(p):
+    """Fallback for postings with no office `location`: BambooHR puts the
+    region of a remote posting (locationType "1") in `atsLocation` instead."""
+    ats = p.get("atsLocation") or {}
+    parts = (ats.get("city"), ats.get("state") or ats.get("province"),
+             ats.get("country"))
+    location = ", ".join(x for x in parts if x)
+    if location and (p.get("isRemote") or p.get("locationType") == "1"):
+        location += " (Remote)"
+    return location
+
+
 def fetch_bamboohr(board):
     """BambooHR public careers API.
     URL like https://<sub>.bamboohr.com/careers -> uses that host."""
@@ -19,6 +31,8 @@ def fetch_bamboohr(board):
     for p in r.json().get("result", []):
         loc = p.get("location") or {}
         location = ", ".join(x for x in (loc.get("city"), loc.get("state")) if x)
+        if not location:
+            location = _ats_location(p)
         jid = p.get("id")
         jobs.append({
             "id": f"bamboo:{sub}:{jid}",

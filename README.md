@@ -57,6 +57,9 @@ A board's own `"query"` takes precedence; leave it unset to use the default.
 - **SuccessFactors**: hits `tile-search-results` and keeps the board URL's
   query string intact. Put the company's Canada/student facet params in the URL
   and they apply server-side.
+  On the newer Career Site Builder sites, if no standard location field is
+  filled, locations come from the fields the page itself shows on result cards
+  (e.g. a custom "Primary City" and "Country/Region").
 
 - **Oracle HCM**: uses the Candidate Experience REST API (clean JSON).
   Vanity domains (e.g. `jobs.nokia.com`) proxy only the UI, not the API. For
@@ -70,6 +73,13 @@ A board's own `"query"` takes precedence; leave it unset to use the default.
   a `"name"` — the host can't supply one. Fetches the whole board from the
   public staffing API. If the URL is a company page that links to ADP, pin
   `"cid"` (and optionally `"ccId"`, `"lang"`) as board fields; probe does this.
+- **BambooHR**: fetches the whole board from the public `/careers/list` JSON.
+  Remote postings have no office address. Their location comes from the region
+  BambooHR lists for the role instead, with a `(Remote)` suffix
+  (e.g. `Toronto, Ontario, Canada (Remote)`).
+- **Yello**: search results carry no location, so it's read from each job's own
+  page (`CAN-Waterloo`, or comma-joined offices), one request per job. Only jobs
+  whose title could pass `filters` are looked up; the rest stay blank.
 
 Phenom, SuccessFactors, Eightfold, the iCIMS careers-home SPA, JazzHR, Jobvite,
 Avature, Yello, and ZohoRecruit scrape HTML or search by keyword. A site
@@ -87,6 +97,15 @@ python3 jobwatch.py --board Akamai           # only boards matching "Akamai" (na
 python3 jobwatch.py --type oracle            # only Oracle boards
 python3 jobwatch.py --board Palo --type radancy  # combine both
 python3 jobwatch.py --board Akamai --raw     # skip filtering, show every job (seen.json untouched)
+```
+
+To check an adapter change didn't move other boards, snapshot each board's per-job
+locations before and after, then diff (read-only; `--type`/`--board` select as above):
+
+```bash
+python3 snapshot.py --type successfactors -o before.json   # ...change the adapter...
+python3 snapshot.py --type successfactors -o after.json
+python3 snapshot.py --diff before.json after.json         # per-board counts, ids, location changes
 ```
 
 ## Identifying a board's ATS (`probe.py`)
@@ -144,6 +163,12 @@ Open the company's careers page. If the URL looks like
 
 The adapter derives the API endpoint from the URL. If a board returns nothing,
 pass the site slug with `"site": "..."`.
+
+When a Workday posting lists a placeholder like "3 Locations", or no location at
+all (some tenants omit it from the list view), the adapter fetches that job's
+detail page for the real locations. It does this only for titles that can pass
+your filters. Blank locations are always looked up; the "N Locations" lookup
+needs `"resolve_multi_location": true` at the top level of `config.json`.
 
 ## Filters
 

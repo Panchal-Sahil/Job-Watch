@@ -3,6 +3,9 @@
 URL pattern: https://<subdomain>.yello.co/job_boards/<board_id>
 Search API:  GET /job_boards/<board_id>/search?query=&filters=[]&page_number=N
 Returns JSON with an HTML fragment, count_on_page, and more_requisitions flag.
+The fragment carries no location at all; only the job's own page names it, as a
+<span> after the req-id <span> under the <h1> title (EY Global: "CAN-Waterloo",
+or several comma-joined offices).
 """
 
 import re
@@ -19,7 +22,13 @@ _JOB_RE = re.compile(
     re.S,
 )
 
+# The spans under the job page's <h1>: the req id, then the location.
+_DETAIL_SPANS = re.compile(r'details-top__title.*?</h1>(.*?)</div>', re.S)
+_SPAN = re.compile(r"<span[^>]*>([^<]*)</span>")
+
 _HEADERS = {**HEADERS, "Accept": "application/json"}
+# The job page is content-negotiated: a JSON Accept (HEADERS' default) gets `{}`.
+_PAGE_HEADERS = {"User-Agent": HEADERS["User-Agent"], "Accept": "text/html"}
 
 
 def _parse_board_url(url):
@@ -30,12 +39,31 @@ def _parse_board_url(url):
     return origin, board_id
 
 
+def _job_page_location(url, req_id):
+    """Location from the job's own page. A failed fetch just leaves it blank
+    rather than sinking the board."""
+    try:
+        r = HTTP.get(url, headers=_PAGE_HEADERS, timeout=TIMEOUT)
+    except OSError:  # requests.RequestException is an OSError
+        return ""
+    if not r.ok:
+        return ""
+    m = _DETAIL_SPANS.search(r.text)
+    if not m:
+        return ""
+    for span in _SPAN.findall(m.group(1)):
+        text = unescape(span).strip()
+        if text and text != req_id:
+            return text
+    return ""
+
+
 def fetch_yello(board):
     origin, board_id = _parse_board_url(board["url"])
     company = board.get("name", board_id)
     search_url = f"{origin}/job_boards/{board_id}/search"
 
-    jobs = []
+    found = []  # (job, req_id): the detail page lists the req id before the location
     page = 1
     while True:
         resp = HTTP.get(
@@ -49,18 +77,24 @@ def fetch_yello(board):
 
         for slug, raw_title, req_id, posted in _JOB_RE.findall(data.get("html", "")):
             title = unescape(raw_title).strip()
-            jobs.append({
+            found.append(({
                 "id": f"yello:{board_id}:{req_id}",
                 "title": title,
                 "location": "",
                 "posted": posted.strip(),
                 "url": f"{origin}/jobs/{slug}?job_board_id={board_id}",
                 "company": company,
-            })
+            }, req_id))
 
         if not data.get("more_requisitions") or data.get("count_on_page", 0) == 0:
             break
         page += 1
         polite_sleep(1)
 
-    return jobs
+    # One request per job, so ask the advisory title_ok hint first.
+    title_ok = board.get("title_ok") or (lambda _t: True)
+    for job, req_id in found:
+        if not job["location"] and title_ok(job["title"]):
+            job["location"] = _job_page_location(job["url"], req_id)
+            polite_sleep(0.5)
+    return [job for job, _ in found]

@@ -228,6 +228,72 @@ class TestBambooHR(AdapterTestCase):
         self.assertEqual(jobs[0]["location"], "Ottawa, ON")
         self.assertEqual(jobs[1]["location"], "Remote")  # empty location, isRemote
 
+    def test_remote_posting_reads_ats_location(self):
+        # Plurilock / Intercept (2026-12): remote postings (locationType "1")
+        # leave the office `location` null and put the region in `atsLocation`.
+        payload = {"result": [
+            {"id": "48", "jobOpeningName": "Product Co-op",
+             "location": {"city": None, "state": None},
+             "atsLocation": {"country": "Canada", "state": "Ontario",
+                             "province": None, "city": "Toronto"},
+             "isRemote": None, "locationType": "1"},
+        ]}
+        jobs, _ = self.run_adapter(
+            bamboohr, bamboohr.fetch_bamboohr,
+            {"url": "https://acme.bamboohr.com/careers"},
+            [("GET", "acme.bamboohr.com/careers/list", jresp(payload=payload))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"], "Toronto, Ontario, Canada (Remote)")
+
+    def test_ats_location_province_variant(self):
+        # Plurilock 107: the region is in `province`, `state` is null.
+        payload = {"result": [
+            {"id": "107", "jobOpeningName": "General Accountant",
+             "location": {"city": None, "state": None},
+             "atsLocation": {"country": "Philippines", "state": None,
+                             "province": "Manila", "city": "Tondo"},
+             "isRemote": None, "locationType": "1"},
+        ]}
+        jobs, _ = self.run_adapter(
+            bamboohr, bamboohr.fetch_bamboohr,
+            {"url": "https://acme.bamboohr.com/careers"},
+            [("GET", "acme.bamboohr.com/careers/list", jresp(payload=payload))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"], "Tondo, Manila, Philippines (Remote)")
+
+    def test_office_location_wins_over_ats_location(self):
+        # Birdseye 182 fills both; atsLocation is only a fallback.
+        payload = {"result": [
+            {"id": "182", "jobOpeningName": "Security Monitoring Agent",
+             "location": {"city": "Belgrade", "state": "New Belgrade"},
+             "atsLocation": {"country": "Serbia", "state": None,
+                             "province": "New Belgrade", "city": "Belgrade"},
+             "isRemote": None, "locationType": "0"},
+        ]}
+        jobs, _ = self.run_adapter(
+            bamboohr, bamboohr.fetch_bamboohr,
+            {"url": "https://acme.bamboohr.com/careers"},
+            [("GET", "acme.bamboohr.com/careers/list", jresp(payload=payload))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"], "Belgrade, New Belgrade")
+
+    def test_ats_location_remote_suffix_follows_remote_flags(self):
+        # The suffix comes from locationType "1" or isRemote, not from atsLocation.
+        ats = {"country": "Canada", "state": "Ontario", "province": None, "city": "Ottawa"}
+        payload = {"result": [
+            {"id": "1", "jobOpeningName": "A", "location": {}, "atsLocation": ats,
+             "isRemote": None, "locationType": "0"},
+            {"id": "2", "jobOpeningName": "B", "location": {}, "atsLocation": ats,
+             "isRemote": True, "locationType": "0"},
+        ]}
+        jobs, _ = self.run_adapter(
+            bamboohr, bamboohr.fetch_bamboohr,
+            {"url": "https://acme.bamboohr.com/careers"},
+            [("GET", "acme.bamboohr.com/careers/list", jresp(payload=payload))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"], "Ottawa, Ontario, Canada")
+        self.assertEqual(jobs[1]["location"], "Ottawa, Ontario, Canada (Remote)")
+
 
 class TestRippling(AdapterTestCase):
     def test_normalizes(self):
@@ -679,6 +745,65 @@ class TestWorkday(AdapterTestCase):
         self.assertEqual(jobs[0]["location"], "Toronto, Montreal, Vancouver")
         self.assertEqual(len([c for c in fake.calls if c[0] == "GET"]), 1)
 
+    def _blank_loc_rules(self, *detail):
+        """Parsons/Thomson Reuters/Accenture list view: no `locationsText` key at all,
+        the location only appears as an unlabelled bullet. `detail` are the detail
+        endpoint's successive responses."""
+        posting = {"title": "Software Engineer Co-Op", "externalPath": "/job/0",
+                   "bulletFields": ["US - VA, Centreville", "R189183"]}
+        list_payload = {"total": 1, "jobPostings": [posting]}
+        detail = list(detail) or [jresp(payload={"jobPostingInfo": {
+            "location": "Toronto", "additionalLocations": ["Montreal"]}})]
+        return [("POST", "/wday/cxs/acme/External_Careers/jobs", jresp(payload=list_payload)),
+                ("GET", "/wday/cxs/acme/External_Careers/job/0", lambda u, **kw: detail.pop(0))]
+
+    def test_blank_location_resolved_from_detail(self):
+        """A tenant whose list view omits `locationsText` left every job blank, and
+        `matches()` drops a blank location, so the whole board was silently lost. The
+        detail endpoint is authoritative; resolve from it even with the multi-location
+        knob off, since a blank (unlike "3 Locations") can never match."""
+        jobs, fake = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            self._blank_loc_rules())
+        self.assertEqual(jobs[0]["location"], "Toronto, Montreal")
+        self.assertEqual(len([c for c in fake.calls if c[0] == "GET"]), 1)
+
+    def test_blank_location_title_prefilter_skips_detail_fetch(self):
+        """Every job on such a board is blank, so the title hint is what keeps this
+        to a handful of requests instead of one per posting."""
+        jobs, fake = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers",
+             "title_ok": lambda t: False},
+            self._blank_loc_rules())
+        self.assertEqual(jobs[0]["location"], "")
+        self.assertEqual([c for c in fake.calls if c[0] == "GET"], [])
+
+    def test_detail_lookup_retries_429(self):
+        """Detail lookups share the pod's rate limit; a 429 used to fall back to the
+        placeholder (or blank) silently, re-creating the very loss being fixed."""
+        jobs, fake = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            self._blank_loc_rules(
+                jresp(status=429),
+                jresp(payload={"jobPostingInfo": {"location": "Toronto"}})))
+        self.assertEqual(jobs[0]["location"], "Toronto")
+        self.assertEqual(len([c for c in fake.calls if c[0] == "GET"]), 2)
+
+    def test_failed_detail_lookup_keeps_the_job(self):
+        """A detail endpoint that never recovers costs that job its location, not
+        the board: the job is still returned, blank, after the retries run out."""
+        jobs, fake = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            self._blank_loc_rules(*[jresp(status=429)] * workday._MAX_ATTEMPTS))
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"], "")
+        self.assertEqual(len([c for c in fake.calls if c[0] == "GET"]),
+                         workday._MAX_ATTEMPTS)
+
     def test_myworkdaysite_tenant_derivation(self):
         payload = {"total": 1, "jobPostings": [self._job(0)]}
         jobs, _ = self.run_adapter(
@@ -892,6 +1017,61 @@ class TestSuccessFactorsModern(AdapterTestCase):
              ("GET", "careers.acme.com/tile-search-results", jresp(text="<html></html>"))])
         self.assertEqual(jobs, [])
         self.assertTrue(any("tile-search-results" in c[1] for c in fake.calls))
+
+    # HCL's shape: location lives only in custom fields the page names in its
+    # result-card config, none of which the fixed key list knows.
+    CARD_PAGE = """<script>
+        jobResultsCardFields.push(
+        {
+          fieldId: "id",
+          label: "Req Id",
+          showLabel: false,
+          fieldType: "text"
+        });
+        jobResultsCardFields.push(
+        {
+          fieldId: "custCountryRegion",
+          label: "Country/Region",
+          showLabel: false,
+          fieldType: "object"
+        });
+        jobResultsCardFields.push(
+        {
+          fieldId: "custprimecity",
+          label: "Primary City",
+          showLabel: false,
+          fieldType: "text"
+        });
+    </script>"""
+
+    def _card_jobs(self, *responses):
+        items = [{"response": {"id": str(i), "unifiedStandardTitle": f"Job {i}", **r}}
+                 for i, r in enumerate(responses)]
+
+        def route(url, **kw):
+            page = json.loads(kw["data"])["pageNumber"]
+            return jresp(payload={"totalJobs": len(items),
+                                  "jobSearchResult": items if page == 0 else []})
+
+        jobs, _ = self.run_adapter(
+            successfactors, successfactors.fetch_successfactors,
+            {"name": "Acme", "url": "https://careers.acme.com/go/Jobs/123/"},
+            [("GET", "careers.acme.com/go/Jobs", jresp(text=self.CARD_PAGE)),
+             ("POST", "/services/recruiting/v1/jobs", route)])
+        self.assert_contract(jobs)
+        return [j["location"] for j in jobs]
+
+    def test_location_from_declared_card_fields(self):
+        self.assertEqual(
+            self._card_jobs({"custprimecity": "Montreal", "custCountryRegion": ["Canada"]},
+                            {"custCountryRegion": ["Singapore"]}),
+            ["Montreal, Canada", "Singapore"])
+
+    def test_known_location_key_beats_card_fields(self):
+        self.assertEqual(
+            self._card_jobs({"jobLocationShort": "Toronto, ON",
+                             "custprimecity": "Others", "custCountryRegion": ["Canada"]}),
+            ["Toronto, ON"])
 
 
 class TestPhenom(AdapterTestCase):
@@ -1137,6 +1317,124 @@ class TestICIMSClassic(AdapterTestCase):
         self.assertFalse(jobs[0]["url"].endswith("/login"))
         self.assertEqual(jobs[0]["url"], "https://students-acme.icims.com/jobs/33306")
 
+    # Trimmed from live tenants (2026-12): some put the location in the card's
+    # additionalFields <dt>/<dd> list instead of the header, under a tenant-chosen
+    # label ("Location Name", "City" + "State", "Job Location"). The constant is the
+    # map-marker glyph on each location <dt>.
+    @staticmethod
+    def _header_tag(label, value, marker=True):
+        glyph = ('<span class="glyphicons glyphicons-map-marker" aria-hidden="true"></span>\n'
+                 if marker else "")
+        return ('<div class="iCIMS_JobHeaderTag">\n'
+                f'<dt class="iCIMS_JobHeaderField">{glyph}'
+                f'<span class="sr-only field-label">{label}</span>\n</dt>\n'
+                f'<dd class="iCIMS_JobHeaderData"><span >\n{value}</span>\n</dd>\n</div>\n')
+
+    def _detail_card(self, jid, title, fields=""):
+        return ('<li class="iCIMS_JobCardItem">\n'
+                '<div class="col-xs-6 header left">\n</div>\n'
+                f'<a href="https://careers-acme.icims.com/jobs/{jid}/x/job?in_iframe=1">'
+                f'<h3 >\n{title}</h3></a>\n'
+                '<div class="col-xs-12 additionalFields">\n<dl class="iCIMS_JobHeaderGroup">\n'
+                f'{fields}'
+                + self._header_tag("Category", "Engineering", marker=False) +
+                '</dl>\n</div>\n</li>')
+
+    def test_location_from_map_marker_fields(self):
+        cards = (self._detail_card("1", "Analyst", self._header_tag("Location Name", "Duluth MN"))
+                 + self._detail_card("2", "Designer", self._header_tag("City", "Chicago")
+                                     + self._header_tag("State", "IL")))
+        jobs, _ = self.run_adapter(
+            icims, icims.fetch_icims, {"url": "https://careers-acme.icims.com/jobs/search"},
+            [("GET", "careers-acme.icims.com/jobs/search", jresp(text=cards))])
+        self.assertEqual([j["location"] for j in jobs], ["Duluth MN", "Chicago, IL"])
+
+    def test_blank_header_location_falls_through_to_map_marker(self):
+        card = self._detail_card("1", "Analyst", self._header_tag("City", "Ottawa")).replace(
+            '<div class="col-xs-6 header left">\n</div>',
+            '<div class="col-xs-6 header left">\n'
+            '<span class="sr-only field-label">Location</span>\n<span >\n </span>\n</div>')
+        jobs, _ = self.run_adapter(
+            icims, icims.fetch_icims,
+            {"url": "https://careers-acme.icims.com/jobs/search", "title_ok": lambda t: False},
+            [("GET", "careers-acme.icims.com/jobs/search", jresp(text=card))])
+        self.assertEqual(jobs[0]["location"], "Ottawa")
+
+    def test_map_marker_match_stays_within_its_field(self):
+        """A location <dd> shape the parser doesn't read must give a blank, not let
+        the match run on into the next field (here Category) and report that."""
+        odd = self._header_tag("City", "Ottawa").replace(
+            "<span >\nOttawa</span>", "<div>Ottawa</div>")
+        jobs, _ = self.run_adapter(
+            icims, icims.fetch_icims,
+            {"url": "https://careers-acme.icims.com/jobs/search", "title_ok": lambda t: False},
+            [("GET", "careers-acme.icims.com/jobs/search",
+              jresp(text=self._detail_card("1", "Analyst", odd)))])
+        self.assertEqual(jobs[0]["location"], "")
+
+    # FGF Brands: the card carries no location field at all; only the job page does.
+    DETAIL_PAGE = ('<dl class="iCIMS_JobHeaderGroup">\n'
+                   + _header_tag.__func__("Job Locations", "CA-ON-Greater Toronto Area")
+                   + '</dl>')
+
+    def _no_location_board(self, title_ok, detail_html=None):
+        return self.run_adapter(
+            icims, icims.fetch_icims,
+            {"url": "https://careers-acme.icims.com/jobs/search", "title_ok": title_ok},
+            [("GET", "careers-acme.icims.com/jobs/search",
+              jresp(text=self._detail_card("29545", "AI Engineer Co-op"))),
+             ("GET", "careers-acme.icims.com/jobs/29545/",
+              jresp(text=detail_html or self.DETAIL_PAGE))])
+
+    def test_location_falls_back_to_job_page(self):
+        jobs, fake = self._no_location_board(lambda t: True)
+        self.assertEqual(jobs[0]["location"], "CA-ON-Greater Toronto Area")
+        detail = [c for c in fake.calls if "/jobs/29545/" in c[1]]
+        self.assertEqual(len(detail), 1)
+        self.assertEqual(detail[0][2].get("params"), {"in_iframe": "1"})
+
+    def test_job_page_fallback_reads_json_ld(self):
+        ld = ('<script type="application/ld+json">{"@type":"JobPosting","jobLocation":[{"@type":"Place",'
+              '"address":{"addressLocality":"Greater Toronto Area","addressRegion":"ON",'
+              '"addressCountry":"CA","streetAddress":"UNAVAILABLE"}}]}</script>')
+        jobs, _ = self._no_location_board(lambda t: True, detail_html=ld)
+        self.assertEqual(jobs[0]["location"], "Greater Toronto Area, ON, CA")
+
+    def test_json_ld_plain_text_locations(self):
+        """schema.org allows jobLocation and address to be plain text."""
+        for ld_loc in ('{"address":"Toronto, ON"}', '["Toronto, ON"]'):
+            with self.subTest(ld_loc=ld_loc):
+                ld = ('<script type="application/ld+json">'
+                      f'{{"@type":"JobPosting","jobLocation":{ld_loc}}}</script>')
+                jobs, _ = self._no_location_board(lambda t: True, detail_html=ld)
+                self.assertEqual(jobs[0]["location"], "Toronto, ON")
+
+    def test_json_ld_named_address_parts(self):
+        """addressCountry/addressRegion may be objects carrying a name."""
+        ld = ('<script type="application/ld+json">{"@type":"JobPosting","jobLocation":'
+              '{"address":{"addressLocality":"Toronto",'
+              '"addressRegion":{"@type":"State","name":"ON"},'
+              '"addressCountry":{"@type":"Country","name":"CA"}}}}</script>')
+        jobs, _ = self._no_location_board(lambda t: True, detail_html=ld)
+        self.assertEqual(jobs[0]["location"], "Toronto, ON, CA")
+
+    def test_json_ld_script_and_wrapper_variants(self):
+        posting = '{"@type":"JobPosting","jobLocation":{"address":"Toronto, ON"}}'
+        variants = {
+            "attributed tag": f"<script nonce='abc' type='application/ld+json'>{posting}</script>",
+            "top-level array": f'<script type="application/ld+json">[{posting}]</script>',
+            "@graph": f'<script type="application/ld+json">{{"@graph":[{posting}]}}</script>',
+        }
+        for name, ld in variants.items():
+            with self.subTest(name):
+                jobs, _ = self._no_location_board(lambda t: True, detail_html=ld)
+                self.assertEqual(jobs[0]["location"], "Toronto, ON")
+
+    def test_job_page_skipped_when_title_cannot_pass(self):
+        jobs, fake = self._no_location_board(lambda t: False)
+        self.assertEqual(jobs[0]["location"], "")
+        self.assertFalse([c for c in fake.calls if "/jobs/29545/" in c[1]])
+
 
 class TestSuccessFactorsClassic(AdapterTestCase):
     """Classic RMK tile scrape — reached when the modern API page-0 POST fails."""
@@ -1300,6 +1598,87 @@ class TestAvature(AdapterTestCase):
         self.assertEqual(jobs[0]["company"], "Bank")
         self.assertEqual(jobs[1]["id"], "avature:careers.bank.com:22222")
         self.assertEqual(jobs[1]["location"], "Toronto, Ontario")
+
+    @staticmethod
+    def _subtitle_article(job_id, subtitle):
+        return (
+            '<article class="article article--result">'
+            '<div class="article__header"><div class="article__header__text">'
+            '<h3 class="article__header__text__title article__header__text__title--5">'
+            f'<a href="https://careers.acme.com/en_US/careers/JobDetail/Role/{job_id}">'
+            '\n    Role\n</a></h3>'
+            f'<div class="article__header__text__subtitle">{subtitle}</div>'
+            '</div></div></article>'
+        )
+
+    def _subtitle_locations(self, *subtitles):
+        page = "".join(self._subtitle_article(str(60000 + i), s)
+                       for i, s in enumerate(subtitles))
+        jobs, _ = self.run_adapter(
+            avature, avature.fetch_avature,
+            {"name": "Acme", "url": "https://careers.acme.com/en_US/careers"},
+            [("GET", "careers.acme.com", jresp(text=page))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["id"], "avature:careers.acme.com:60000")
+        return [j["location"] for j in jobs]
+
+    def test_subtitle_dot_separated_location(self):
+        # Lululemon: one unlabelled span, "Country · State · City".
+        locs = self._subtitle_locations(
+            '<span>\n  Canada  ·  British Columbia  ·  Vancouver  \n</span>',
+            '<span> Mexico · Guanajuato · Le&oacute;n, Guanajuato </span>')
+        self.assertEqual(locs, ["Canada, British Columbia, Vancouver",
+                                "Mexico, Guanajuato, León, Guanajuato"])
+
+    def test_subtitle_labelled_location_fields(self):
+        # Xerox: an unlabelled "Ref #" span, then labelled <p> fields.
+        locs = self._subtitle_locations(
+            '<span>\n Ref #20041997\n</span>'
+            '<p><span class="text--bold">City:</span> Bristol</p>'
+            '<p><span class="text--bold">Department:</span> Engineering</p>'
+            '<p><span class="text--bold">State/Province:</span> Bristol</p>'
+            '<p><span class="text--bold">Country:</span> United Kingdom</p>')
+        self.assertEqual(locs, ["Bristol, Bristol, United Kingdom"])
+
+    def test_subtitle_reference_span_is_not_a_location(self):
+        locs = self._subtitle_locations(
+            '<span> Ref #20041997 </span>',
+            '<span> 20041997 </span>',
+            '<span> Ref #20041997 </span>'
+            '<p><span class="text--bold">Department:</span> Engineering</p>')
+        self.assertEqual(locs, ["", "", ""])
+
+    def test_subtitle_country_only_field(self):
+        locs = self._subtitle_locations(
+            '<span> Ref #20038447 </span>'
+            '<p><span class="text--bold">Country:</span> Philippines</p>')
+        self.assertEqual(locs, ["Philippines"])
+
+    def test_subtitle_label_must_be_a_location_label(self):
+        # "Job Location Type" contains "Location" but is not a location field,
+        # and must not block the unlabelled span either.
+        locs = self._subtitle_locations(
+            '<span> Canada · Ontario · Toronto </span>'
+            '<p><span class="text--bold">Job Location Type:</span> Hybrid</p>')
+        self.assertEqual(locs, ["Canada, Ontario, Toronto"])
+
+    def test_subtitle_reference_shapes(self):
+        locs = self._subtitle_locations(
+            '<span> Req 12345 </span>',
+            '<span> Job ID: 12345 </span>',
+            '<span> Brazil · Sao Paulo #2 </span>')
+        self.assertEqual(locs, ["", "", "Brazil, Sao Paulo #2"])
+
+    def test_list_item_location_wins_over_subtitle(self):
+        page = self._subtitle_article(
+            "60000", '<span> Mexico · Guanajuato · Leon </span>'
+        ).replace('</article>',
+                  '<span class="list-item-location">Toronto, Canada</span></article>')
+        jobs, _ = self.run_adapter(
+            avature, avature.fetch_avature,
+            {"name": "Acme", "url": "https://careers.acme.com/en_US/careers"},
+            [("GET", "careers.acme.com", jresp(text=page))])
+        self.assertEqual(jobs[0]["location"], "Toronto, Canada")
 
 
 class TestJobvite(AdapterTestCase):
@@ -1514,6 +1893,13 @@ class TestZohoRecruit(AdapterTestCase):
 
 
 class TestYello(AdapterTestCase):
+    def run_adapter(self, module, fetch, board, rules, default=None):
+        # Every job's detail page is fetched when title_ok isn't set; tests that
+        # don't care about location get a page whose location span is empty.
+        if default is None:
+            default = self._detail_page("", "")
+        return super().run_adapter(module, fetch, board, rules, default=default)
+
     def _search_html(self, jobs):
         items = []
         for slug, title, req_id, posted in jobs:
@@ -1595,6 +1981,78 @@ class TestYello(AdapterTestCase):
               self._search_resp(jobs_data))])
         self.assert_contract(jobs)
         self.assertEqual(jobs[0]["company"], "MYBOARD")
+
+    # The search fragment carries no location at all (EY Global, 2026-12): only
+    # the job's own page names it, as a span after the req-id span.
+    # The job page is content-negotiated: asked for JSON (as the search API is),
+    # it answers `{}`, so only a request that accepts HTML sees the location.
+    def _detail_page(self, req_id, location):
+        page = ('<div class="details-top__title pull-left"><h1 lang="en">Role</h1>'
+                f'<span>{req_id}</span><span>{location}</span></div>')
+
+        def negotiate(url, **kw):
+            accept = (kw.get("headers") or {}).get("Accept", "")
+            return jresp(text="{}" if "json" in accept else page)
+        return negotiate
+
+    def test_location_read_from_detail_page(self):
+        jobs, _ = self.run_adapter(
+            yello, yello.fetch_yello,
+            {"name": "Acme", "url": "https://acme.yello.co/job_boards/BOARD1"},
+            [("GET", "acme.yello.co/job_boards/BOARD1/search",
+              self._search_resp([("abc123", "Data Intern", "100", "NEW")])),
+             ("GET", "acme.yello.co/jobs/abc123",
+              self._detail_page("100", "CAN-Montr&#233;al"))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"], "CAN-Montréal")
+
+    def test_detail_page_skipped_when_title_cannot_match(self):
+        jobs, fake = self.run_adapter(
+            yello, yello.fetch_yello,
+            {"name": "Acme", "url": "https://acme.yello.co/job_boards/BOARD1",
+             "title_ok": lambda t: "Intern" in t},
+            [("GET", "acme.yello.co/job_boards/BOARD1/search",
+              self._search_resp([("a1", "Data Intern", "1", "NEW"),
+                                 ("b2", "Tax Manager", "2", "NEW")])),
+             ("GET", "acme.yello.co/jobs/a1", self._detail_page("1", "SGP-Singapore"))])
+        self.assertEqual([j["location"] for j in jobs], ["SGP-Singapore", ""])
+        self.assertFalse(any("/jobs/b2" in url for _m, url, _kw in fake.calls))
+
+    def test_failed_detail_page_keeps_job_blank(self):
+        def refused(url, **kw):
+            raise ConnectionError("refused")  # requests' errors are OSErrors
+
+        jobs, _ = self.run_adapter(
+            yello, yello.fetch_yello,
+            {"name": "Acme", "url": "https://acme.yello.co/job_boards/BOARD1"},
+            [("GET", "acme.yello.co/job_boards/BOARD1/search",
+              self._search_resp([("a1", "Data Intern", "1", "NEW"),
+                                 ("b2", "Cyber Intern", "2", "NEW")])),
+             ("GET", "acme.yello.co/jobs/a1", refused),
+             ("GET", "acme.yello.co/jobs/b2", jresp(status=500))])
+        self.assert_contract(jobs)
+        self.assertEqual([j["location"] for j in jobs], ["", ""])
+
+    def test_empty_location_span_stays_blank(self):
+        # EY leaves some jobs' location unset: the span is there but empty, and
+        # the req id beside it must not be mistaken for a location.
+        jobs, _ = self.run_adapter(
+            yello, yello.fetch_yello,
+            {"name": "Acme", "url": "https://acme.yello.co/job_boards/BOARD1"},
+            [("GET", "acme.yello.co/job_boards/BOARD1/search",
+              self._search_resp([("a1", "Data Intern", "1751907", "NEW")])),
+             ("GET", "acme.yello.co/jobs/a1", self._detail_page("1751907", ""))])
+        self.assertEqual(jobs[0]["location"], "")
+
+    def test_multi_office_location_kept_whole(self):
+        jobs, _ = self.run_adapter(
+            yello, yello.fetch_yello,
+            {"name": "Acme", "url": "https://acme.yello.co/job_boards/BOARD1"},
+            [("GET", "acme.yello.co/job_boards/BOARD1/search",
+              self._search_resp([("a1", "Data Intern", "1", "NEW")])),
+             ("GET", "acme.yello.co/jobs/a1",
+              self._detail_page("1", "IRL-Cork, IRL-Dublin, IRL-Galway"))])
+        self.assertEqual(jobs[0]["location"], "IRL-Cork, IRL-Dublin, IRL-Galway")
 
 
 class TestADP(AdapterTestCase):

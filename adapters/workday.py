@@ -61,12 +61,11 @@ def _pool_for(host):
 _RETRYABLE = (429, 502, 503, 520)
 
 
-def _post_page(endpoint, offset):
-    """POST one page, retrying transient errors. Non-retryable statuses left
-    for the caller (underscore-tenant retry inspects 404/422 itself)."""
-    body = {"appliedFacets": {}, "limit": _PAGE_LIMIT, "offset": offset, "searchText": ""}
+def _request(send):
+    """Call `send()` (one HTTP request), retrying transient errors. Non-retryable
+    statuses are left for the caller (underscore-tenant retry inspects 404/422)."""
     for attempt in range(_MAX_ATTEMPTS):
-        resp = HTTP.post(endpoint, headers=HEADERS, json=body, timeout=TIMEOUT)
+        resp = send()
         if resp.status_code not in _RETRYABLE or attempt == _MAX_ATTEMPTS - 1:
             return resp
         try:
@@ -77,11 +76,17 @@ def _post_page(endpoint, offset):
     return resp
 
 
+def _post_page(endpoint, offset):
+    """POST one page of the job list."""
+    body = {"appliedFacets": {}, "limit": _PAGE_LIMIT, "offset": offset, "searchText": ""}
+    return _request(lambda: HTTP.post(endpoint, headers=HEADERS, json=body, timeout=TIMEOUT))
+
+
 def _resolve_locations(host, tenant, site, ext):
     """Fetch a job's detail endpoint; return real locations or "" on failure."""
     try:
         detail = f"https://{host}/wday/cxs/{tenant}/{site}{ext}"
-        resp = HTTP.get(detail, headers=HEADERS, timeout=TIMEOUT)
+        resp = _request(lambda: HTTP.get(detail, headers=HEADERS, timeout=TIMEOUT))
         resp.raise_for_status()
         info = resp.json().get("jobPostingInfo", {})
         locs = [info.get("location", "").strip()] + [
@@ -160,10 +165,14 @@ def fetch_workday(board):
         for p in postings:
             ext = p.get("externalPath", "")
             bullets = p.get("bulletFields") or [ext]
-            location = p.get("locationsText", "").strip()
+            location = (p.get("locationsText") or "").strip()
             title = p.get("title", "").strip()
-            if (ext and board.get("resolve_multi_location")
-                    and _MULTI_LOC_RE.match(location) and title_ok(title)):
+            # Some tenants' list view omits locationsText entirely (Accenture,
+            # Thomson Reuters, Parsons): a blank can never pass the location
+            # filter, so resolve it whatever the multi-location knob says.
+            needs_detail = not location or (board.get("resolve_multi_location")
+                                            and _MULTI_LOC_RE.match(location))
+            if ext and needs_detail and title_ok(title):
                 resolved = _resolve_locations(host, tenant, site, ext)
                 if resolved:
                     location = resolved
