@@ -39,6 +39,16 @@ If `requests` is missing: `pip install --user requests`.
 
 That's it. There's nothing to build or compile.
 
+If you'll be changing code, also turn on the test hook (once per clone):
+
+```bash
+git config core.hooksPath .githooks
+```
+
+From then on every `git commit` runs the test suite first and is refused if a test fails.
+It tests the files on disk, not just what you staged. To skip it for one commit (say, a
+work-in-progress save), use `git commit --no-verify`.
+
 ---
 
 ## 3. Everyday use: check for new jobs
@@ -265,7 +275,11 @@ There's an automated test suite covering the adapters and probe detection. It ru
 python3 -m unittest discover -s tests
 ```
 
-You want to see `OK` at the bottom. Run a single test file while iterating:
+You want to see `OK` at the bottom. The same command runs automatically before each commit
+once the hook is on (see §2), and on GitHub for every push and pull request
+(`.github/workflows/tests.yml`), where a failing test fails the check.
+
+Run a single test file while iterating:
 
 ```bash
 python3 -m unittest tests.test_adapters        # adapter contract / regression tests
@@ -354,6 +368,8 @@ probe/              The probe tool, split into focused pieces:
   cli.py            Command-line handling.
 
 tests/              Automated tests for probe (run with unittest).
+.githooks/          The pre-commit hook that runs the tests (enable: see §2).
+.github/workflows/  GitHub Actions: runs the tests on every push and pull request.
 README.md           Reference: the full table of supported systems + per-system notes.
 CLAUDE.md           Notes for the AI assistant working on this repo.
 GUIDE.md            This file.
