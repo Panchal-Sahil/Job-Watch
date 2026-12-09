@@ -54,9 +54,12 @@ A board's own `"query"` takes precedence; leave it unset to use the default.
   classic HTML portal, fetched whole and filtered locally. A white-labeled vanity
   domain (`careers.amd.com`, `www.pepsicojobs.com`, …) runs the newer careers-home
   SPA; its `/api/jobs` endpoint takes keyword searches like Phenom/Eightfold.
-- **SuccessFactors**: hits `tile-search-results` and keeps the board URL's
-  query string intact. Put the company's Canada/student facet params in the URL
-  and they apply server-side.
+- **SuccessFactors**: the board URL's filters apply server-side on both site
+  generations, so put the company's Canada/student category or facet params in
+  the URL. Newer Career Site Builder sites are fetched through their JSON jobs
+  API, which gets the category, facet filters, keywords and location that the
+  landing page derives from the URL (its `appParams`). Classic sites fall back to
+  `tile-search-results` with the board URL's query string kept intact.
   On the newer Career Site Builder sites, if no standard location field is
   filled, locations come from the fields the page itself shows on result cards
   (e.g. a custom "Primary City" and "Country/Region").

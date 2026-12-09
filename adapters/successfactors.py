@@ -71,6 +71,43 @@ def _detect_locale(html):
     return m.group(1).replace("-", "_") if m else "en_US"
 
 
+# The landing page renders the board URL's filters into `var appParams = {...}`
+# as JS string literals (facetFilters \x-escaped JSON).
+_APP_PARAMS = re.compile(r"var\s+appParams\s*=\s*\{(.*?)\};", re.S)
+_JS_ESCAPE = re.compile(r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|(.))", re.S)
+
+
+def _js_unescape(s):
+    return _JS_ESCAPE.sub(lambda m: chr(int(m.group(1) or m.group(2), 16))
+                          if (m.group(1) or m.group(2)) else m.group(3), s)
+
+
+def _page_filters(page_html):
+    """Search filters the page declares in appParams, typed for the jobs API.
+    Unset ones are omitted: the API answers HTML to an empty or string categoryId."""
+    block = _APP_PARAMS.search(page_html)
+    if not block:
+        return {}
+    params = {}
+    for m in re.finditer(r"\b(\w+)\s*:\s*(?:\"((?:[^\"\\]|\\.)*)\"|'((?:[^'\\]|\\.)*)')",
+                         block.group(1)):
+        params[m.group(1)] = _js_unescape(m.group(2) if m.group(2) is not None
+                                          else m.group(3)).strip()
+    out = {}
+    if params.get("categoryId", "").isdigit():
+        out["categoryId"] = int(params["categoryId"])
+    try:
+        facets = json.loads(params.get("facetFilters") or "{}")
+    except ValueError:
+        facets = None
+    if isinstance(facets, dict) and facets:
+        out["facetFilters"] = facets
+    for key in ("keywords", "location"):
+        if params.get(key):
+            out[key] = params[key]
+    return out
+
+
 def _fetch_modern(url, netloc, company):
     """Returns job list, or None if this isn't a modern template (caller falls back)."""
     sess = new_session()
@@ -81,11 +118,12 @@ def _fetch_modern(url, netloc, company):
         return None
     locale = _detect_locale(resp.text)
     card_keys = _card_location_keys(resp.text)
+    filters = _page_filters(resp.text)
     api = f"https://{netloc}/services/recruiting/v1/jobs"
     jobs, seen, page = [], set(), 0
     while page < 200:
         body = json.dumps({"keywords": "", "locale": locale, "location": "",
-                           "pageNumber": page, "sortBy": "recent"})
+                           "pageNumber": page, "sortBy": "recent", **filters})
         # Transport failure: fall back on page 0, keep collected jobs after.
         try:
             r = sess.post(api, headers={"Content-Type": "application/json"},

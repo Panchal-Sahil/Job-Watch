@@ -1327,6 +1327,71 @@ class TestSuccessFactorsModern(AdapterTestCase):
                             {"custCountryRegion": ["Singapore"]}),
             ["Montreal, Canada", "Singapore"])
 
+    # The landing page's appParams carry the filters the board URL selects
+    # (HCL's shape: a /go/<category>/<id>/ path plus a Canada facet).
+    @staticmethod
+    def _app_params(category_id, facet_filters, keywords="", location=""):
+        return f"""<script>
+            var appParams = {{
+                locale:  "en_US",
+                categoryId: "{category_id}",
+                keywords: "{keywords}",
+                location: "{location}",
+                pageNumber: "0",
+                sortBy: "",
+                facetFilters: '{facet_filters}',
+                brand: ""
+              }};
+        </script>"""
+
+    def _posted_bodies(self, landing):
+        bodies = []
+
+        def route(url, **kw):
+            bodies.append(json.loads(kw["data"]))
+            return jresp(payload={"totalJobs": 1, "jobSearchResult":
+                                  [self._item(0)] if len(bodies) == 1 else []})
+
+        jobs, _ = self.run_adapter(
+            successfactors, successfactors.fetch_successfactors,
+            {"name": "Acme", "url": "https://careers.acme.com/go/Jobs/9558355/"},
+            [("GET", "careers.acme.com/go/Jobs", jresp(text=landing)),
+             ("POST", "/services/recruiting/v1/jobs", route)])
+        self.assertEqual(len(jobs), 1)  # took the modern path, no classic fallback
+        return bodies
+
+    def test_page_filters_reach_post_body(self):
+        landing = self._app_params(
+            "9558355", r"\x7B\x22custCountryRegion\x22\x3A\x5B\x22Canada\x22\x5D\x7D")
+        body = self._posted_bodies(landing)[0]
+        self.assertEqual(body["categoryId"], 9558355)  # an int: a string gets HTML back
+        self.assertEqual(body["facetFilters"], {"custCountryRegion": ["Canada"]})
+
+    def test_filtered_page0_failure_falls_back_to_classic(self):
+        landing = self._app_params("9558355", "")
+        jobs, fake = self.run_adapter(
+            successfactors, successfactors.fetch_successfactors,
+            {"name": "Acme", "url": "https://careers.acme.com/go/Jobs/9558355/"},
+            [("GET", "careers.acme.com/go/Jobs/9558355/tile-search-results",
+              jresp(text="<html></html>")),
+             ("GET", "careers.acme.com/go/Jobs", jresp(text=landing)),
+             ("POST", "/services/recruiting/v1/jobs", jresp(text="<!DOCTYPE html>"))])
+        self.assertEqual(jobs, [])
+        posts = [c for c in fake.calls if c[0] == "POST"]
+        self.assertEqual(json.loads(posts[0][2]["data"])["categoryId"], 9558355)
+        self.assertTrue(any("tile-search-results" in c[1] for c in fake.calls))
+
+    def test_page_without_filters_posts_unfiltered_body(self):
+        body = self._posted_bodies(self._app_params("", ""))[0]
+        self.assertEqual(body, {"keywords": "", "locale": "en_US", "location": "",
+                                "pageNumber": 0, "sortBy": "recent"})
+
+    def test_page_keywords_and_location_reach_post_body(self):
+        body = self._posted_bodies(
+            self._app_params("", "", keywords=r"co\x2Dop", location="Québec"))[0]
+        self.assertEqual((body["keywords"], body["location"]), ("co-op", "Québec"))
+        self.assertNotIn("categoryId", body)
+
     def test_known_location_key_beats_card_fields(self):
         self.assertEqual(
             self._card_jobs({"jobLocationShort": "Toronto, ON",
