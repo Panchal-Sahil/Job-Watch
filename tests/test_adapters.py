@@ -1451,7 +1451,7 @@ class TestSuccessFactorsModern(AdapterTestCase):
     def test_page_without_filters_posts_unfiltered_body(self):
         body = self._posted_bodies(self._app_params("", ""))[0]
         self.assertEqual(body, {"keywords": "", "locale": "en_US", "location": "",
-                                "pageNumber": 0, "sortBy": "recent"})
+                                "pageNumber": 0, "sortBy": "date"})
 
     def test_page_keywords_and_location_reach_post_body(self):
         body = self._posted_bodies(

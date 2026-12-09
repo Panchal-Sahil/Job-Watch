@@ -16,7 +16,10 @@ _MODERN_LOC_KEYS = ("jobLocationShort", "displayLocation", "location", "city",
                     "mfield1", "mfield2", "mfield3")
 _LOC_LIKE = re.compile(r"[A-Za-z].*,\s*[A-Z]{2}\b")
 
-# Passes over the jobs API before a board still short of totalJobs fails.
+# Replicas behind the jobs API order "recent" (and the default) differently, so
+# one pass skips jobs; "date" only swaps ties, and live boards reach totalJobs in
+# one or two passes with it. Four passes leave headroom.
+_SORT = "date"
 _MAX_PASSES = 4
 
 # The page declares its own result-card fields; some sites keep location only in
@@ -126,7 +129,7 @@ def _fetch_modern(url, netloc, company):
 
     def post(page):
         body = json.dumps({"keywords": "", "locale": locale, "location": "",
-                           "pageNumber": page, "sortBy": "recent", **filters})
+                           "pageNumber": page, "sortBy": _SORT, **filters})
         r = sess.post(api, headers={"Content-Type": "application/json"},
                       data=body, timeout=TIMEOUT)
         if not r.ok:
