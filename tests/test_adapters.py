@@ -679,6 +679,41 @@ class TestWorkday(AdapterTestCase):
         self.assertEqual(jobs[0]["location"], "Toronto, Montreal, Vancouver")
         self.assertEqual(len([c for c in fake.calls if c[0] == "GET"]), 1)
 
+    def _blank_loc_rules(self, *detail):
+        """Parsons/Thomson Reuters/Accenture list view: no `locationsText` key at all,
+        the location only appears as an unlabelled bullet. `detail` are the detail
+        endpoint's successive responses."""
+        posting = {"title": "Software Engineer Co-Op", "externalPath": "/job/0",
+                   "bulletFields": ["US - VA, Centreville", "R189183"]}
+        list_payload = {"total": 1, "jobPostings": [posting]}
+        detail = list(detail) or [jresp(payload={"jobPostingInfo": {
+            "location": "Toronto", "additionalLocations": ["Montreal"]}})]
+        return [("POST", "/wday/cxs/acme/External_Careers/jobs", jresp(payload=list_payload)),
+                ("GET", "/wday/cxs/acme/External_Careers/job/0", lambda u, **kw: detail.pop(0))]
+
+    def test_blank_location_resolved_from_detail(self):
+        """A tenant whose list view omits `locationsText` left every job blank, and
+        `matches()` drops a blank location, so the whole board was silently lost. The
+        detail endpoint is authoritative; resolve from it even with the multi-location
+        knob off, since a blank (unlike "3 Locations") can never match."""
+        jobs, fake = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            self._blank_loc_rules())
+        self.assertEqual(jobs[0]["location"], "Toronto, Montreal")
+        self.assertEqual(len([c for c in fake.calls if c[0] == "GET"]), 1)
+
+    def test_blank_location_title_prefilter_skips_detail_fetch(self):
+        """Every job on such a board is blank, so the title hint is what keeps this
+        to a handful of requests instead of one per posting."""
+        jobs, fake = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers",
+             "title_ok": lambda t: False},
+            self._blank_loc_rules())
+        self.assertEqual(jobs[0]["location"], "")
+        self.assertEqual([c for c in fake.calls if c[0] == "GET"], [])
+
     def test_myworkdaysite_tenant_derivation(self):
         payload = {"total": 1, "jobPostings": [self._job(0)]}
         jobs, _ = self.run_adapter(

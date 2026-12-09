@@ -160,10 +160,14 @@ def fetch_workday(board):
         for p in postings:
             ext = p.get("externalPath", "")
             bullets = p.get("bulletFields") or [ext]
-            location = p.get("locationsText", "").strip()
+            location = (p.get("locationsText") or "").strip()
             title = p.get("title", "").strip()
-            if (ext and board.get("resolve_multi_location")
-                    and _MULTI_LOC_RE.match(location) and title_ok(title)):
+            # Some tenants' list view omits locationsText entirely (Accenture,
+            # Thomson Reuters, Parsons): a blank can never pass the location
+            # filter, so resolve it whatever the multi-location knob says.
+            unresolved = not location or (board.get("resolve_multi_location")
+                                          and _MULTI_LOC_RE.match(location))
+            if ext and unresolved and title_ok(title):
                 resolved = _resolve_locations(host, tenant, site, ext)
                 if resolved:
                     location = resolved
