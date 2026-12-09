@@ -293,6 +293,29 @@ Works for any adapter type — `--ats greenhouse`, `--ats workday`, etc. The fil
 runs through your `config.json` filters and injects `query_terms` exactly as a real
 jobwatch run does.
 
+### Checking an adapter change didn't break other boards
+
+`snapshot.py` records, for every selected board, each job's id and location (plus the
+board's fetch error, if it failed). Take one before your change and one after, then diff
+them:
+
+```bash
+python3 snapshot.py --type successfactors -o before.json   # same --type / --board as jobwatch
+# ...edit the adapter...
+python3 snapshot.py --type successfactors -o after.json
+python3 snapshot.py --diff before.json after.json
+```
+
+The diff prints one block per board: job counts, ids only in one snapshot, ids whose
+location changed (first 5; `--examples N` for more), and blank/total locations on each
+side. A board that failed to fetch on one side shows its error, and its ids aren't
+compared. Both modes are read-only: they never touch `seen.json` or `config.json`. Without
+`-o`, snapshots go to `output/snapshot/`.
+
+Two snapshots can differ even without a code change: boards add and drop postings, and
+some return a different set from one fetch to the next. Take "after" soon after
+"before", and take two "before" snapshots to see which boards are noisy.
+
 ---
 
 ## 8. Adding support for a brand-new system (writing code)
@@ -336,6 +359,7 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
 ```
 jobwatch.py         The main program — run this to check for jobs.
 probe.py            Thin launcher for the probe tool (python3 probe.py ...).
+snapshot.py         Before/after per-job location snapshots and their diff.
 runtime.py          Ctrl+C handling and safe file writes, shared by both.
 config.json         YOUR data: the list of boards + your filters. Edit this.
 seen.json           jobwatch's memory of jobs already shown (auto-managed, deletable).

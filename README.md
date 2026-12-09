@@ -92,6 +92,15 @@ python3 jobwatch.py --board Palo --type radancy  # combine both
 python3 jobwatch.py --board Akamai --raw     # skip filtering, show every job (seen.json untouched)
 ```
 
+To check an adapter change didn't move other boards, snapshot each board's per-job
+locations before and after, then diff (read-only; `--type`/`--board` select as above):
+
+```bash
+python3 snapshot.py --type successfactors -o before.json   # ...change the adapter...
+python3 snapshot.py --type successfactors -o after.json
+python3 snapshot.py --diff before.json after.json         # per-board counts, ids, location changes
+```
+
 ## Identifying a board's ATS (`probe.py`)
 
 `probe.py` identifies which ATS a careers page runs on:
