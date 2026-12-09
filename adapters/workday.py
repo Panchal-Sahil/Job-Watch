@@ -18,6 +18,10 @@ _PAGE_LIMIT = 20  # server-enforced; limit=21+ is a hard 400
 # fetched in facet slices. A facet lists at most 55 values; a longer list is cut.
 _CAP = 2000
 _FACET_VALUES_SHOWN = 55
+# A facet whose counts sum past its slice puts postings under several values
+# (Skills). Its slices overlap: on Accenture, 3835 requests for 79% coverage, so
+# it is not split on. The slack absorbs counts that move between two queries.
+_OVERLAP_SLACK = 0.01
 _LOCATION_FACET = re.compile(
     r"countr|locat|region|state|province|jurisdiction|city|site|distance", re.IGNORECASE)
 
@@ -151,11 +155,11 @@ def _sliceable(facet):
 def _choose_split(facets, applied, expected):
     """Pick the facet to split an over-cap slice on: `(param, values)`, or None.
 
-    Only `_sliceable` facets not already applied qualify. Of those, prefer the facet
-    that reaches the most of the `expected` postings (a posting with no value
-    for a facet is in none of its slices; a list cut short at 55 values misses
-    the tail), then the one that overlaps least (a multi-valued facet such as
-    Skills sums past `expected` and costs repeat pages), then the most even."""
+    Only `_sliceable` facets not already applied qualify, and not one that is
+    multi-valued (sums past `expected`). Of the rest, prefer the facet that
+    reaches the most of the `expected` postings (a posting with no value for a
+    facet is in none of its slices; a list cut short at 55 values misses the
+    tail), then the most even split."""
     best, best_key = None, None
     for f in facets:
         param, values = f.get("facetParameter", ""), f.get("values")
@@ -163,9 +167,9 @@ def _choose_split(facets, applied, expected):
             continue
         counts = [v.get("count", 0) for v in values]
         total = sum(counts)
-        if max(counts) >= expected:
-            continue  # one value holds the whole slice: no narrower than now
-        key = (min(total, expected), -max(total - expected, 0), -max(counts))
+        if max(counts) >= expected or total > expected * (1 + _OVERLAP_SLACK):
+            continue  # no narrower than now, or slices that overlap
+        key = (min(total, expected), -max(counts))
         if best_key is None or key > best_key:
             best, best_key = (param, values), key
     return best
@@ -174,7 +178,8 @@ def _choose_split(facets, applied, expected):
 def _expected(facets):
     """A capped board's real size, which `total` hides: the largest sum over its
     sliceable facets whose value list is complete (under 55 values). A facet
-    some postings lack sums short of it; Skills, multi-valued, is cut at 55."""
+    some postings lack sums short of it. A multi-valued facet would overstate it,
+    but the ones seen live (Skills) list 55 values, so they are skipped here."""
     sums = [sum(v.get("count", 0) for v in f["values"]) for f in facets
             if _sliceable(f) and len(f["values"]) < _FACET_VALUES_SHOWN]
     return max(sums, default=_CAP)
@@ -187,8 +192,9 @@ def _fetch_capped(pool, endpoint, root):
     `appliedFacets` until each slice is under the cap, one level of slices at a
     time (page 0 of each slice decides whether it must split again). Then the
     remaining pages of every slice are fetched in one fan-out. A slice no facet
-    can narrow is read as far as the cap allows. Slices may overlap (Skills is
-    multi-valued), so a posting is kept once, by `externalPath`, before anything
+    can narrow is read as far as the cap allows. A slice's page 0 holds postings
+    its sub-slices return again, so each posting is kept once (by
+    `externalPath`, or its title and bullets when it has none) before anything
     spends a detail lookup on it."""
     pages, leaves = [], []
     level = [({}, root, _expected(root.get("facets", [])))]

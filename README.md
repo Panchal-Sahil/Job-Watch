@@ -172,10 +172,12 @@ needs `"resolve_multi_location": true` at the top level of `config.json`.
 
 Workday serves at most 2000 postings per query, and past that it repeats page 0.
 When a board reports 2000, the adapter splits the query into slices on the board's
-own non-location facets (job category, job type, skills, ...), splitting again
+own non-location facets (job category, job type, ...), splitting again
 until each slice is under 2000, and merges them by posting path. It never slices
-on location facets, because HR mis-tags countries. A slice that no facet can
-narrow is read up to 2000. Boards under 2000 cost no extra requests.
+on location facets, because HR mis-tags countries, or on multi-valued facets like
+Skills, whose slices overlap and multiply the requests. A slice that no other
+facet can narrow is read up to 2000, so Accenture (39k postings, most in one
+Software Engineering slice) still comes back short. Boards under 2000 cost no extra requests.
 
 ## Filters
 

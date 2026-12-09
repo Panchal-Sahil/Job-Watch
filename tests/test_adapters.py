@@ -1066,11 +1066,10 @@ class TestWorkdayCap(AdapterTestCase):
         jobs, _ = self._fetch(self._server(postings))
         self._assert_all_once(jobs, 2500)
 
-    def test_overlapping_slices_return_each_posting_once(self):
-        """Skills is multi-valued, so a posting sits in several of its slices.
-        It comes back once, and spends at most one detail lookup."""
-        skills = ["java", "sql", "cloud"]
-        postings = [(i, {"Skills": [skills[i % 3], skills[(i + 1) % 3]]}) for i in range(2500)]
+    def test_posting_in_two_slices_comes_back_once(self):
+        """A capped board's page 0 is re-read inside the slices that split it, so
+        its postings arrive twice. Each comes back once, with one detail lookup."""
+        postings = [(i, {"jobFamilyGroup": ["eng" if i % 2 else "ops"]}) for i in range(2500)]
         route = self._server(postings)
 
         def blank(url, **kw):  # Accenture's list view: no locationsText
@@ -1102,6 +1101,21 @@ class TestWorkdayCap(AdapterTestCase):
 
         jobs, _ = self._fetch(pathless)
         self._assert_all_once(jobs, 2500)
+
+    def test_multi_valued_facet_is_never_split_on(self):
+        """Skills puts each posting under several values, so its slices overlap:
+        on Accenture that tripled the requests (3835) for 79% coverage. A slice
+        only Skills could narrow is read to the cap instead."""
+        skills = [f"s{k}" for k in range(60)]
+        postings = [(i, {"jobFamilyGroup": ["eng" if i < 2400 else "ops"],
+                         "Skills": [skills[i % 60], skills[(i + 7) % 60]]})
+                    for i in range(2500)]
+        jobs, bodies = self._fetch(self._server(postings))
+        self.assertFalse([b for b in bodies if "Skills" in b["appliedFacets"]])
+        ids = [j["id"] for j in jobs]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(len(ids), self.CAP + 100)  # eng read to the cap, all of ops
+        self.assertTrue(all(b["offset"] < self.CAP for b in bodies))
 
     def test_slice_no_facet_can_narrow_is_read_to_the_cap(self):
         """Every posting is full time, so no split helps: read what the cap
