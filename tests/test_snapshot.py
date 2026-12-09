@@ -205,8 +205,12 @@ class TestMain(unittest.TestCase):
         self.seen.write_text('["old:1"]')
 
     def _main(self, *argv):
+        # Point jobwatch's own state paths at the temp files too, so a write through
+        # either module would show up in the byte comparison below.
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), \
+                mock.patch.object(jobwatch, "CONFIG_PATH", self.config), \
+                mock.patch.object(jobwatch, "SEEN_PATH", self.seen):
             snapshot.main(list(argv), config_path=self.config)
         return out.getvalue()
 

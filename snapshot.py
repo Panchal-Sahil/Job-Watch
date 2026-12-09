@@ -24,11 +24,11 @@ OUTPUT_DIR = jobwatch.HERE / "output" / "snapshot"
 
 
 def _board_keys(boards):
-    """A stable, unique key per board, from the board list alone (never from fetch
-    order, so two snapshots line up). The bare name when it's unique; then
-    "name (type)"; then "name (url)". Exact duplicates share a key."""
-    by_name = Counter(b.get("name", "?") for b in _unique(boards))
-    by_type = Counter((b.get("name", "?"), b.get("type")) for b in _unique(boards))
+    """A unique key per board of an exact-duplicate-free list, from the list alone
+    (never from fetch order, so two snapshots of the same selection line up). The
+    bare name when it's unique; then "name (type)"; then "name (url)"."""
+    by_name = Counter(b.get("name", "?") for b in boards)
+    by_type = Counter((b.get("name", "?"), b.get("type")) for b in boards)
     keys = []
     for b in boards:
         name = b.get("name", "?")
