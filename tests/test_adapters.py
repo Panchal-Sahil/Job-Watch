@@ -726,6 +726,18 @@ class TestWorkday(AdapterTestCase):
         self.assertEqual(jobs[0]["location"], "Toronto")
         self.assertEqual(len([c for c in fake.calls if c[0] == "GET"]), 2)
 
+    def test_failed_detail_lookup_keeps_the_job(self):
+        """A detail endpoint that never recovers costs that job its location, not
+        the board: the job is still returned, blank, after the retries run out."""
+        jobs, fake = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            self._blank_loc_rules(*[jresp(status=429)] * workday._MAX_ATTEMPTS))
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"], "")
+        self.assertEqual(len([c for c in fake.calls if c[0] == "GET"]),
+                         workday._MAX_ATTEMPTS)
+
     def test_myworkdaysite_tenant_derivation(self):
         payload = {"total": 1, "jobPostings": [self._job(0)]}
         jobs, _ = self.run_adapter(
