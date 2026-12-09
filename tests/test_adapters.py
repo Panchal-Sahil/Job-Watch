@@ -1169,6 +1169,17 @@ class TestICIMSClassic(AdapterTestCase):
             [("GET", "careers-acme.icims.com/jobs/search", jresp(text=cards))])
         self.assertEqual([j["location"] for j in jobs], ["Duluth MN", "Chicago, IL"])
 
+    def test_blank_header_location_falls_through_to_map_marker(self):
+        card = self._detail_card("1", "Analyst", self._header_tag("City", "Ottawa")).replace(
+            '<div class="col-xs-6 header left">\n</div>',
+            '<div class="col-xs-6 header left">\n'
+            '<span class="sr-only field-label">Location</span>\n<span >\n </span>\n</div>')
+        jobs, _ = self.run_adapter(
+            icims, icims.fetch_icims,
+            {"url": "https://careers-acme.icims.com/jobs/search", "title_ok": lambda t: False},
+            [("GET", "careers-acme.icims.com/jobs/search", jresp(text=card))])
+        self.assertEqual(jobs[0]["location"], "Ottawa")
+
     def test_map_marker_match_stays_within_its_field(self):
         """An unexpected <dd> shape must not let the match run on into the next
         field (here Category) and report it as the location."""

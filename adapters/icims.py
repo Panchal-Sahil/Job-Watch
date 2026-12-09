@@ -39,9 +39,8 @@ def _clean(text):
 
 def _location(fragment):
     m = _LOC.search(fragment)
-    if m:
-        return _clean(m.group(1))
-    return ", ".join(v for v in map(_clean, _MARKER_LOC.findall(fragment)) if v)
+    header = _clean(m.group(1)) if m else ""
+    return header or ", ".join(v for v in map(_clean, _MARKER_LOC.findall(fragment)) if v)
 
 
 def _ld_location(page_html):
