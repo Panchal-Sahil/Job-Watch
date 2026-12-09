@@ -2,6 +2,7 @@
 
 import html
 import json
+import math
 import re
 from urllib.parse import quote, unquote, urlparse
 
@@ -144,18 +145,18 @@ def _fetch_modern(url, netloc, company):
 
     def collect(results):
         for item in results:
-            resp = item.get("response") or {}
-            jid = resp.get("id")
+            row = item.get("response") or {}
+            jid = row.get("id")
             if jid is None or jid in seen:
                 continue
             seen.add(jid)
-            title = (resp.get("unifiedStandardTitle") or resp.get("urlTitle") or "").strip()
-            url_title = resp.get("unifiedStandardTitle") or "untitled"
+            title = (row.get("unifiedStandardTitle") or row.get("urlTitle") or "").strip()
+            url_title = row.get("unifiedStandardTitle") or "untitled"
             jobs.append({
                 "id": f"sf:{netloc}:{jid}",
                 "title": html.unescape(title),
-                "location": _modern_location(resp, card_keys),
-                "posted": resp.get("unifiedStandardStart", "") or "",
+                "location": _modern_location(row, card_keys),
+                "posted": row.get("unifiedStandardStart", "") or "",
                 "url": f"https://{netloc}/job/{quote(str(url_title))}/{jid}-{locale}",
                 "company": company,
             })
@@ -168,15 +169,19 @@ def _fetch_modern(url, netloc, company):
     if first is None or "jobSearchResult" not in first:
         return None
     results = first["jobSearchResult"] or []
+    if results and not isinstance(first.get("totalJobs"), int):
+        raise RuntimeError(f"SuccessFactors {netloc}: page 0 has no totalJobs")
+    total, page_size = first.get("totalJobs") or 0, len(results)
+    if not page_size:
+        if total:
+            raise RuntimeError(f"SuccessFactors {netloc}: page 0 has no jobs")
+        return []
     collect(results)
-    total, size = first.get("totalJobs") or 0, len(results)
-    if not size:
-        return jobs
-    pages = -(-total // size)
     # Replicas order the same jobs differently, so one pass can repeat some jobs
     # and skip others: re-page until every job totalJobs declares has been seen.
-    for n in range(_MAX_PASSES):
-        for page in range(1 if n == 0 else 0, pages):
+    for pass_no in range(_MAX_PASSES):
+        page = 1 if pass_no == 0 else 0
+        while page < math.ceil(total / page_size):  # total can move mid-fetch
             polite_sleep(0.3)
             data = post(page)
             if data is None:
@@ -184,10 +189,11 @@ def _fetch_modern(url, netloc, company):
             total = data.get("totalJobs", total) or 0
             results = data.get("jobSearchResult")
             if not results:
-                if page * size >= total:  # the board shrank: past its new end
+                if page * page_size >= total:  # the board shrank: past its new end
                     break
                 raise RuntimeError(f"SuccessFactors {netloc}: page {page} has no jobs")
             collect(results)
+            page += 1
         if len(seen) >= total:
             return jobs
     raise RuntimeError(f"SuccessFactors {netloc}: {len(seen)} of {total} jobs "

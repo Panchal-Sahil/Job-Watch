@@ -1209,8 +1209,8 @@ class TestSuccessFactorsModern(AdapterTestCase):
                              "unifiedStandardStart": "2026-01-01"}}
 
     def test_paging_past_end_keeps_jobs(self):
-        """The board shrank mid-fetch: page 0 declared 25 jobs, later pages 15, so
-        page 2 is past the end and answers without jobSearchResult (Teck's shape)."""
+        """The board shrank mid-fetch: pages 0-1 declared 25 jobs, page 2 declares
+        15, so it is past the end and answers without jobSearchResult (Teck's shape)."""
         posts = []
 
         def route(url, **kw):
@@ -1220,7 +1220,7 @@ class TestSuccessFactorsModern(AdapterTestCase):
                 return jresp(payload={"totalJobs": 25,
                                       "jobSearchResult": [self._item(i) for i in range(10)]})
             if page == 1:
-                return jresp(payload={"totalJobs": 15,
+                return jresp(payload={"totalJobs": 25,
                                       "jobSearchResult": [self._item(i) for i in range(10, 15)]})
             return jresp(payload={"totalJobs": 15})
 
@@ -1235,11 +1235,29 @@ class TestSuccessFactorsModern(AdapterTestCase):
         self.assertEqual(jobs[0]["location"], "Vancouver, BC")
         self.assertEqual(posts, [0, 1, 2])  # the new total is met: no second pass
 
+    def _fetch_pages(self, route):
+        """Fetch a modern board whose jobs API answers every POST through `route`."""
+        jobs, _ = self.run_adapter(
+            successfactors, successfactors.fetch_successfactors,
+            {"name": "Acme", "url": "https://careers.acme.com/search/"},
+            [("GET", "careers.acme.com/search", jresp(text="ok")),
+             ("POST", "/services/recruiting/v1/jobs", route)])
+        return jobs
+
+    def _fetch_failing_after_page0(self, failure):
+        """Page 0 declares 20 jobs and returns 10; every later POST gets `failure()`."""
+        def route(url, **kw):
+            if json.loads(kw["data"])["pageNumber"] == 0:
+                return jresp(payload={"totalJobs": 20,
+                                      "jobSearchResult": [self._item(i) for i in range(10)]})
+            return failure()
+        return self._fetch_pages(route)
+
     def test_page_missing_results_inside_total_fails_the_board(self):
         """No jobSearchResult on a page its own totalJobs says exists is a failure,
         not the end of the board."""
         with self.assertRaisesRegex(RuntimeError, "page 1"):
-            self._fails_after_page0(lambda: jresp(payload={"totalJobs": 20}))()
+            self._fetch_failing_after_page0(lambda: jresp(payload={"totalJobs": 20}))
 
     def _replicas(self, total=30, size=10):
         """Live CSB sits behind replicas that order the same jobs differently, and
@@ -1247,29 +1265,50 @@ class TestSuccessFactorsModern(AdapterTestCase):
         its page 1, so naive paging sees a page of duplicates and misses A's page 1."""
         order_a = list(range(total))
         order_b = order_a[size:2 * size] + order_a[:size] + order_a[2 * size:]
-        posts = []
+        posts = 0
 
         def route(url, **kw):
+            nonlocal posts
             page = json.loads(kw["data"])["pageNumber"]
-            order = (order_a, order_b)[len(posts) % 2]
-            posts.append(page)
+            order = (order_a, order_b)[posts % 2]
+            posts += 1
             rows = order[page * size:(page + 1) * size]
             if not rows:
                 return jresp(payload={"totalJobs": total})
             return jresp(payload={"totalJobs": total,
                                   "jobSearchResult": [self._item(i) for i in rows]})
-        return route, posts
+        return route
+
+    @staticmethod
+    def _ids(jobs):
+        return sorted(int(j["id"].rsplit(":", 1)[1]) for j in jobs)
 
     def test_unstable_replica_order_still_returns_every_job(self):
-        route, _ = self._replicas()
-        jobs, _ = self.run_adapter(
-            successfactors, successfactors.fetch_successfactors,
-            {"name": "Acme", "url": "https://careers.acme.com/search/"},
-            [("GET", "careers.acme.com/search", jresp(text="ok")),
-             ("POST", "/services/recruiting/v1/jobs", route)])
+        jobs = self._fetch_pages(self._replicas())
         self.assert_contract(jobs)
-        self.assertEqual(sorted(int(j["id"].rsplit(":", 1)[1]) for j in jobs),
-                         list(range(30)))
+        self.assertEqual(self._ids(jobs), list(range(30)))
+
+    def test_board_growing_mid_fetch_pages_its_new_tail(self):
+        """Page 1 declares 25 jobs where page 0 declared 20: the next pass must
+        reach page 2, which didn't exist when the fetch started."""
+        def route(url, **kw):
+            page = json.loads(kw["data"])["pageNumber"]
+            rows = range(page * 10, min(page * 10 + 10, 25))
+            return jresp(payload={"totalJobs": 20 if page == 0 else 25,
+                                  "jobSearchResult": [self._item(i) for i in rows]})
+        self.assertEqual(self._ids(self._fetch_pages(route)), list(range(25)))
+
+    def test_page0_jobs_without_total_fails_the_board(self):
+        """Without totalJobs there is no bound to page to, so the board can't be
+        known complete."""
+        with self.assertRaisesRegex(RuntimeError, "totalJobs"):
+            self._fetch_pages(lambda url, **kw: jresp(
+                payload={"jobSearchResult": [self._item(i) for i in range(10)]}))
+
+    def test_empty_page0_with_jobs_declared_fails_the_board(self):
+        with self.assertRaisesRegex(RuntimeError, "page 0"):
+            self._fetch_pages(lambda url, **kw: jresp(
+                payload={"totalJobs": 5, "jobSearchResult": []}))
 
     def test_jobs_still_missing_after_every_pass_fails_the_board(self):
         """Every page answers, but two of the twelve declared jobs never come back:
@@ -1284,26 +1323,8 @@ class TestSuccessFactorsModern(AdapterTestCase):
                                   "jobSearchResult": [self._item(i) for i in rows]})
 
         with self.assertRaisesRegex(RuntimeError, "10 of 12"):
-            self.run_adapter(
-                successfactors, successfactors.fetch_successfactors,
-                {"name": "Acme", "url": "https://careers.acme.com/search/"},
-                [("GET", "careers.acme.com/search", jresp(text="ok")),
-                 ("POST", "/services/recruiting/v1/jobs", route)])
+            self._fetch_pages(route)
         self.assertEqual(posts, [0, 1] + [0, 1] * (successfactors._MAX_PASSES - 1))
-
-    def _fails_after_page0(self, failure):
-        def route(url, **kw):
-            page = json.loads(kw["data"])["pageNumber"]
-            if page == 0:
-                return jresp(payload={"totalJobs": 20,
-                                      "jobSearchResult": [self._item(i) for i in range(10)]})
-            return failure()
-
-        return lambda: self.run_adapter(
-            successfactors, successfactors.fetch_successfactors,
-            {"name": "Acme", "url": "https://careers.acme.com/search/"},
-            [("GET", "careers.acme.com/search", jresp(text="ok")),
-             ("POST", "/services/recruiting/v1/jobs", route)])
 
     def test_transport_failure_past_page0_fails_the_board(self):
         """A page that can't be fetched must fail the board, not pass silently as a
@@ -1311,11 +1332,11 @@ class TestSuccessFactorsModern(AdapterTestCase):
         def timeout():
             raise fakehttp.RequestException("Read timed out. (read timeout=20)")
         with self.assertRaises(fakehttp.RequestException):
-            self._fails_after_page0(timeout)()
+            self._fetch_failing_after_page0(timeout)
 
     def test_error_page_past_page0_fails_the_board(self):
         with self.assertRaisesRegex(RuntimeError, "page 1"):
-            self._fails_after_page0(lambda: jresp(status=429, text="slow down"))()
+            self._fetch_failing_after_page0(lambda: jresp(status=429, text="slow down"))
 
     def test_transport_failure_on_page0_falls_back_to_classic(self):
         """Same failure on page 0 can't distinguish "not a modern site" from "the
