@@ -714,6 +714,18 @@ class TestWorkday(AdapterTestCase):
         self.assertEqual(jobs[0]["location"], "")
         self.assertEqual([c for c in fake.calls if c[0] == "GET"], [])
 
+    def test_detail_lookup_retries_429(self):
+        """Detail lookups share the pod's rate limit; a 429 used to fall back to the
+        placeholder (or blank) silently, re-creating the very loss being fixed."""
+        jobs, fake = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            self._blank_loc_rules(
+                jresp(status=429),
+                jresp(payload={"jobPostingInfo": {"location": "Toronto"}})))
+        self.assertEqual(jobs[0]["location"], "Toronto")
+        self.assertEqual(len([c for c in fake.calls if c[0] == "GET"]), 2)
+
     def test_myworkdaysite_tenant_derivation(self):
         payload = {"total": 1, "jobPostings": [self._job(0)]}
         jobs, _ = self.run_adapter(
