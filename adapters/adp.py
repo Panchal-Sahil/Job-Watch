@@ -1,0 +1,111 @@
+"""ADP Workforce Now career-center adapter.
+
+Every ADP WFN board lives on one host and is keyed by a client id in the query:
+
+    https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html
+        ?cid=<uuid>&ccId=19000101_000001&lang=en_CA
+
+The public JSON behind that SPA is the staffing job-requisitions endpoint. It
+returns nothing unless `locale` is sent, caps pages at 20 rows whatever `$top`
+asks for, and its `$skip` is 1-based (`$skip=0` silently drops a row).
+
+`cid` / `ccId` / `lang` come from the board URL, or from same-named board fields
+(probe pins those when it finds an ADP link embedded in a company's own page).
+"""
+
+import html
+import re
+from urllib.parse import parse_qs, urlencode, urlparse
+
+from adapters.common import BROWSER_UA, HTTP, TIMEOUT, polite_sleep
+
+_BASE = "https://workforcenow.adp.com/mascsr/default"
+_API = f"{_BASE}/careercenter/public/events/staffing/v1/job-requisitions"
+_JOB_PAGE = f"{_BASE}/mdf/recruitment/recruitment.html"
+_PAGE_CAP = 100  # 2,000 postings — far past any real board; guards a looping server
+
+_HEADERS = {"User-Agent": BROWSER_UA, "Accept": "application/json"}
+
+_EMBED_RE = re.compile(
+    r"https?://workforcenow\.adp\.com/mascsr/default/mdf/recruitment/"
+    r"recruitment\.html\?[^\"'<>\s]+")
+
+
+def _board_params(board):
+    """(cid, ccId, lang) from pinned board fields, else the board URL's query."""
+    q = parse_qs(urlparse(board.get("url", "")).query)
+
+    def pick(key):
+        return board.get(key) or (q.get(key) or [""])[0]
+
+    cid = pick("cid")
+    if not cid:
+        raise ValueError(f"ADP board has no cid: {board.get('url')}")
+    return cid, pick("ccId"), pick("lang") or "en_US"
+
+
+def _string_field(req, code):
+    for f in (req.get("customFieldGroup") or {}).get("stringFields") or []:
+        if (f.get("nameCode") or {}).get("codeValue") == code:
+            return (f.get("stringValue") or "").strip()
+    return ""
+
+
+def _location(req):
+    seen = []
+    for loc in req.get("requisitionLocations") or []:
+        name = ((loc.get("nameCode") or {}).get("shortName") or "").strip()
+        if name and name not in seen:
+            seen.append(name)
+    return " ; ".join(seen)
+
+
+def fetch_adp(board):
+    cid, cc_id, lang = _board_params(board)
+    company = board.get("name", "")
+    base_q = {"cid": cid, "lang": lang, "locale": lang}
+    if cc_id:
+        base_q["ccId"] = cc_id
+
+    reqs, skip = [], 1
+    for _ in range(_PAGE_CAP):
+        # Built by hand: requests would encode `$top` as `%24top`.
+        url = f"{_API}?{urlencode(base_q)}&$top=20&$skip={skip}"
+        r = HTTP.get(url, headers=_HEADERS, timeout=TIMEOUT)
+        r.raise_for_status()
+        data = r.json()
+        page = data.get("jobRequisitions") or []
+        reqs.extend(page)
+        total = (data.get("meta") or {}).get("totalNumber") or 0
+        skip += len(page)
+        if not page or skip > total:
+            break
+        polite_sleep(0.5)
+
+    jobs = []
+    for req in reqs:
+        ext_id = _string_field(req, "ExternalJobID")
+        key = ext_id or req.get("itemID", "")
+        link_q = dict(base_q, jobId=key)
+        link_q.pop("locale")
+        jobs.append({
+            "id": f"adp:{cid}:{key}",
+            "title": html.unescape(req.get("requisitionTitle") or "").strip(),
+            "location": _location(req),
+            "posted": (req.get("postDate") or "")[:10],
+            "url": f"{_JOB_PAGE}?{urlencode(link_q)}",
+            "company": company,
+        })
+    return jobs
+
+
+def probe_entry(url, page_html, slug, on_ats):
+    """Off-host (a company page embedding an ADP link), pin the embedded board's
+    cid/ccId/lang — the company URL itself carries none of them."""
+    if on_ats:
+        return {}
+    m = _EMBED_RE.search(page_html or "")
+    if not m:
+        return {}
+    q = parse_qs(urlparse(html.unescape(m.group(0))).query)
+    return {k: q[k][0] for k in ("cid", "ccId", "lang") if q.get(k)}
