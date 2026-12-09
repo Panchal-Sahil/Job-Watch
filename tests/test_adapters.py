@@ -1419,6 +1419,55 @@ class TestAvature(AdapterTestCase):
         self.assertEqual(jobs[1]["id"], "avature:careers.bank.com:22222")
         self.assertEqual(jobs[1]["location"], "Toronto, Ontario")
 
+    @staticmethod
+    def _subtitle_article(job_id, subtitle):
+        return (
+            '<article class="article article--result">'
+            '<div class="article__header"><div class="article__header__text">'
+            '<h3 class="article__header__text__title article__header__text__title--5">'
+            f'<a href="https://careers.acme.com/en_US/careers/JobDetail/Role/{job_id}">'
+            '\n    Role\n</a></h3>'
+            f'<div class="article__header__text__subtitle">{subtitle}</div>'
+            '</div></div></article>'
+        )
+
+    def _subtitle_locations(self, *subtitles):
+        page = "".join(self._subtitle_article(str(60000 + i), s)
+                       for i, s in enumerate(subtitles))
+        jobs, _ = self.run_adapter(
+            avature, avature.fetch_avature,
+            {"name": "Acme", "url": "https://careers.acme.com/en_US/careers"},
+            [("GET", "careers.acme.com", jresp(text=page))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["id"], "avature:careers.acme.com:60000")
+        return [j["location"] for j in jobs]
+
+    def test_subtitle_dot_separated_location(self):
+        # Lululemon: one unlabelled span, "Country · State · City".
+        locs = self._subtitle_locations(
+            '<span>\n  Canada  ·  British Columbia  ·  Vancouver  \n</span>',
+            '<span> Mexico · Guanajuato · Le&oacute;n, Guanajuato </span>')
+        self.assertEqual(locs, ["Canada, British Columbia, Vancouver",
+                                "Mexico, Guanajuato, León, Guanajuato"])
+
+    def test_subtitle_labelled_location_fields(self):
+        # Xerox: an unlabelled "Ref #" span, then labelled <p> fields.
+        locs = self._subtitle_locations(
+            '<span>\n Ref #20041997\n</span>'
+            '<p><span class="text--bold">City:</span> Bristol</p>'
+            '<p><span class="text--bold">Department:</span> Engineering</p>'
+            '<p><span class="text--bold">State/Province:</span> Bristol</p>'
+            '<p><span class="text--bold">Country:</span> United Kingdom</p>')
+        self.assertEqual(locs, ["Bristol, Bristol, United Kingdom"])
+
+    def test_subtitle_reference_span_is_not_a_location(self):
+        locs = self._subtitle_locations(
+            '<span> Ref #20041997 </span>',
+            '<span> 20041997 </span>',
+            '<span> Ref #20041997 </span>'
+            '<p><span class="text--bold">Department:</span> Engineering</p>')
+        self.assertEqual(locs, ["", "", ""])
+
 
 class TestJobvite(AdapterTestCase):
     """HTML-scraped Jobvite board at jobs.jobvite.com/<slug>."""
