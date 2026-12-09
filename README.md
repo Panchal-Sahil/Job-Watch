@@ -145,6 +145,12 @@ Open the company's careers page. If the URL looks like
 The adapter derives the API endpoint from the URL. If a board returns nothing,
 pass the site slug with `"site": "..."`.
 
+When a Workday posting lists a placeholder like "3 Locations", or no location at
+all (some tenants omit it from the list view), the adapter fetches that job's
+detail page for the real locations. It does this only for titles that can pass
+your filters. Blank locations are always looked up; the "N Locations" lookup
+needs `"resolve_multi_location": true` at the top level of `config.json`.
+
 ## Filters
 
 All matching is whole-word and case-insensitive (so `intern` matches "Internship"
