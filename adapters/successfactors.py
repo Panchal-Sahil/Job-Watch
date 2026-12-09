@@ -216,6 +216,9 @@ def fetch_successfactors(board):
 # empty, so a pass stops at that total, never "when the page is empty".
 _CLASSIC_SORTS = (("referencedate", "desc"), ("referencedate", "asc"),
                   ("sort_title", "asc"), ("sort_location", "asc"))
+# Two search-page layouts declare the count: the "More results" one in its embedded
+# config, the paged table one in its label ("Results 1 – 25 of 1,348").
+_RECORDS_FOUND = re.compile(r'jobRecordsFound:\s*parseInt\(\s*"(\d+)"\s*\)')
 _PAGINATION_LABEL = re.compile(r'class="paginationLabel"[^>]*>(.*?)</span>', re.S)
 _TILE = re.compile(r'<li class="job-tile.*?</li>', re.S)
 _TILE_FIELDS = re.compile(
@@ -225,8 +228,11 @@ _TILE_LOCATION = re.compile(r'class="[^"]*job-location[^"]*"[^>]*>(.*?)</span>',
 
 
 def _declared_total(page_html):
-    """Jobs the search page declares ("Results 1 – 25 of 1,348"), or None when it
-    has no pagination label, which is how an empty search renders."""
+    """Jobs the search page declares, or None when it declares none, which is how
+    an empty search renders in the table layout."""
+    found = _RECORDS_FOUND.search(page_html)
+    if found:
+        return int(found.group(1))
     label = _PAGINATION_LABEL.search(page_html)
     counts = re.findall(r"<b>([^<]*)</b>", label.group(1)) if label else []
     digits = re.sub(r"\D", "", counts[-1]) if counts else ""

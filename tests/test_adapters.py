@@ -1929,6 +1929,15 @@ class TestSuccessFactorsClassic(AdapterTestCase):
         self.assert_contract(jobs)
         self.assertEqual(self._ids(jobs), list(range(30)))
 
+    def test_more_results_layout_declares_total_in_its_config(self):
+        """The "More results" layout has no pagination label; its embedded config
+        declares the count instead (live DynaTrace, Descartes)."""
+        self._search_page = lambda total: (
+            'j2w.SearchResults.init({ apiEndpoint: "tile-search-results", '
+            f'jobRecordsPerPage: parseInt("10"), jobRecordsFound: parseInt("{total}") }});')
+        jobs, _ = self._fetch_tiles(self._windowed)
+        self.assertEqual(self._ids(jobs), list(range(30)))
+
     def test_jobs_missing_under_every_sort_fail_the_board(self):
         """No order ever shows 15-19: a short result must fail, not pass as complete."""
         def skipping(start, sort):
