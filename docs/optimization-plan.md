@@ -22,6 +22,15 @@ now retry like page fetches, but a lookup that exhausts its retries still falls 
 Keep `_PAGE_WORKERS = 8`. Server-side country facets were rejected: HR mis-tags countries.
 Raising `max_workers` can't beat the pod floor.
 
+**Workday 2000 cap (2026-12-09, #29).** A query serves at most 2000 postings, so 13
+boards that report 2000 are now fetched in facet slices (`_fetch_capped`). Boards under
+2000 send the same requests as before. Workday-only runs, 296 boards: main 468s; branch
+383s, then 274s. Run-to-run noise outweighs the change. The capped boards take: Accenture
+~225s (18.9k of 39.4k postings), Walmart ~168s, Citi 61–91s, NVIDIA 39–50s. Splitting on
+the multi-valued Skills facet reached 79% of Accenture but took 3835 requests and 783s,
+2.5× the Workday floor, so it is not used. One branch run drew three 429 board failures
+(wd5, wd1) and the next drew none.
+
 Not done:
 - Early stop on seen IDs (item 3): `seen.json` holds only matched IDs, so it needs a
   change to what that file means.
