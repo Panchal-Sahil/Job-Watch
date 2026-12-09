@@ -67,9 +67,16 @@ def _ld_place_text(place):
         return addr.strip()
     if not isinstance(addr, dict):
         return ""
-    parts = [str(addr.get(k) or "").strip()
+    parts = [_ld_text(addr.get(k))
              for k in ("addressLocality", "addressRegion", "addressCountry")]
     return ", ".join(p for p in parts if p and p != "UNAVAILABLE")
+
+
+def _ld_text(value):
+    """An address part as text; region and country may be {"name": ...} objects."""
+    if isinstance(value, dict):
+        value = value.get("name")
+    return value.strip() if isinstance(value, str) else ""
 
 
 def _job_page_location(sess, url):

@@ -1217,6 +1217,15 @@ class TestICIMSClassic(AdapterTestCase):
                 jobs, _ = self._no_location_board(lambda t: True, detail_html=ld)
                 self.assertEqual(jobs[0]["location"], "Toronto, ON")
 
+    def test_json_ld_named_address_parts(self):
+        """addressCountry/addressRegion may be objects carrying a name."""
+        ld = ('<script type="application/ld+json">{"@type":"JobPosting","jobLocation":'
+              '{"address":{"addressLocality":"Toronto",'
+              '"addressRegion":{"@type":"State","name":"ON"},'
+              '"addressCountry":{"@type":"Country","name":"CA"}}}}</script>')
+        jobs, _ = self._no_location_board(lambda t: True, detail_html=ld)
+        self.assertEqual(jobs[0]["location"], "Toronto, ON, CA")
+
     def test_job_page_skipped_when_title_cannot_pass(self):
         jobs, fake = self._no_location_board(lambda t: False)
         self.assertEqual(jobs[0]["location"], "")
