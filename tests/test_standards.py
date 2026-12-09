@@ -5,6 +5,7 @@ First-party modules (adapters, probe, jobwatch, tests, ...) are always allowed.
 """
 
 import ast
+import functools
 import subprocess
 import sys
 import unittest
@@ -17,16 +18,17 @@ ROOT = Path(__file__).resolve().parent.parent
 RUNTIME_DEPS = {"requests", "urllib3"}
 
 
-def tracked_python_files():
-    """Committed .py paths, so scratch scripts and ignored dirs stay out of the scan."""
-    out = subprocess.run(["git", "ls-files", "*.py"], cwd=ROOT, check=True,
-                         capture_output=True, text=True).stdout
-    return out.split()
+@functools.cache
+def repo_python_files():
+    """Tracked and new-but-unignored .py paths; ignored dirs (output/, .claude/) stay out."""
+    out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard",
+                          "*.py"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    return tuple(out.split())
 
 
 def first_party():
     """Top-level module names this repo provides: `jobwatch`, `adapters`, `tests`, ..."""
-    return {path.split("/")[0].removesuffix(".py") for path in tracked_python_files()}
+    return {path.split("/")[0].removesuffix(".py") for path in repo_python_files()}
 
 
 def foreign_imports(source, allowed):
@@ -61,7 +63,7 @@ class TestForeignImports(unittest.TestCase):
 
 
 class TestRepoImports(unittest.TestCase):
-    def assert_clean(self, files, allowed):
+    def assert_no_foreign_imports(self, files, allowed):
         self.assertTrue(files, "no files scanned")
         offenders = [f"{path}:{line}: {module}"
                      for path in files
@@ -69,12 +71,12 @@ class TestRepoImports(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_runtime_code_imports_only_stdlib_and_requests(self):
-        runtime = [p for p in tracked_python_files() if not p.startswith("tests/")]
-        self.assert_clean(runtime, first_party() | RUNTIME_DEPS)
+        runtime = [p for p in repo_python_files() if not p.startswith("tests/")]
+        self.assert_no_foreign_imports(runtime, first_party() | RUNTIME_DEPS)
 
     def test_tests_import_only_stdlib(self):
-        tests = [p for p in tracked_python_files() if p.startswith("tests/")]
-        self.assert_clean(tests, first_party())
+        tests = [p for p in repo_python_files() if p.startswith("tests/")]
+        self.assert_no_foreign_imports(tests, first_party())
 
 
 if __name__ == "__main__":
