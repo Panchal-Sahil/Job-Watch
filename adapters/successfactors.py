@@ -16,6 +16,9 @@ _MODERN_LOC_KEYS = ("jobLocationShort", "displayLocation", "location", "city",
                     "mfield1", "mfield2", "mfield3")
 _LOC_LIKE = re.compile(r"[A-Za-z].*,\s*[A-Z]{2}\b")
 
+# Passes over the jobs API before a board still short of totalJobs fails.
+_MAX_PASSES = 4
+
 # The page declares its own result-card fields; some sites keep location only in
 # custom ones (HCL: custprimecity + custCountryRegion), which no fixed key list covers.
 _CARD_FIELD = re.compile(r"jobResultsCardFields\.push\(\s*\{(.*?)\}\s*\)", re.S)
@@ -120,37 +123,29 @@ def _fetch_modern(url, netloc, company):
     card_keys = _card_location_keys(resp.text)
     filters = _page_filters(resp.text)
     api = f"https://{netloc}/services/recruiting/v1/jobs"
-    jobs, seen, page = [], set(), 0
-    while page < 200:
+
+    def post(page):
         body = json.dumps({"keywords": "", "locale": locale, "location": "",
                            "pageNumber": page, "sortBy": "recent", **filters})
-        # Transport failure: fall back on page 0, keep collected jobs after.
+        r = sess.post(api, headers={"Content-Type": "application/json"},
+                      data=body, timeout=TIMEOUT)
+        if not r.ok:
+            return None
         try:
-            r = sess.post(api, headers={"Content-Type": "application/json"},
-                          data=body, timeout=TIMEOUT)
-        except requests.RequestException:
-            return None if page == 0 else jobs
-        # Page 0 fail = not modern; later fail = paged past end.
-        bad = (not r.ok)
-        data = None
-        if not bad:
-            try:
-                data = r.json()
-            except ValueError:
-                bad = True
-        if not bad and (not isinstance(data, dict) or "jobSearchResult" not in data):
-            bad = True
-        if bad:
-            return None if page == 0 else jobs
-        results = data["jobSearchResult"] or []
-        new = 0
+            data = r.json()
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    jobs, seen = [], set()
+
+    def collect(results):
         for item in results:
             resp = item.get("response") or {}
             jid = resp.get("id")
             if jid is None or jid in seen:
                 continue
             seen.add(jid)
-            new += 1
             title = (resp.get("unifiedStandardTitle") or resp.get("urlTitle") or "").strip()
             url_title = resp.get("unifiedStandardTitle") or "untitled"
             jobs.append({
@@ -161,12 +156,39 @@ def _fetch_modern(url, netloc, company):
                 "url": f"https://{netloc}/job/{quote(str(url_title))}/{jid}-{locale}",
                 "company": company,
             })
-        # totalJobs overcounts (location expansions), so stop on all-duplicate page.
-        if new == 0:
-            break
-        page += 1
-        polite_sleep(0.3)
-    return jobs
+
+    # Page 0 decides the path: any failure here means "not a modern site".
+    try:
+        first = post(0)
+    except requests.RequestException:
+        return None
+    if first is None or "jobSearchResult" not in first:
+        return None
+    results = first["jobSearchResult"] or []
+    collect(results)
+    total, size = first.get("totalJobs") or 0, len(results)
+    if not size:
+        return jobs
+    pages = -(-total // size)
+    # Replicas order the same jobs differently, so one pass can repeat some jobs
+    # and skip others: re-page until every job totalJobs declares has been seen.
+    for n in range(_MAX_PASSES):
+        for page in range(1 if n == 0 else 0, pages):
+            polite_sleep(0.3)
+            data = post(page)
+            if data is None:
+                raise RuntimeError(f"SuccessFactors {netloc}: page {page} failed")
+            total = data.get("totalJobs", total) or 0
+            results = data.get("jobSearchResult")
+            if not results:
+                if page * size >= total:  # the board shrank: past its new end
+                    break
+                raise RuntimeError(f"SuccessFactors {netloc}: page {page} has no jobs")
+            collect(results)
+        if len(seen) >= total:
+            return jobs
+    raise RuntimeError(f"SuccessFactors {netloc}: {len(seen)} of {total} jobs "
+                       f"after {_MAX_PASSES} passes")
 
 
 def fetch_successfactors(board):
