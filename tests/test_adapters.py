@@ -944,6 +944,161 @@ class TestWorkday(AdapterTestCase):
                 {"url": "https://acme.wd5.myworkdayjobs.com/"}, [])
 
 
+class TestWorkdayCap(AdapterTestCase):
+    """Workday serves at most 2000 postings per query: `total` reports 2000 and
+    any offset past it returns page 0 again (seen on Accenture, 2026-12-08). The
+    only way past the cap is to narrow the query with `appliedFacets` until each
+    slice is under it, then merge the slices."""
+
+    URL = "https://acme.wd5.myworkdayjobs.com/en-US/Careers"
+    CAP = 2000
+
+    def _server(self, postings, location=None):
+        """A fake capped Workday endpoint. `postings` are (number, {facet: [value
+        ids]}) pairs; a facet a posting lacks is simply absent from its dict.
+        `location` maps a posting number to a country id, served the way real
+        tenants do: a top-level `locationCountry` facet and a nested group."""
+        location = location or {}
+
+        def facets_of(n, f):
+            return dict(f, **({"locationCountry": [location[n]]} if n in location else {}))
+
+        rows = [(n, facets_of(n, f)) for n, f in postings]
+        params = sorted({p for _, f in rows for p in f})
+
+        def hit(f, applied):
+            return all(set(f.get(p, ())) & set(ids) for p, ids in applied.items())
+
+        cache = {}
+
+        def route(url, **kw):
+            body = kw["json"]
+            key = json.dumps(body["appliedFacets"], sort_keys=True)
+            if key not in cache:  # every page of a slice shares its match and facets
+                cache[key] = query(body["appliedFacets"])
+            match, facets = cache[key]
+            offset = body["offset"] if body["offset"] < self.CAP else 0  # the wrap
+            page = match[offset:offset + body["limit"]]
+            return jresp(payload={"total": min(len(match), self.CAP), "facets": facets,
+                                  "jobPostings": [self._posting(n) for n, _ in page]})
+
+        def query(applied):
+            match = [(n, f) for n, f in rows if hit(f, applied)]
+            facets = []
+            for p in params:
+                # Disjunctive counts: a facet's own selection doesn't narrow it.
+                others = {k: v for k, v in applied.items() if k != p}
+                counts = {}
+                for _, f in rows:
+                    if hit(f, others):
+                        for v in f.get(p, ()):
+                            counts[v] = counts.get(v, 0) + 1
+                values = [{"descriptor": v, "id": v, "count": c}
+                          for v, c in sorted(counts.items(), key=lambda kv: -kv[1])][:55]
+                facet = {"facetParameter": p, "descriptor": p, "values": values}
+                if p == "locationCountry":
+                    facets.append(dict(facet, descriptor="Country"))
+                    facet = {"facetParameter": "locationMainGroup",
+                             "values": [dict(facet, descriptor="Country")]}
+                facets.append(facet)
+            return match, facets
+        return route
+
+    @staticmethod
+    def _posting(n):
+        return {"title": f"Job {n}", "externalPath": f"/job/Toronto/Job_R{n}",
+                "bulletFields": [f"R{n}"], "locationsText": "Toronto",
+                "postedOn": "Posted Today"}
+
+    def _fetch(self, route):
+        jobs, fake = self.run_adapter(
+            workday, workday.fetch_workday, {"url": self.URL},
+            [("POST", "/wday/cxs/acme/Careers/jobs", route)])
+        return jobs, [c[2]["json"] for c in fake.calls if c[0] == "POST"]
+
+    def _assert_all_once(self, jobs, n):
+        self.assert_contract(jobs)
+        self.assertEqual(sorted(j["id"] for j in jobs), sorted(f"acme:R{i}" for i in range(n)))
+
+    def test_capped_board_is_split_on_a_facet(self):
+        """2500 postings across two job families: the board alone reports 2000 and
+        wraps, but each family is under the cap, so both together reach all 2500."""
+        postings = [(i, {"jobFamilyGroup": ["eng" if i % 2 else "ops"]}) for i in range(2500)]
+        jobs, bodies = self._fetch(self._server(postings))
+        self._assert_all_once(jobs, 2500)
+        self.assertTrue(all(b["offset"] < self.CAP for b in bodies),
+                        "an offset past the cap only re-reads page 0")
+
+    def test_board_under_the_cap_sends_todays_requests(self):
+        """1999 postings is one unfaceted query, paged as before: a board under
+        the cap must cost nothing extra, even though facets are on offer."""
+        postings = [(i, {"jobFamilyGroup": ["eng" if i % 2 else "ops"]}) for i in range(1999)]
+        jobs, bodies = self._fetch(self._server(postings))
+        self._assert_all_once(jobs, 1999)
+        self.assertEqual(sorted((b["offset"], b["appliedFacets"] == {}) for b in bodies),
+                         [(off, True) for off in range(0, 1999, 20)])
+
+    def test_slice_still_at_the_cap_is_split_again(self):
+        """One family holds 3000 postings, so its slice reports 2000 too; it is
+        split again on the next facet rather than read only to its own cap."""
+        postings = [(i, {"jobFamilyGroup": ["eng" if i < 3000 else "ops"],
+                         "timeType": ["full" if i % 2 else "part"]}) for i in range(4000)]
+        jobs, bodies = self._fetch(self._server(postings))
+        self._assert_all_once(jobs, 4000)
+        self.assertIn({"jobFamilyGroup": ["eng"], "timeType": ["full"]},
+                      [b["appliedFacets"] for b in bodies])
+
+    def test_location_facets_are_never_applied(self):
+        """Country splits evenly here and job family barely does, but HR mis-tags
+        countries, so slicing on them drops postings: never send one."""
+        postings = [(i, {"jobFamilyGroup": ["eng" if i < 1990 else "ops"]}) for i in range(2500)]
+        location = {i: "ca" if i % 2 else "us" for i in range(2500)}
+        jobs, bodies = self._fetch(self._server(postings, location))
+        self._assert_all_once(jobs, 2500)
+        self.assertFalse([b for b in bodies if "locationCountry" in b["appliedFacets"]])
+
+    def test_facet_that_reaches_every_posting_beats_an_even_one(self):
+        """`timeType` splits evenly but 100 postings carry no time type, so they
+        would sit in none of its slices; `jobFamilyGroup` reaches them all."""
+        postings = [(i, {"jobFamilyGroup": ["eng" if i < 1900 else "ops"],
+                         **({"timeType": ["full" if i % 2 else "part"]} if i >= 100 else {})})
+                    for i in range(2500)]
+        jobs, _ = self._fetch(self._server(postings))
+        self._assert_all_once(jobs, 2500)
+
+    def test_overlapping_slices_return_each_posting_once(self):
+        """Skills is multi-valued, so a posting sits in several of its slices.
+        It comes back once, and spends at most one detail lookup."""
+        skills = ["java", "sql", "cloud"]
+        postings = [(i, {"Skills": [skills[i % 3], skills[(i + 1) % 3]]}) for i in range(2500)]
+        route = self._server(postings)
+
+        def blank(url, **kw):  # Accenture's list view: no locationsText
+            resp = route(url, **kw)
+            for p in resp.json()["jobPostings"]:
+                del p["locationsText"]
+            return resp
+
+        jobs, fake = self.run_adapter(
+            workday, workday.fetch_workday, {"url": self.URL},
+            [("POST", "/wday/cxs/acme/Careers/jobs", blank),
+             ("GET", "/wday/cxs/acme/Careers/job/",
+              jresp(payload={"jobPostingInfo": {"location": "Toronto"}}))])
+        self._assert_all_once(jobs, 2500)
+        details = [c[1] for c in fake.calls if c[0] == "GET"]
+        self.assertEqual(len(details), len(set(details)))
+
+    def test_slice_no_facet_can_narrow_is_read_to_the_cap(self):
+        """Every posting is full time, so no split helps: read what the cap
+        allows instead of failing the board or re-reading page 0 past it."""
+        postings = [(i, {"timeType": ["full"]}) for i in range(2500)]
+        jobs, bodies = self._fetch(self._server(postings))
+        self.assert_contract(jobs)
+        self.assertEqual(len(jobs), self.CAP)
+        self.assertEqual(len({j["id"] for j in jobs}), self.CAP)
+        self.assertTrue(all(b["offset"] < self.CAP for b in bodies))
+
+
 class TestDayforce(AdapterTestCase):
     def _job(self, i):
         return {"jobPostingId": i, "jobTitle": f"Job {i}",

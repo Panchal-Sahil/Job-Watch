@@ -13,6 +13,14 @@ _MULTI_LOC_RE = re.compile(r"^\d+\s+locations?$", re.IGNORECASE)
 
 _PAGE_LIMIT = 20  # server-enforced; limit=21+ is a hard 400
 
+# One query serves at most 2000 postings: `total` reports 2000 and any offset
+# past it returns page 0 again (Accenture, 2026-12-08), so a bigger board is
+# fetched in facet slices. A facet lists at most 55 values; a longer list is cut.
+_CAP = 2000
+_FACET_VALUES_SHOWN = 55
+_LOCATION_FACET = re.compile(
+    r"countr|locat|region|state|province|jurisdiction|city|site|distance", re.IGNORECASE)
+
 # Workday throttles by pod, not tenant — a single shared pool drew 429s from
 # multiple wd5 tenants while wd3 was fine. Per-pod pools isolate the queues.
 # 8 threads stays below the ~19 concurrent requests that never triggered throttling.
@@ -76,9 +84,10 @@ def _request(send):
     return resp
 
 
-def _post_page(endpoint, offset):
-    """POST one page of the job list."""
-    body = {"appliedFacets": {}, "limit": _PAGE_LIMIT, "offset": offset, "searchText": ""}
+def _post_page(endpoint, offset, facets=None):
+    """POST one page of the job list, narrowed by `facets` ({param: [value id]})."""
+    body = {"appliedFacets": facets or {}, "limit": _PAGE_LIMIT, "offset": offset,
+            "searchText": ""}
     return _request(lambda: HTTP.post(endpoint, headers=HEADERS, json=body, timeout=TIMEOUT))
 
 
@@ -116,12 +125,94 @@ def _job_key(ext, bullets):
     return bullets[0]
 
 
-def _fetch_page(endpoint, offset):
-    """Fetch one page from the pod pool. Raises on bad status."""
+def _fetch_json(endpoint, offset, facets=None):
+    """Fetch one page's whole response from the pod pool. Raises on bad status."""
     polite_sleep(0.5)
-    resp = _post_page(endpoint, offset)
+    resp = _post_page(endpoint, offset, facets)
     resp.raise_for_status()
-    return resp.json().get("jobPostings", [])
+    return resp.json()
+
+
+def _fetch_page(endpoint, offset, facets=None):
+    """Fetch one page's postings from the pod pool. Raises on bad status."""
+    return _fetch_json(endpoint, offset, facets).get("jobPostings", [])
+
+
+def _sliceable(facet):
+    """A facet whose values carry counts and are not locations. That skips the
+    nested location group (values without counts), `distance`, and every
+    country/region/city facet: HR mis-tags countries, so slicing on them drops
+    postings."""
+    values = facet.get("values") or []
+    return bool(values) and "count" in values[0] and not _LOCATION_FACET.search(
+        f"{facet.get('facetParameter', '')} {facet.get('descriptor') or ''}")
+
+
+def _choose_split(facets, applied, expected):
+    """Pick the facet to split an over-cap slice on: `(param, values)`, or None.
+
+    Only `_sliceable` facets not already applied qualify. Of those, prefer the facet
+    that reaches the most of the `expected` postings (a posting with no value
+    for a facet is in none of its slices; a list cut short at 55 values misses
+    the tail), then the one that overlaps least (a multi-valued facet such as
+    Skills sums past `expected` and costs repeat pages), then the most even."""
+    best, best_key = None, None
+    for f in facets:
+        param, values = f.get("facetParameter", ""), f.get("values")
+        if param in applied or not _sliceable(f):
+            continue
+        counts = [v.get("count", 0) for v in values]
+        total = sum(counts)
+        if max(counts) >= expected:
+            continue  # one value holds the whole slice: no narrower than now
+        key = (min(total, expected), -max(total - expected, 0), -max(counts))
+        if best_key is None or key > best_key:
+            best, best_key = (param, values), key
+    return best
+
+
+def _expected(facets):
+    """A capped board's real size, which `total` hides: the largest sum over its
+    sliceable facets whose value list is complete (under 55 values). A facet
+    some postings lack sums short of it; Skills, multi-valued, is cut at 55."""
+    sums = [sum(v.get("count", 0) for v in f["values"]) for f in facets
+            if _sliceable(f) and len(f["values"]) < _FACET_VALUES_SHOWN]
+    return max(sums, default=_CAP)
+
+
+def _fetch_capped(pool, endpoint, root):
+    """Every page of a board whose page 0 (`root`) hit the cap.
+
+    Past `_CAP` an offset only re-reads page 0, so the query is narrowed with
+    `appliedFacets` until each slice is under the cap, one level of slices at a
+    time (page 0 of each slice decides whether it must split again). Then the
+    remaining pages of every slice are fetched in one fan-out. A slice no facet
+    can narrow is read as far as the cap allows. Slices may overlap (Skills is
+    multi-valued), so a posting is kept once, by `externalPath`, before anything
+    spends a detail lookup on it."""
+    pages, leaves = [], []
+    level = [({}, root, _expected(root.get("facets", [])))]
+    while level:
+        children = []
+        for applied, data, expected in level:
+            pages.append(data.get("jobPostings", []))
+            total = data.get("total", 0)
+            split = _choose_split(data.get("facets", []), applied, expected) \
+                if total >= _CAP else None
+            if split is None:
+                leaves.append((applied, min(total, _CAP)))
+                continue
+            param, values = split
+            children += [({**applied, param: [v["id"]]}, v["count"]) for v in values]
+        responses = pool.map(lambda c: _fetch_json(endpoint, 0, c[0]), children)
+        level = [(f, data, n) for (f, n), data in zip(children, responses)]
+    pages.extend(pool.map(lambda j: _fetch_page(endpoint, j[1], j[0]),
+                          [(f, off) for f, total in leaves
+                           for off in range(_PAGE_LIMIT, total, _PAGE_LIMIT)]))
+    unique = {}
+    for p in (p for postings in pages for p in postings):
+        unique.setdefault(p.get("externalPath") or id(p), p)
+    return [list(unique.values())]
 
 
 def fetch_workday(board):
@@ -172,8 +263,10 @@ def fetch_workday(board):
         pages = [data.get("jobPostings", [])]
         total = data.get("total", 0)
 
+        if pages[0] and total >= _CAP:
+            pages = _fetch_capped(_pool_for(host), endpoint, data)
         # Total is known — fan remaining pages out in parallel.
-        if pages[0]:
+        elif pages[0]:
             pages.extend(_pool_for(host).map(
                 lambda off: _fetch_page(endpoint, off),
                 range(_PAGE_LIMIT, total, _PAGE_LIMIT),
