@@ -57,6 +57,9 @@ A board's own `"query"` takes precedence; leave it unset to use the default.
 - **SuccessFactors**: hits `tile-search-results` and keeps the board URL's
   query string intact. Put the company's Canada/student facet params in the URL
   and they apply server-side.
+  On the newer Career Site Builder sites, if no standard location field is
+  filled, locations come from the fields the page itself shows on result cards
+  (e.g. a custom "Primary City" and "Country/Region").
 
 - **Oracle HCM**: uses the Candidate Experience REST API (clean JSON).
   Vanity domains (e.g. `jobs.nokia.com`) proxy only the UI, not the API. For
