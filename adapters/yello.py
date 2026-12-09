@@ -63,8 +63,7 @@ def fetch_yello(board):
     company = board.get("name", board_id)
     search_url = f"{origin}/job_boards/{board_id}/search"
 
-    jobs = []
-    req_ids = []  # parallel to jobs: the detail page lists it before the location
+    found = []  # (job, req_id): the detail page lists the req id before the location
     page = 1
     while True:
         resp = HTTP.get(
@@ -78,15 +77,14 @@ def fetch_yello(board):
 
         for slug, raw_title, req_id, posted in _JOB_RE.findall(data.get("html", "")):
             title = unescape(raw_title).strip()
-            jobs.append({
+            found.append(({
                 "id": f"yello:{board_id}:{req_id}",
                 "title": title,
                 "location": "",
                 "posted": posted.strip(),
                 "url": f"{origin}/jobs/{slug}?job_board_id={board_id}",
                 "company": company,
-            })
-            req_ids.append(req_id)
+            }, req_id))
 
         if not data.get("more_requisitions") or data.get("count_on_page", 0) == 0:
             break
@@ -95,8 +93,8 @@ def fetch_yello(board):
 
     # One request per job, so ask the advisory title_ok hint first.
     title_ok = board.get("title_ok") or (lambda _t: True)
-    for job, req_id in zip(jobs, req_ids):
+    for job, req_id in found:
         if not job["location"] and title_ok(job["title"]):
             job["location"] = _job_page_location(job["url"], req_id)
             polite_sleep(0.5)
-    return jobs
+    return [job for job, _ in found]
