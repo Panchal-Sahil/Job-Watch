@@ -1975,6 +1975,21 @@ class TestAvature(AdapterTestCase):
             [("GET", "careers.bank.com", jresp(text=page))])
         self.assertEqual(jobs, [])
 
+    def test_empty_results_container_is_an_empty_board(self):
+        # Lululemon/Xerox serve listings from the portal home page, whose
+        # page meta is empty; with no openings only the results container
+        # (and a placeholder article with no job link) is left.
+        page = self._portal_page(
+            "Careers", "careers", "",
+            '<div class="section__content__results"><div class="results">'
+            '<article class="article article--result"><h3>No results</h3>'
+            '</article></div></div>')
+        jobs, _ = self.run_adapter(
+            avature, avature.fetch_avature,
+            {"name": "Acme", "url": "https://careers.acme.com/en_US/careers"},
+            [("GET", "careers.acme.com", jresp(text=page))])
+        self.assertEqual(jobs, [])
+
 
 class TestJobvite(AdapterTestCase):
     """HTML-scraped Jobvite board at jobs.jobvite.com/<slug>."""
