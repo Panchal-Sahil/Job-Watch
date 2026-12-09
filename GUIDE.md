@@ -377,7 +377,7 @@ probe/              The probe tool, split into focused pieces:
   input_parse.py    Pulls names + URLs out of args and files.
   cli.py            Command-line handling.
 
-tests/              Automated tests for probe (run with unittest).
+tests/              Automated tests, offline (run with unittest).
 README.md           Reference: the full table of supported systems + per-system notes.
 CLAUDE.md           Notes for the AI assistant working on this repo.
 GUIDE.md            This file.
