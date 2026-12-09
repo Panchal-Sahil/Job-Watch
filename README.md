@@ -8,7 +8,7 @@ so repeat runs show only fresh postings.
 Terminal-only, no accounts, no database. Reads public career board APIs
 for personal use.
 
-Supports 23 ATS platforms. Other types plug in as small adapters.
+Supports 24 ATS platforms. Other types plug in as small adapters.
 
 | ATS | URL looks like | config `type` |
 |-----|----------------|---------------|
@@ -35,6 +35,7 @@ Supports 23 ATS platforms. Other types plug in as small adapters.
 | Workable | `apply.workable.com/<slug>` | `workable` |
 | Yello | `<sub>.yello.co/job_boards/<board_id>` | `yello` |
 | ZohoRecruit | `<org>.zohorecruit.com/jobs/<page>` | `zohorecruit` |
+| ADP Workforce Now | `workforcenow.adp.com/mascsr/.../recruitment.html?cid=<uuid>&...` | `adp` |
 
 - **Greenhouse/Lever/Ashby**: the slug comes from the last path segment. Override
   with `"token"`/`"company"`/`"board"`.
@@ -64,6 +65,11 @@ A board's own `"query"` takes precedence; leave it unset to use the default.
   with no public JSON API. Jobs come from the listing HTML, paged by following
   the "Next" link. Put the company's early-career filter params **in the
   board URL**; they apply server-side. No keyword search fallback.
+- **ADP Workforce Now**: every board shares one host and is keyed by the
+  `cid` (plus `ccId`/`lang`) in the board URL's query string, so give each board
+  a `"name"` — the host can't supply one. Fetches the whole board from the
+  public staffing API. If the URL is a company page that links to ADP, pin
+  `"cid"` (and optionally `"ccId"`, `"lang"`) as board fields; probe does this.
 
 Phenom, SuccessFactors, Eightfold, the iCIMS careers-home SPA, JazzHR, Jobvite,
 Avature, Yello, and ZohoRecruit scrape HTML or search by keyword. A site
