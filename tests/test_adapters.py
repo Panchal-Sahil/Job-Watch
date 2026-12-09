@@ -861,6 +861,82 @@ class TestWorkday(AdapterTestCase):
         self.assertEqual(jobs[0]["url"],
                          "https://acme.wd5.myworkdayjobs.com/Careers/job/Toronto/Title_R-1")
 
+    def _ids(self, *postings):
+        """Ids for list-view postings (real shapes, no detail lookups)."""
+        payload = {"total": len(postings), "jobPostings": list(postings)}
+        jobs, _ = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/Careers",
+             "title_ok": lambda t: False},
+            [("POST", "/wday/cxs/acme/Careers/jobs", jresp(payload=payload))])
+        self.assert_contract(jobs)
+        return [j["id"] for j in jobs]
+
+    def test_location_first_bullet_gives_distinct_ids(self):
+        """Parsons lists the location before the req id, so every posting in one
+        city shared an id and all but the first match were hidden for good."""
+        ids = self._ids(
+            {"title": "BIM Engineer",
+             "externalPath": "/job/SA---Riyadh/BIM-Engineer_R188489",
+             "bulletFields": ["SA - Riyadh", "R188489"]},
+            {"title": "Planning Engineer",
+             "externalPath": "/job/SA---Riyadh/Planning-Engineer_R188102",
+             "bulletFields": ["SA - Riyadh", "R188102"]})
+        self.assertEqual(ids, ["acme:R188489", "acme:R188102"])
+
+    def test_label_first_bullet_with_repost_suffix(self):
+        """Intel leads every posting with "Spotlight Job"; a reposted job's path
+        carries `-1` after the req id, which the bullet does not."""
+        ids = self._ids(
+            {"title": "3DIC Device Development Engineer",
+             "externalPath": "/job/US-Oregon-Hillsboro/"
+                             "XMLNAME-3DIC-Device-Development-Engineer_JR0289044-1",
+             "bulletFields": ["Spotlight Job", "JR0289044"]},
+            {"title": "Senior Staff Foundry Customer Engineer",
+             "externalPath": "/job/US-Oregon-Hillsboro/"
+                             "Senior-Staff-Foundry-Customer-Engineer_JR0289642",
+             "bulletFields": ["Spotlight Job", "JR0289642"]})
+        self.assertEqual(ids, ["acme:JR0289044", "acme:JR0289642"])
+
+    def test_req_id_first_with_repost_suffix_keeps_its_id(self):
+        """Accenture already leads with the req id; an exact match against the
+        path's `_R00344639-1` would miss it and change a working id."""
+        ids = self._ids(
+            {"title": "AI/ML Computational Scientist",
+             "externalPath": "/job/Riga/LLM-GenAI-engineer_R00344639-1",
+             "bulletFields": ["R00344639", "Riga"]})
+        self.assertEqual(ids, ["acme:R00344639"])
+
+    def test_hyphenated_req_id_kept_whole(self):
+        """AtkinsRealis ids contain a hyphen; stripping a `-<digits>` suffix from
+        the path would turn `R-173375` into `R` and match nothing. Its real list
+        view has the id as the only bullet, where the fallback would hide that, so
+        a Parsons-style location bullet is put in front of it."""
+        ids = self._ids(
+            {"title": "Administrator",
+             "externalPath": "/job/KR5-Seolleung-ro-93-gil/Administrator_R-173375",
+             "bulletFields": ["R-173375"]},
+            {"title": "Administrator",
+             "externalPath": "/job/KR5-Seolleung-ro-93-gil/Administrator_R-173375",
+             "bulletFields": ["KR.5 Seolleung-ro 93-gil", "R-173375"]})
+        self.assertEqual(ids, ["acme:R-173375", "acme:R-173375"])
+
+    def test_city_bullet_in_path_slug_is_not_the_id(self):
+        """Thomson Reuters' path slug repeats the city ("Eagan"), so a bullet must
+        match the trailing req id, not merely appear somewhere in the path."""
+        ids = self._ids(
+            {"title": "Sr. Account Executive",
+             "externalPath": "/job/United-States-of-America-Eagan-Minnesota/"
+                             "Sr-Account-Executive_JREQ205776",
+             "bulletFields": ["Eagan", "Minnesota", "JREQ205776"]})
+        self.assertEqual(ids, ["acme:JREQ205776"])
+
+    def test_no_bullets_keys_on_whole_path(self):
+        """Postings without `bulletFields` keep their existing id: the full path."""
+        ids = self._ids({"title": "Intern",
+                         "externalPath": "/job/Toronto/Intern_R1/apply"})
+        self.assertEqual(ids, ["acme:/job/Toronto/Intern_R1/apply"])
+
     def test_missing_site_raises(self):
         with self.assertRaises(ValueError):
             self.run_adapter(
