@@ -311,7 +311,10 @@ def _fetch_classic(parsed, company):
             polite_sleep(0.3)
         if len(jobs) >= total:
             return list(jobs.values())
-        total = declared() or 0  # the board can change mid-fetch, even empty out
+        total = declared()  # the board can change mid-fetch
+        if total is None:
+            raise RuntimeError(f"SuccessFactors {netloc}: search page declares no total "
+                               f"after {len(jobs)} jobs")
         if len(jobs) >= total:
             return list(jobs.values())
     raise RuntimeError(f"SuccessFactors {netloc}: {len(jobs)} of {total} jobs "

@@ -1885,14 +1885,16 @@ class TestSuccessFactorsClassic(AdapterTestCase):
                 f'Results <b>1 – 10</b> of <b>{total:,}</b></span>')
 
     def _fetch_tiles(self, tiles, total=30, later_total=None,
-                     url="https://careers.acme.com/search/"):
+                     url="https://careers.acme.com/search/", search_page=None):
         """A classic board: the modern API 404s, `tiles(startrow, sort)` answers each
-        tile request, and the search page declares `total` until the first tile
-        request, then `later_total` (the board changed mid-fetch)."""
+        tile request, and the search page (rendered by `search_page(total)`)
+        declares `total` until the first tile request, then `later_total` (the
+        board changed mid-fetch)."""
+        render = search_page or self._search_page
         paged = []
 
         def search(u, **kw):
-            return jresp(text=self._search_page(
+            return jresp(text=render(
                 later_total if paged and later_total is not None else total))
 
         def tile_page(u, **kw):
@@ -1912,11 +1914,12 @@ class TestSuccessFactorsClassic(AdapterTestCase):
     @staticmethod
     def _windowed(start, sort, total=30, size=10):
         """Live RMK breaks sort ties per startrow window, so overlapping windows
-        disagree: by date (desc) the page at 10 repeats 5-9 and 15-19 never shows.
-        Past the end the server wraps to page 0 instead of answering empty (Nestle)."""
+        disagree: by date (desc, also the default order) the page at 10 repeats 5-9
+        and 15-19 never shows. Past the end the server wraps to page 0 instead of
+        answering empty (Nestle)."""
         if start >= total:
             start = 0
-        if sort == ("referencedate", "desc") and start == 10:
+        if sort in (("referencedate", "desc"), ("", "")) and start == 10:
             return range(5, 15)
         return range(start, min(start + size, total))
 
@@ -1932,10 +1935,11 @@ class TestSuccessFactorsClassic(AdapterTestCase):
     def test_more_results_layout_declares_total_in_its_config(self):
         """The "More results" layout has no pagination label; its embedded config
         declares the count instead (live DynaTrace, Descartes)."""
-        self._search_page = lambda total: (
-            'j2w.SearchResults.init({ apiEndpoint: "tile-search-results", '
-            f'jobRecordsPerPage: parseInt("10"), jobRecordsFound: parseInt("{total}") }});')
-        jobs, _ = self._fetch_tiles(self._windowed)
+        def config_page(total):
+            return ('j2w.SearchResults.init({ apiEndpoint: "tile-search-results", '
+                    f'jobRecordsPerPage: parseInt("10"), '
+                    f'jobRecordsFound: parseInt("{total}") }});')
+        jobs, _ = self._fetch_tiles(self._windowed, search_page=config_page)
         self.assertEqual(self._ids(jobs), list(range(30)))
 
     def test_jobs_missing_under_every_sort_fail_the_board(self):
@@ -1976,6 +1980,23 @@ class TestSuccessFactorsClassic(AdapterTestCase):
                 if "?" in board_url:
                     self.assertTrue(all("optionsFacetsDD_country=CA" in u
                                         for u in gets if "tile-search-results" in u))
+
+    def test_total_vanishing_mid_fetch_fails_the_board(self):
+        """A re-read that declares nothing can't vouch for the 25 jobs collected."""
+        def skipping(start, sort):
+            return range(5, 15) if start == 10 else self._windowed(start, sort)
+        def vanishing(total):  # declares 30, then nothing
+            return self._search_page(total) if total else "no results"
+        with self.assertRaisesRegex(RuntimeError, "no total"):
+            self._fetch_tiles(skipping, later_total=0, search_page=vanishing)
+
+    def test_failed_tile_page_fails_the_board(self):
+        def flaky(start, sort):
+            if start == 10:
+                raise RuntimeError("HTTP 500")
+            return self._windowed(start, sort)
+        with self.assertRaisesRegex(RuntimeError, "HTTP 500"):
+            self._fetch_tiles(flaky)
 
     def _fetch_unlabelled(self, tiles):
         """A search page with no pagination label, and tile pages answering `tiles`."""
