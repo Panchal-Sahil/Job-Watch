@@ -12,7 +12,7 @@ def _ats_location(p):
     parts = (ats.get("city"), ats.get("state") or ats.get("province"),
              ats.get("country"))
     location = ", ".join(x for x in parts if x)
-    if location and p.get("locationType") == "1":
+    if location and (p.get("isRemote") or p.get("locationType") == "1"):
         location += " (Remote)"
     return location
 

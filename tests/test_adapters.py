@@ -258,6 +258,7 @@ class TestBambooHR(AdapterTestCase):
             bamboohr, bamboohr.fetch_bamboohr,
             {"url": "https://acme.bamboohr.com/careers"},
             [("GET", "acme.bamboohr.com/careers/list", jresp(payload=payload))])
+        self.assert_contract(jobs)
         self.assertEqual(jobs[0]["location"], "Tondo, Manila, Philippines (Remote)")
 
     def test_office_location_wins_over_ats_location(self):
@@ -273,7 +274,25 @@ class TestBambooHR(AdapterTestCase):
             bamboohr, bamboohr.fetch_bamboohr,
             {"url": "https://acme.bamboohr.com/careers"},
             [("GET", "acme.bamboohr.com/careers/list", jresp(payload=payload))])
+        self.assert_contract(jobs)
         self.assertEqual(jobs[0]["location"], "Belgrade, New Belgrade")
+
+    def test_ats_location_remote_suffix_follows_remote_flags(self):
+        # The suffix comes from locationType "1" or isRemote, not from atsLocation.
+        ats = {"country": "Canada", "state": "Ontario", "province": None, "city": "Ottawa"}
+        payload = {"result": [
+            {"id": "1", "jobOpeningName": "A", "location": {}, "atsLocation": ats,
+             "isRemote": None, "locationType": "0"},
+            {"id": "2", "jobOpeningName": "B", "location": {}, "atsLocation": ats,
+             "isRemote": True, "locationType": "0"},
+        ]}
+        jobs, _ = self.run_adapter(
+            bamboohr, bamboohr.fetch_bamboohr,
+            {"url": "https://acme.bamboohr.com/careers"},
+            [("GET", "acme.bamboohr.com/careers/list", jresp(payload=payload))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"], "Ottawa, Ontario, Canada")
+        self.assertEqual(jobs[1]["location"], "Ottawa, Ontario, Canada (Remote)")
 
 
 class TestRippling(AdapterTestCase):
