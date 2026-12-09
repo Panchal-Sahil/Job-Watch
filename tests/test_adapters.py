@@ -1367,6 +1367,20 @@ class TestSuccessFactorsModern(AdapterTestCase):
         self.assertEqual(body["categoryId"], 9558355)  # an int: a string gets HTML back
         self.assertEqual(body["facetFilters"], {"custCountryRegion": ["Canada"]})
 
+    def test_filtered_page0_failure_falls_back_to_classic(self):
+        landing = self._app_params("9558355", "")
+        jobs, fake = self.run_adapter(
+            successfactors, successfactors.fetch_successfactors,
+            {"name": "Acme", "url": "https://careers.acme.com/go/Jobs/9558355/"},
+            [("GET", "careers.acme.com/go/Jobs/9558355/tile-search-results",
+              jresp(text="<html></html>")),
+             ("GET", "careers.acme.com/go/Jobs", jresp(text=landing)),
+             ("POST", "/services/recruiting/v1/jobs", jresp(text="<!DOCTYPE html>"))])
+        self.assertEqual(jobs, [])
+        posts = [c for c in fake.calls if c[0] == "POST"]
+        self.assertEqual(json.loads(posts[0][2]["data"])["categoryId"], 9558355)
+        self.assertTrue(any("tile-search-results" in c[1] for c in fake.calls))
+
     def test_page_without_filters_posts_unfiltered_body(self):
         body = self._posted_bodies(self._app_params("", ""))[0]
         self.assertEqual(body, {"keywords": "", "locale": "en_US", "location": "",
