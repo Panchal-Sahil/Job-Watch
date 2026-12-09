@@ -1137,6 +1137,82 @@ class TestICIMSClassic(AdapterTestCase):
         self.assertFalse(jobs[0]["url"].endswith("/login"))
         self.assertEqual(jobs[0]["url"], "https://students-acme.icims.com/jobs/33306")
 
+    # Trimmed from live tenants (2026-12): some put the location in the card's
+    # additionalFields <dt>/<dd> list instead of the header, under a tenant-chosen
+    # label ("Location Name", "City" + "State", "Job Location"). The constant is the
+    # map-marker glyph on each location <dt>.
+    @staticmethod
+    def _header_tag(label, value, marker=True):
+        glyph = ('<span class="glyphicons glyphicons-map-marker" aria-hidden="true"></span>\n'
+                 if marker else "")
+        return ('<div class="iCIMS_JobHeaderTag">\n'
+                f'<dt class="iCIMS_JobHeaderField">{glyph}'
+                f'<span class="sr-only field-label">{label}</span>\n</dt>\n'
+                f'<dd class="iCIMS_JobHeaderData"><span >\n{value}</span>\n</dd>\n</div>\n')
+
+    def _detail_card(self, jid, title, fields=""):
+        return ('<li class="iCIMS_JobCardItem">\n'
+                '<div class="col-xs-6 header left">\n</div>\n'
+                f'<a href="https://careers-acme.icims.com/jobs/{jid}/x/job?in_iframe=1">'
+                f'<h3 >\n{title}</h3></a>\n'
+                '<div class="col-xs-12 additionalFields">\n<dl class="iCIMS_JobHeaderGroup">\n'
+                f'{fields}'
+                + self._header_tag("Category", "Engineering", marker=False) +
+                '</dl>\n</div>\n</li>')
+
+    def test_location_from_map_marker_fields(self):
+        cards = (self._detail_card("1", "Analyst", self._header_tag("Location Name", "Duluth MN"))
+                 + self._detail_card("2", "Designer", self._header_tag("City", "Chicago")
+                                     + self._header_tag("State", "IL")))
+        jobs, _ = self.run_adapter(
+            icims, icims.fetch_icims, {"url": "https://careers-acme.icims.com/jobs/search"},
+            [("GET", "careers-acme.icims.com/jobs/search", jresp(text=cards))])
+        self.assertEqual([j["location"] for j in jobs], ["Duluth MN", "Chicago, IL"])
+
+    def test_map_marker_match_stays_within_its_field(self):
+        """An unexpected <dd> shape must not let the match run on into the next
+        field (here Category) and report it as the location."""
+        odd = self._header_tag("City", "Ottawa").replace("<span >", '<span class="x">')
+        jobs, _ = self.run_adapter(
+            icims, icims.fetch_icims,
+            {"url": "https://careers-acme.icims.com/jobs/search", "title_ok": lambda t: False},
+            [("GET", "careers-acme.icims.com/jobs/search",
+              jresp(text=self._detail_card("1", "Analyst", odd)))])
+        self.assertEqual(jobs[0]["location"], "Ottawa")
+
+    # FGF Brands: the card carries no location field at all; only the job page does.
+    DETAIL_PAGE = ('<dl class="iCIMS_JobHeaderGroup">\n'
+                   + _header_tag.__func__("Job Locations", "CA-ON-Greater Toronto Area")
+                   + '</dl>')
+
+    def _no_location_board(self, title_ok, detail_html=None):
+        return self.run_adapter(
+            icims, icims.fetch_icims,
+            {"url": "https://careers-acme.icims.com/jobs/search", "title_ok": title_ok},
+            [("GET", "careers-acme.icims.com/jobs/search",
+              jresp(text=self._detail_card("29545", "AI Engineer Co-op"))),
+             ("GET", "careers-acme.icims.com/jobs/29545/",
+              jresp(text=detail_html or self.DETAIL_PAGE))])
+
+    def test_location_falls_back_to_job_page(self):
+        jobs, fake = self._no_location_board(lambda t: True)
+        self.assertEqual(jobs[0]["location"], "CA-ON-Greater Toronto Area")
+        detail = [c for c in fake.calls if "/jobs/29545/" in c[1]]
+        self.assertEqual(len(detail), 1)
+        self.assertEqual(detail[0][2].get("params"), {"in_iframe": "1"})
+
+    def test_job_page_fallback_reads_json_ld(self):
+        ld = ('<script type="application/ld+json">{"@type":"JobPosting","jobLocation":[{"@type":"Place",'
+              '"address":{"addressLocality":"Greater Toronto Area","addressRegion":"ON",'
+              '"addressCountry":"CA","streetAddress":"UNAVAILABLE"}}]}</script>')
+        jobs, _ = self._no_location_board(lambda t: True, detail_html=ld)
+        self.assertEqual(jobs[0]["location"], "Greater Toronto Area, ON, CA")
+
+    def test_job_page_skipped_when_title_cannot_pass(self):
+        jobs, fake = self._no_location_board(lambda t: False)
+        self.assertEqual(jobs[0]["location"], "")
+        self.assertFalse([c for c in fake.calls if "/jobs/29545/" in c[1]])
+
 
 class TestSuccessFactorsClassic(AdapterTestCase):
     """Classic RMK tile scrape — reached when the modern API page-0 POST fails."""

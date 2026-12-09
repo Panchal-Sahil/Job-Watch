@@ -1,21 +1,31 @@
 """iCIMS ATS adapter — classic portal (*.icims.com) and careers-home SPA (vanity domains)."""
 
 import html
+import json
 import re
 from datetime import datetime
 from urllib.parse import parse_qsl, urlparse
 
-from adapters.common import BROWSER_UA, new_session, TIMEOUT, name_from_slug
+from adapters.common import BROWSER_UA, new_session, polite_sleep, TIMEOUT, name_from_slug
 
 _HOME_PAGE_SIZE = 100  # sent as `limit`; server default is 10
 
 _CARD = re.compile(r'<li class="iCIMS_JobCardItem">(.*?)</li>', re.S)
 _HREF = re.compile(r'href="([^"]*?/jobs/(\d+)/[^"]*?)"')
 _TITLE = re.compile(r"<h3[^>]*>\s*(.*?)\s*</h3>", re.S)
-# Card layouts vary between tenants — match by label, not position.
+# Card layouts vary between tenants. Header layout: matched by label.
 _LOC = re.compile(
     r'field-label">(?:Job Locations|Location)</span>\s*<span\s*>\s*(.*?)\s*</span>', re.S
 )
+# additionalFields <dt>/<dd> layout (also the job page): the label is tenant-chosen
+# ("City", "State", "Location Name", ...), but every location <dt> carries the
+# map-marker glyph. Several such fields (City + State) are joined in order.
+_MARKER_LOC = re.compile(
+    r'<dt[^>]*>\s*<span[^>]*map-marker[^>]*>(?:(?!</dt>).)*</dt>\s*'
+    r'<dd[^>]*>\s*<span[^>]*>\s*(.*?)\s*</span>',
+    re.S,
+)
+_LD_JSON = re.compile(r'<script type="application/ld\+json">(.*?)</script>', re.S)
 _POSTED = re.compile(r'Posted Date</(?:span|dt)>.*?<span title="([^"]*)"', re.S)
 _PAGES = re.compile(r"Page\s+\d+\s+of\s+(\d+)")
 _TAGS = re.compile(r"<[^>]+>")
@@ -23,6 +33,45 @@ _TAGS = re.compile(r"<[^>]+>")
 
 def _clean(text):
     return html.unescape(_TAGS.sub("", text)).strip()
+
+
+def _location(fragment):
+    m = _LOC.search(fragment)
+    if m:
+        return _clean(m.group(1))
+    return ", ".join(v for v in map(_clean, _MARKER_LOC.findall(fragment)) if v)
+
+
+def _ld_location(page_html):
+    """jobLocation addresses from the job page's JSON-LD; iCIMS pads unknown parts
+    with the literal "UNAVAILABLE"."""
+    places = []
+    for blob in _LD_JSON.findall(page_html):
+        try:
+            data = json.loads(blob)
+        except ValueError:
+            continue
+        locs = data.get("jobLocation") if isinstance(data, dict) else None
+        for place in locs if isinstance(locs, list) else [locs] if locs else []:
+            addr = (place or {}).get("address") or {}
+            parts = [str(addr.get(k) or "").strip()
+                     for k in ("addressLocality", "addressRegion", "addressCountry")]
+            text = ", ".join(p for p in parts if p and p != "UNAVAILABLE")
+            if text:
+                places.append(text)
+    return "; ".join(places)
+
+
+def _job_page_location(sess, url):
+    """Location from the job's own page, for tenants whose cards omit it. A failed
+    fetch just leaves the location blank rather than sinking the board."""
+    try:
+        r = sess.get(url, params={"in_iframe": "1"}, timeout=TIMEOUT)
+    except OSError:  # requests.RequestException is an OSError
+        return ""
+    if not r.ok:
+        return ""
+    return _location(r.text) or _ld_location(r.text)
 
 
 def _norm_date(raw):
@@ -42,12 +91,11 @@ def _parse_cards(page_html, namespace, company):
         jid = href.group(2)
         url = href.group(1).split("?")[0].removesuffix("/login")
         title = _TITLE.search(card)
-        loc = _LOC.search(card)
         posted = _POSTED.search(card)
         jobs.append({
             "id": f"icims:{namespace}:{jid}",
             "title": _clean(title.group(1)) if title else "",
-            "location": _clean(loc.group(1)) if loc else "",
+            "location": _location(card),
             "posted": _norm_date(posted.group(1)) if posted else "",
             "url": url,
             "company": company,
@@ -124,6 +172,14 @@ def fetch_icims(board):
         r = sess.get(search, params={**base_params, "pr": pr}, timeout=TIMEOUT)
         r.raise_for_status()
         jobs.extend(_parse_cards(r.text, namespace, company))
+
+    # Some tenants leave the location off the card entirely; only the job page has
+    # it. One request per job, so ask the advisory title_ok hint first.
+    title_ok = board.get("title_ok") or (lambda _t: True)
+    for job in jobs:
+        if not job["location"] and title_ok(job["title"]):
+            job["location"] = _job_page_location(sess, job["url"])
+            polite_sleep(0.5)
     return jobs
 
 
