@@ -1940,6 +1940,41 @@ class TestAvature(AdapterTestCase):
             [("GET", "careers.acme.com", jresp(text=page))])
         self.assertEqual(jobs[0]["location"], "Toronto, Canada")
 
+    @staticmethod
+    def _portal_page(name, url_path, page, body):
+        return (
+            f'<meta name="avature.portal.name" content="{name}"/>'
+            f'<meta name="avature.portal.urlPath" content="{url_path}"/>'
+            + (f'<meta name="avature.portal.page" content="{page}"/>' if page
+               else '<meta name="avature.portal.page" content/>')
+            + body
+        )
+
+    def test_non_listing_portal_raises(self):
+        # McKinsey: jobs.mckinsey.com is the "Careers Legacy" application
+        # portal; it has no results container and no SearchJobs page, so
+        # returning [] would hide that the board can't be fetched.
+        page = self._portal_page(
+            "Careers Legacy", "careerslegacy", "",
+            '<a href="https://jobs.mckinsey.com/careerslegacy/Login">Log in</a>')
+        with self.assertRaisesRegex(RuntimeError, "careerslegacy"):
+            self.run_adapter(
+                avature, avature.fetch_avature,
+                {"name": "McKinsey", "url": "https://jobs.mckinsey.com"},
+                [("GET", "jobs.mckinsey.com", jresp(text=page))])
+
+    def test_empty_search_page_is_an_empty_board(self):
+        # National Bank with no openings: the search page drops its results
+        # container entirely, but still declares itself the SearchJobs page.
+        page = self._portal_page(
+            "Careers", "careers", "searchjobs",
+            '<div class="section__content section__content--community"></div>')
+        jobs, _ = self.run_adapter(
+            avature, avature.fetch_avature,
+            {"name": "Bank", "url": "https://careers.bank.com/en_CA/careers/searchjobs/"},
+            [("GET", "careers.bank.com", jresp(text=page))])
+        self.assertEqual(jobs, [])
+
 
 class TestJobvite(AdapterTestCase):
     """HTML-scraped Jobvite board at jobs.jobvite.com/<slug>."""

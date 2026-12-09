@@ -13,7 +13,9 @@ Pagination follows the "Next" link (paginationNextLink) in the HTML using
 either folderOffset/folderRecordsPerPage or jobOffset/jobRecordsPerPage params.
 
 The board 'url' is the full search URL with any pre-configured filter params
-(e.g. early-career category filters) already baked in.
+(e.g. early-career category filters) already baked in. A first page with no
+jobs that isn't a job listing at all (a login or application portal) raises,
+so the board shows as failed instead of silently empty.
 """
 
 import re
@@ -58,6 +60,8 @@ _ROW_LINK_RE = re.compile(
 _ROW_LOC_RE = re.compile(r'<td[^>]*>\s*([^<\n]+?)\s*</td>')
 
 _NEXT_RE = re.compile(r'paginationNextLink.*?href="([^"]+)"', re.DOTALL)
+
+_META_RE = re.compile(r'<meta name="avature\.portal\.(\w+)" content(?:="([^"]*)")?')
 
 
 def _text(fragment):
@@ -152,6 +156,24 @@ def _parse_rows(html, host, company):
     return jobs
 
 
+def _check_listing(html, url):
+    """Raise if a first page that parsed no jobs isn't a job listing at all.
+
+    Some boards point at an Avature portal with no job search (McKinsey's
+    jobs.mckinsey.com is a "Careers Legacy" application portal), and reading
+    them as an empty board would hide that the board can't be fetched. A
+    listing declares itself by its results container or, when a search finds
+    nothing and that container is dropped, by its portal page meta."""
+    if 'section__content__results' in html:
+        return
+    meta = {k: unescape(v) for k, v in _META_RE.findall(html)}
+    if meta.get('page', '').lower() == 'searchjobs':
+        return
+    raise RuntimeError(
+        f"no job listing at {url} (Avature portal "
+        f"{meta.get('name', '?')!r}, path {meta.get('urlPath', '?')!r})")
+
+
 def fetch_avature(board):
     """Avature vanity portal (HTML-scraped, article and table templates)."""
     url = board["url"]
@@ -161,7 +183,7 @@ def fetch_avature(board):
     jobs = []
     page_url = url
 
-    for _ in range(200):
+    for page_no in range(200):
         r = HTTP.get(page_url, headers={"User-Agent": BROWSER_UA}, timeout=TIMEOUT)
         r.raise_for_status()
         html = r.text
@@ -170,6 +192,9 @@ def fetch_avature(board):
             page_jobs = _parse_articles(html, host, company)
         else:
             page_jobs = _parse_rows(html, host, company)
+
+        if page_no == 0 and not page_jobs:
+            _check_listing(html, url)
 
         for job in page_jobs:
             if job["id"] not in seen_ids:
