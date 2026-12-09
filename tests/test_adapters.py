@@ -1226,6 +1226,18 @@ class TestICIMSClassic(AdapterTestCase):
         jobs, _ = self._no_location_board(lambda t: True, detail_html=ld)
         self.assertEqual(jobs[0]["location"], "Toronto, ON, CA")
 
+    def test_json_ld_script_and_wrapper_variants(self):
+        posting = '{"@type":"JobPosting","jobLocation":{"address":"Toronto, ON"}}'
+        variants = {
+            "attributed tag": f"<script nonce='abc' type='application/ld+json'>{posting}</script>",
+            "top-level array": f'<script type="application/ld+json">[{posting}]</script>',
+            "@graph": f'<script type="application/ld+json">{{"@graph":[{posting}]}}</script>',
+        }
+        for name, ld in variants.items():
+            with self.subTest(name):
+                jobs, _ = self._no_location_board(lambda t: True, detail_html=ld)
+                self.assertEqual(jobs[0]["location"], "Toronto, ON")
+
     def test_job_page_skipped_when_title_cannot_pass(self):
         jobs, fake = self._no_location_board(lambda t: False)
         self.assertEqual(jobs[0]["location"], "")

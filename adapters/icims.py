@@ -25,7 +25,9 @@ _MARKER_LOC = re.compile(
     r'<dd[^>]*>\s*<span[^>]*>\s*(.*?)\s*</span>',
     re.S,
 )
-_LD_JSON = re.compile(r'<script type="application/ld\+json">(.*?)</script>', re.S)
+_LD_JSON = re.compile(
+    r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', re.S
+)
 _POSTED = re.compile(r'Posted Date</(?:span|dt)>.*?<span title="([^"]*)"', re.S)
 _PAGES = re.compile(r"Page\s+\d+\s+of\s+(\d+)")
 _TAGS = re.compile(r"<[^>]+>")
@@ -51,12 +53,23 @@ def _ld_location(page_html):
             data = json.loads(blob)
         except ValueError:
             continue
-        locs = data.get("jobLocation") if isinstance(data, dict) else None
-        for place in locs if isinstance(locs, list) else [locs] if locs else []:
-            text = _ld_place_text(place)
-            if text:
-                places.append(text)
+        for node in _ld_nodes(data):
+            locs = node.get("jobLocation")
+            for place in locs if isinstance(locs, list) else [locs] if locs else []:
+                text = _ld_place_text(place)
+                if text:
+                    places.append(text)
     return "; ".join(places)
+
+
+def _ld_nodes(data):
+    """Every object in a JSON-LD blob: it may be one node, a list, or @graph."""
+    if isinstance(data, list):
+        for item in data:
+            yield from _ld_nodes(item)
+    elif isinstance(data, dict):
+        yield data
+        yield from _ld_nodes(data.get("@graph"))
 
 
 def _ld_place_text(place):
