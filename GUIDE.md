@@ -289,7 +289,9 @@ python3 -m unittest tests.test_detect -v       # verbose: list each test
 
 The tests use Python's built-in `unittest` and fake the network (`tests/fakehttp.py`), so
 they're deterministic — **keep it that way** (no `pip install pytest`); the whole project
-is intentionally zero-extra-dependencies.
+is intentionally zero-extra-dependencies. `tests/test_standards.py` enforces this: it fails
+if runtime code imports anything beyond the stdlib and `requests`, or if a test imports
+anything beyond the stdlib. The rules a reviewer checks by hand are in `CODING_STANDARDS.md`.
 
 ### Testing a single board live
 
