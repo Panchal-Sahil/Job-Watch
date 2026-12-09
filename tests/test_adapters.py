@@ -20,6 +20,7 @@ import os
 import sys
 import unittest
 from unittest import mock
+from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -1861,7 +1862,8 @@ class TestSuccessFactorsClassic(AdapterTestCase):
         jobs, fake = self.run_adapter(
             successfactors, successfactors.fetch_successfactors,
             {"name": "Acme", "url": "https://careers.acme.com/search/"},
-            [("GET", "careers.acme.com/search", jresp(text="ok")),          # modern warm-up
+            [("GET", "careers.acme.com/search",                             # warm-up, total
+              jresp(text=self._search_page(1))),
              ("POST", "/services/recruiting/v1/jobs", jresp(status=404)),   # not modern
              ("GET", "tile-search-results", jresp(text=self.TILES))])
         self.assert_contract(jobs)
@@ -1870,6 +1872,150 @@ class TestSuccessFactorsClassic(AdapterTestCase):
         self.assertEqual(jobs[0]["title"], "Software Intern")
         self.assertEqual(jobs[0]["location"], "Toronto, ON")
         self.assertTrue(any("tile-search-results" in c[1] for c in fake.calls))
+
+    @staticmethod
+    def _tile(i):
+        return (f'<li class="job-tile job-id-{i}" data-url="/job/Toronto-ON/{i}/">'
+                f'<span class="section-title title">Job {i}</span>'
+                f'<span class="job-location">Toronto, ON</span></li>')
+
+    @staticmethod
+    def _search_page(total):
+        return ('<span class="paginationLabel" aria-label="Results 1 – 10">'
+                f'Results <b>1 – 10</b> of <b>{total:,}</b></span>')
+
+    def _fetch_tiles(self, tiles, total=30, later_total=None,
+                     url="https://careers.acme.com/search/", search_page=None):
+        """A classic board: the modern API 404s, `tiles(startrow, sort)` answers each
+        tile request, and the search page (rendered by `search_page(total)`)
+        declares `total` until the first tile request, then `later_total` (the
+        board changed mid-fetch)."""
+        render = search_page or self._search_page
+        paged = []
+
+        def search(u, **kw):
+            return jresp(text=render(
+                later_total if paged and later_total is not None else total))
+
+        def tile_page(u, **kw):
+            paged.append(u)
+            q = parse_qs(urlparse(u).query)
+            sort = (q.get("sortColumn", [""])[0], q.get("sortDirection", [""])[0])
+            ids = tiles(int(q["startrow"][0]), sort)
+            return jresp(text="".join(self._tile(i) for i in ids))
+
+        return self.run_adapter(
+            successfactors, successfactors.fetch_successfactors,
+            {"name": "Acme", "url": url},
+            [("POST", "/services/recruiting/v1/jobs", jresp(status=404)),
+             ("GET", "tile-search-results", tile_page),
+             ("GET", "careers.acme.com", search)])
+
+    @staticmethod
+    def _windowed(start, sort, total=30, size=10):
+        """Live RMK breaks sort ties per startrow window, so overlapping windows
+        disagree: by date (desc, also the default order) the page at 10 repeats 5-9
+        and 15-19 never shows. Past the end the server wraps to page 0 instead of
+        answering empty (Nestle)."""
+        if start >= total:
+            start = 0
+        if sort in (("referencedate", "desc"), ("", "")) and start == 10:
+            return range(5, 15)
+        return range(start, min(start + size, total))
+
+    @staticmethod
+    def _ids(jobs):
+        return sorted(int(j["id"].rsplit(":", 1)[1]) for j in jobs)
+
+    def test_window_dependent_order_still_returns_every_job(self):
+        jobs, _ = self._fetch_tiles(self._windowed)
+        self.assert_contract(jobs)
+        self.assertEqual(self._ids(jobs), list(range(30)))
+
+    def test_more_results_layout_declares_total_in_its_config(self):
+        """The "More results" layout has no pagination label; its embedded config
+        declares the count instead (live DynaTrace, Descartes)."""
+        def config_page(total):
+            return ('j2w.SearchResults.init({ apiEndpoint: "tile-search-results", '
+                    f'jobRecordsPerPage: parseInt("10"), '
+                    f'jobRecordsFound: parseInt("{total}") }});')
+        jobs, _ = self._fetch_tiles(self._windowed, search_page=config_page)
+        self.assertEqual(self._ids(jobs), list(range(30)))
+
+    def test_jobs_missing_under_every_sort_fail_the_board(self):
+        """No order ever shows 15-19: a short result must fail, not pass as complete."""
+        def skipping(start, sort):
+            return range(5, 15) if start == 10 else self._windowed(start, sort)
+        with self.assertRaisesRegex(RuntimeError, "25 of 30 jobs"):
+            self._fetch_tiles(skipping)
+
+    def test_board_shrinking_mid_fetch_is_complete(self):
+        """Job 29 is taken down after the first total was read: the re-read total
+        (29) is met, so the board passes after one sort order."""
+        orders = []
+
+        def shrunk(start, sort):
+            orders.append(sort)
+            return range(start, min(start + 10, 29)) if start < 29 else range(10)
+        jobs, _ = self._fetch_tiles(shrunk, later_total=29)
+        self.assertEqual(self._ids(jobs), list(range(29)))
+        self.assertEqual(set(orders), {("referencedate", "desc")})
+
+    def test_total_is_read_from_the_boards_search_page(self):
+        """The total lives only on the search page, filtered like the board, so a
+        root or subsite board URL is mapped onto its search page, query kept."""
+        cases = {
+            "https://careers.acme.com": "https://careers.acme.com/search/",
+            "https://careers.acme.com/sub.acme.com/search":
+                "https://careers.acme.com/sub.acme.com/search/",
+            "https://careers.acme.com/SearchJobs/?q=&optionsFacetsDD_country=CA":
+                "https://careers.acme.com/search/?q=&optionsFacetsDD_country=CA",
+        }
+        for board_url, search_url in cases.items():
+            with self.subTest(board_url):
+                jobs, fake = self._fetch_tiles(self._windowed, url=board_url)
+                gets = [c[1] for c in fake.calls if c[0] == "GET"]
+                self.assertIn(search_url, gets)
+                self.assertEqual(len(jobs), 30)
+                if "?" in board_url:
+                    self.assertTrue(all("optionsFacetsDD_country=CA" in u
+                                        for u in gets if "tile-search-results" in u))
+
+    def test_total_vanishing_mid_fetch_fails_the_board(self):
+        """A re-read that declares nothing can't vouch for the 25 jobs collected."""
+        def skipping(start, sort):
+            return range(5, 15) if start == 10 else self._windowed(start, sort)
+        def vanishing(total):  # declares 30, then nothing
+            return self._search_page(total) if total else "no results"
+        with self.assertRaisesRegex(RuntimeError, "no total"):
+            self._fetch_tiles(skipping, later_total=0, search_page=vanishing)
+
+    def test_failed_tile_page_fails_the_board(self):
+        def flaky(start, sort):
+            if start == 10:
+                raise RuntimeError("HTTP 500")
+            return self._windowed(start, sort)
+        with self.assertRaisesRegex(RuntimeError, "HTTP 500"):
+            self._fetch_tiles(flaky)
+
+    def _fetch_unlabelled(self, tiles):
+        """A search page with no pagination label, and tile pages answering `tiles`."""
+        return self.run_adapter(
+            successfactors, successfactors.fetch_successfactors,
+            {"name": "Acme", "url": "https://careers.acme.com/search/"},
+            [("POST", "/services/recruiting/v1/jobs", jresp(status=404)),
+             ("GET", "tile-search-results", jresp(text=tiles)),
+             ("GET", "careers.acme.com/search", jresp(text="no results"))])
+
+    def test_empty_search_without_total_is_an_empty_board(self):
+        """An empty search renders no pagination label (live Scotiabank, no hits)."""
+        jobs, _ = self._fetch_unlabelled("")
+        self.assertEqual(jobs, [])
+
+    def test_tiles_without_declared_total_fail_the_board(self):
+        """Tiles with no total to check them against can't be shown complete."""
+        with self.assertRaisesRegex(RuntimeError, "declares no total"):
+            self._fetch_unlabelled(self.TILES)
 
 
 class TestJazzHR(AdapterTestCase):

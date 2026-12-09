@@ -67,6 +67,14 @@ A board's own `"query"` takes precedence; leave it unset to use the default.
   adapter re-pages (up to 4 passes) until it has every job the API's `totalJobs`
   declares. A board that can't fetch a page, or is still short after the last
   pass, shows as failed rather than passing with a partial list.
+  Classic tile search breaks sort ties differently for each `startrow` window, so
+  one offset pass repeats some jobs and skips others, and past its end it serves
+  page 0 again instead of an empty page. The adapter pages each pass up to the
+  total the search page declares (`jobRecordsFound` in the "More results" layout's
+  config, else the "Results 1 – 25 of N" label), re-paging under up to 4
+  sort orders until it has seen them all. A classic board whose search page
+  declares no total while serving tiles, or that is still short after the last
+  order, shows as failed.
 
 - **Oracle HCM**: uses the Candidate Experience REST API (clean JSON).
   Vanity domains (e.g. `jobs.nokia.com`) proxy only the UI, not the API. For
