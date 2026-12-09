@@ -77,6 +77,9 @@ A board's own `"query"` takes precedence; leave it unset to use the default.
   Remote postings have no office address. Their location comes from the region
   BambooHR lists for the role instead, with a `(Remote)` suffix
   (e.g. `Toronto, Ontario, Canada (Remote)`).
+- **Yello**: search results carry no location, so it's read from each job's own
+  page (`CAN-Waterloo`, or comma-joined offices), one request per job. Only jobs
+  whose title could pass `filters` are looked up; the rest stay blank.
 
 Phenom, SuccessFactors, Eightfold, the iCIMS careers-home SPA, JazzHR, Jobvite,
 Avature, Yello, and ZohoRecruit scrape HTML or search by keyword. A site
