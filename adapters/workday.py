@@ -97,6 +97,25 @@ def _resolve_locations(host, tenant, site, ext):
         return ""
 
 
+def _job_key(ext, bullets):
+    """The posting's dedup key: the bullet holding its requisition id.
+
+    `bulletFields` order varies by tenant — the req id may come after a location
+    (Parsons) or a label like "Spotlight Job" (Intel) — so pick the bullet that
+    the path's trailing `_<req id>` names, allowing a `-<digits>` repost suffix
+    (`_R00344639-1`). Match on the tail alone: a bullet anywhere in the path could
+    be a city, and stripping `-<digits>` from the tail would break `R-172665`.
+    Falls back to the first bullet, and to the whole path when there are none."""
+    if not bullets:
+        return ext
+    tail = ext.removesuffix("/apply").rsplit("/", 1)[-1].rsplit("_", 1)[-1]
+    for b in bullets:
+        key = b.strip()
+        if key and re.fullmatch(re.escape(key) + r"(-\d+)?", tail):
+            return b
+    return bullets[0]
+
+
 def _fetch_page(endpoint, offset):
     """Fetch one page from the pod pool. Raises on bad status."""
     polite_sleep(0.5)
@@ -164,7 +183,6 @@ def fetch_workday(board):
     for postings in pages:
         for p in postings:
             ext = p.get("externalPath", "")
-            bullets = p.get("bulletFields") or [ext]
             location = (p.get("locationsText") or "").strip()
             title = p.get("title", "").strip()
             # Some tenants' list view omits locationsText entirely (Accenture,
@@ -179,7 +197,7 @@ def fetch_workday(board):
                 polite_sleep(0.5)
             jobs.append(
                 {
-                    "id": f"{tenant}:{bullets[0]}",
+                    "id": f"{tenant}:{_job_key(ext, p.get('bulletFields'))}",
                     "title": title,
                     "location": location,
                     "posted": p.get("postedOn", "").strip(),

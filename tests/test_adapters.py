@@ -861,6 +861,43 @@ class TestWorkday(AdapterTestCase):
         self.assertEqual(jobs[0]["url"],
                          "https://acme.wd5.myworkdayjobs.com/Careers/job/Toronto/Title_R-1")
 
+    def _ids(self, *postings):
+        """Ids for list-view postings (real shapes, no detail lookups)."""
+        payload = {"total": len(postings), "jobPostings": list(postings)}
+        jobs, _ = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/Careers",
+             "title_ok": lambda t: False},
+            [("POST", "/wday/cxs/acme/Careers/jobs", jresp(payload=payload))])
+        self.assert_contract(jobs)
+        return [j["id"] for j in jobs]
+
+    def test_location_first_bullet_gives_distinct_ids(self):
+        """Parsons lists the location before the req id, so every posting in one
+        city shared an id and all but the first match were hidden for good."""
+        ids = self._ids(
+            {"title": "BIM Engineer",
+             "externalPath": "/job/SA---Riyadh/BIM-Engineer_R188489",
+             "bulletFields": ["SA - Riyadh", "R188489"]},
+            {"title": "Planning Engineer",
+             "externalPath": "/job/SA---Riyadh/Planning-Engineer_R188102",
+             "bulletFields": ["SA - Riyadh", "R188102"]})
+        self.assertEqual(ids, ["acme:R188489", "acme:R188102"])
+
+    def test_label_first_bullet_with_repost_suffix(self):
+        """Intel leads every posting with "Spotlight Job"; a reposted job's path
+        carries `-1` after the req id, which the bullet does not."""
+        ids = self._ids(
+            {"title": "3DIC Device Development Engineer",
+             "externalPath": "/job/US-Oregon-Hillsboro/"
+                             "XMLNAME-3DIC-Device-Development-Engineer_JR0289044-1",
+             "bulletFields": ["Spotlight Job", "JR0289044"]},
+            {"title": "Senior Staff Foundry Customer Engineer",
+             "externalPath": "/job/US-Oregon-Hillsboro/"
+                             "Senior-Staff-Foundry-Customer-Engineer_JR0289642",
+             "bulletFields": ["Spotlight Job", "JR0289642"]})
+        self.assertEqual(ids, ["acme:JR0289044", "acme:JR0289642"])
+
     def test_missing_site_raises(self):
         with self.assertRaises(ValueError):
             self.run_adapter(
