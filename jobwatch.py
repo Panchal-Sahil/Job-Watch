@@ -162,6 +162,18 @@ def _schedule(boards):
     return [b for rnd in zip_longest(*order) for b in rnd if b is not None]
 
 
+def select_boards(boards, *, board=None, kind=None):
+    """The --board / --type selection: `board` is a case-insensitive substring of the
+    name or URL, `kind` an exact (case-insensitive) ATS type. None means no filter."""
+    if board:
+        needle = board.lower()
+        boards = [b for b in boards if needle in b.get("name", "").lower()
+                  or needle in b.get("url", "").lower()]
+    if kind:
+        boards = [b for b in boards if b.get("type", "").lower() == kind.lower()]
+    return boards
+
+
 def _short_error(error, width=140):
     # Head+tail: urllib3 puts host at front, cause at back.
     text = " ".join(str(error).split())
@@ -261,13 +273,7 @@ def main():
     fetch = make_fetcher(config)
     seen = set(load_json(SEEN_PATH, []))
 
-    if args.board:
-        needle = args.board.lower()
-        boards = [b for b in boards if needle in b.get("name", "").lower()
-                  or needle in b.get("url", "").lower()]
-    if args.type:
-        boards = [b for b in boards if b.get("type", "").lower() == args.type.lower()]
-
+    boards = select_boards(boards, board=args.board, kind=args.type)
     if not boards:
         sys.exit("No boards matched the filter.")
 
