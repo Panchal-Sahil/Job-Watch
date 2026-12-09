@@ -63,6 +63,10 @@ A board's own `"query"` takes precedence; leave it unset to use the default.
   On the newer Career Site Builder sites, if no standard location field is
   filled, locations come from the fields the page itself shows on result cards
   (e.g. a custom "Primary City" and "Country/Region").
+  The JSON API sits behind replicas that order the same jobs differently, so the
+  adapter re-pages (up to 4 passes) until it has every job the API's `totalJobs`
+  declares. A board that can't fetch a page, or is still short after the last
+  pass, shows as failed rather than passing with a partial list.
 
 - **Oracle HCM**: uses the Candidate Experience REST API (clean JSON).
   Vanity domains (e.g. `jobs.nokia.com`) proxy only the UI, not the API. For
