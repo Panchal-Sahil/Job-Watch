@@ -1181,15 +1181,16 @@ class TestICIMSClassic(AdapterTestCase):
         self.assertEqual(jobs[0]["location"], "Ottawa")
 
     def test_map_marker_match_stays_within_its_field(self):
-        """An unexpected <dd> shape must not let the match run on into the next
-        field (here Category) and report it as the location."""
-        odd = self._header_tag("City", "Ottawa").replace("<span >", '<span class="x">')
+        """A location <dd> shape the parser doesn't read must give a blank, not let
+        the match run on into the next field (here Category) and report that."""
+        odd = self._header_tag("City", "Ottawa").replace(
+            "<span >\nOttawa</span>", "<div>Ottawa</div>")
         jobs, _ = self.run_adapter(
             icims, icims.fetch_icims,
             {"url": "https://careers-acme.icims.com/jobs/search", "title_ok": lambda t: False},
             [("GET", "careers-acme.icims.com/jobs/search",
               jresp(text=self._detail_card("1", "Analyst", odd)))])
-        self.assertEqual(jobs[0]["location"], "Ottawa")
+        self.assertEqual(jobs[0]["location"], "")
 
     # FGF Brands: the card carries no location field at all; only the job page does.
     DETAIL_PAGE = ('<dl class="iCIMS_JobHeaderGroup">\n'
