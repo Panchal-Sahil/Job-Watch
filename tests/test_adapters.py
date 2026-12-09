@@ -1208,6 +1208,15 @@ class TestICIMSClassic(AdapterTestCase):
         jobs, _ = self._no_location_board(lambda t: True, detail_html=ld)
         self.assertEqual(jobs[0]["location"], "Greater Toronto Area, ON, CA")
 
+    def test_json_ld_plain_text_locations(self):
+        """schema.org allows jobLocation and address to be plain text."""
+        for ld_loc in ('{"address":"Toronto, ON"}', '["Toronto, ON"]'):
+            with self.subTest(ld_loc=ld_loc):
+                ld = ('<script type="application/ld+json">'
+                      f'{{"@type":"JobPosting","jobLocation":{ld_loc}}}</script>')
+                jobs, _ = self._no_location_board(lambda t: True, detail_html=ld)
+                self.assertEqual(jobs[0]["location"], "Toronto, ON")
+
     def test_job_page_skipped_when_title_cannot_pass(self):
         jobs, fake = self._no_location_board(lambda t: False)
         self.assertEqual(jobs[0]["location"], "")

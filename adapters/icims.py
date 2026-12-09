@@ -53,13 +53,23 @@ def _ld_location(page_html):
             continue
         locs = data.get("jobLocation") if isinstance(data, dict) else None
         for place in locs if isinstance(locs, list) else [locs] if locs else []:
-            addr = (place or {}).get("address") or {}
-            parts = [str(addr.get(k) or "").strip()
-                     for k in ("addressLocality", "addressRegion", "addressCountry")]
-            text = ", ".join(p for p in parts if p and p != "UNAVAILABLE")
+            text = _ld_place_text(place)
             if text:
                 places.append(text)
     return "; ".join(places)
+
+
+def _ld_place_text(place):
+    """A jobLocation Place as text. schema.org allows the Place, or its address, to
+    be a plain string instead of an object."""
+    addr = place.get("address") if isinstance(place, dict) else place
+    if isinstance(addr, str):
+        return addr.strip()
+    if not isinstance(addr, dict):
+        return ""
+    parts = [str(addr.get(k) or "").strip()
+             for k in ("addressLocality", "addressRegion", "addressCountry")]
+    return ", ".join(p for p in parts if p and p != "UNAVAILABLE")
 
 
 def _job_page_location(sess, url):
