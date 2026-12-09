@@ -952,6 +952,61 @@ class TestSuccessFactorsModern(AdapterTestCase):
         self.assertEqual(jobs, [])
         self.assertTrue(any("tile-search-results" in c[1] for c in fake.calls))
 
+    # HCL's shape: location lives only in custom fields the page names in its
+    # result-card config, none of which the fixed key list knows.
+    CARD_PAGE = """<script>
+        jobResultsCardFields.push(
+        {
+          fieldId: "id",
+          label: "Req Id",
+          showLabel: false,
+          fieldType: "text"
+        });
+        jobResultsCardFields.push(
+        {
+          fieldId: "custCountryRegion",
+          label: "Country/Region",
+          showLabel: false,
+          fieldType: "object"
+        });
+        jobResultsCardFields.push(
+        {
+          fieldId: "custprimecity",
+          label: "Primary City",
+          showLabel: false,
+          fieldType: "text"
+        });
+    </script>"""
+
+    def _card_jobs(self, *responses):
+        items = [{"response": {"id": str(i), "unifiedStandardTitle": f"Job {i}", **r}}
+                 for i, r in enumerate(responses)]
+
+        def route(url, **kw):
+            page = json.loads(kw["data"])["pageNumber"]
+            return jresp(payload={"totalJobs": len(items),
+                                  "jobSearchResult": items if page == 0 else []})
+
+        jobs, _ = self.run_adapter(
+            successfactors, successfactors.fetch_successfactors,
+            {"name": "Acme", "url": "https://careers.acme.com/go/Jobs/123/"},
+            [("GET", "careers.acme.com/go/Jobs", jresp(text=self.CARD_PAGE)),
+             ("POST", "/services/recruiting/v1/jobs", route)])
+        self.assert_contract(jobs)
+        return [j["location"] for j in jobs]
+
+    def test_location_from_declared_card_fields(self):
+        self.assertEqual(
+            self._card_jobs({"custprimecity": "Montreal", "custCountryRegion": ["Canada"]},
+                            {"custCountryRegion": ["Singapore"]}),
+            ["Montreal, Canada", "Singapore"])
+
+    def test_known_location_key_beats_card_fields(self):
+        self.assertEqual(
+            self._card_jobs({"jobLocationShort": "Toronto, ON",
+                             "custprimecity": "Others", "custCountryRegion": ["Canada"]}),
+            ["Toronto, ON"])
+
 
 class TestPhenom(AdapterTestCase):
     """HTML-config scraper: reads the `var phApp` object off the landing page for
