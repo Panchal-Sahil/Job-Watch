@@ -1893,6 +1893,13 @@ class TestZohoRecruit(AdapterTestCase):
 
 
 class TestYello(AdapterTestCase):
+    def run_adapter(self, module, fetch, board, rules, default=None):
+        # Every job's detail page is fetched when title_ok isn't set; tests that
+        # don't care about location get a page whose location span is empty.
+        if default is None:
+            default = self._detail_page("", "")
+        return super().run_adapter(module, fetch, board, rules, default=default)
+
     def _search_html(self, jobs):
         items = []
         for slug, title, req_id, posted in jobs:
@@ -1974,6 +1981,78 @@ class TestYello(AdapterTestCase):
               self._search_resp(jobs_data))])
         self.assert_contract(jobs)
         self.assertEqual(jobs[0]["company"], "MYBOARD")
+
+    # The search fragment carries no location at all (EY Global, 2026-12): only
+    # the job's own page names it, as a span after the req-id span.
+    # The job page is content-negotiated: asked for JSON (as the search API is),
+    # it answers `{}`, so only a request that accepts HTML sees the location.
+    def _detail_page(self, req_id, location):
+        page = ('<div class="details-top__title pull-left"><h1 lang="en">Role</h1>'
+                f'<span>{req_id}</span><span>{location}</span></div>')
+
+        def negotiate(url, **kw):
+            accept = (kw.get("headers") or {}).get("Accept", "")
+            return jresp(text="{}" if "json" in accept else page)
+        return negotiate
+
+    def test_location_read_from_detail_page(self):
+        jobs, _ = self.run_adapter(
+            yello, yello.fetch_yello,
+            {"name": "Acme", "url": "https://acme.yello.co/job_boards/BOARD1"},
+            [("GET", "acme.yello.co/job_boards/BOARD1/search",
+              self._search_resp([("abc123", "Data Intern", "100", "NEW")])),
+             ("GET", "acme.yello.co/jobs/abc123",
+              self._detail_page("100", "CAN-Montr&#233;al"))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"], "CAN-Montréal")
+
+    def test_detail_page_skipped_when_title_cannot_match(self):
+        jobs, fake = self.run_adapter(
+            yello, yello.fetch_yello,
+            {"name": "Acme", "url": "https://acme.yello.co/job_boards/BOARD1",
+             "title_ok": lambda t: "Intern" in t},
+            [("GET", "acme.yello.co/job_boards/BOARD1/search",
+              self._search_resp([("a1", "Data Intern", "1", "NEW"),
+                                 ("b2", "Tax Manager", "2", "NEW")])),
+             ("GET", "acme.yello.co/jobs/a1", self._detail_page("1", "SGP-Singapore"))])
+        self.assertEqual([j["location"] for j in jobs], ["SGP-Singapore", ""])
+        self.assertFalse(any("/jobs/b2" in url for _m, url, _kw in fake.calls))
+
+    def test_failed_detail_page_keeps_job_blank(self):
+        def refused(url, **kw):
+            raise ConnectionError("refused")  # requests' errors are OSErrors
+
+        jobs, _ = self.run_adapter(
+            yello, yello.fetch_yello,
+            {"name": "Acme", "url": "https://acme.yello.co/job_boards/BOARD1"},
+            [("GET", "acme.yello.co/job_boards/BOARD1/search",
+              self._search_resp([("a1", "Data Intern", "1", "NEW"),
+                                 ("b2", "Cyber Intern", "2", "NEW")])),
+             ("GET", "acme.yello.co/jobs/a1", refused),
+             ("GET", "acme.yello.co/jobs/b2", jresp(status=500))])
+        self.assert_contract(jobs)
+        self.assertEqual([j["location"] for j in jobs], ["", ""])
+
+    def test_empty_location_span_stays_blank(self):
+        # EY leaves some jobs' location unset: the span is there but empty, and
+        # the req id beside it must not be mistaken for a location.
+        jobs, _ = self.run_adapter(
+            yello, yello.fetch_yello,
+            {"name": "Acme", "url": "https://acme.yello.co/job_boards/BOARD1"},
+            [("GET", "acme.yello.co/job_boards/BOARD1/search",
+              self._search_resp([("a1", "Data Intern", "1751907", "NEW")])),
+             ("GET", "acme.yello.co/jobs/a1", self._detail_page("1751907", ""))])
+        self.assertEqual(jobs[0]["location"], "")
+
+    def test_multi_office_location_kept_whole(self):
+        jobs, _ = self.run_adapter(
+            yello, yello.fetch_yello,
+            {"name": "Acme", "url": "https://acme.yello.co/job_boards/BOARD1"},
+            [("GET", "acme.yello.co/job_boards/BOARD1/search",
+              self._search_resp([("a1", "Data Intern", "1", "NEW")])),
+             ("GET", "acme.yello.co/jobs/a1",
+              self._detail_page("1", "IRL-Cork, IRL-Dublin, IRL-Galway"))])
+        self.assertEqual(jobs[0]["location"], "IRL-Cork, IRL-Dublin, IRL-Galway")
 
 
 class TestADP(AdapterTestCase):
