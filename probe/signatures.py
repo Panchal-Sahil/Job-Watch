@@ -22,6 +22,7 @@ HOST_RULES = [
     ("workable", r"(^|\.)apply\.workable\.com$"),
     ("yello", r"(^|\.)yello\.co$"),
     ("zohorecruit", r"\.zohorecruit\.(com|ca|eu|in|com\.au|jp)$"),
+    ("adp", r"(^|\.)workforcenow\.adp\.com$"),
 ]
 
 # (type, html-regex, slug-capture-regex-or-None). Medium confidence — HTML can
@@ -54,6 +55,7 @@ HTML_SIGNATURES = [
     ("workable", r"apply\.workable\.com", None),
     ("yello", r"yello\.co|recsolu\.com", None),
     ("zohorecruit", r"\.zohorecruit\.(com|ca|eu|in|com\.au|jp)", None),
+    ("adp", r"workforcenow\.adp\.com/mascsr", None),
 ]
 
 OTHER_ATS = [
@@ -64,7 +66,7 @@ OTHER_ATS = [
     ("Breezy HR", r"breezy\.hr"),
     ("Teamtailor", r"teamtailor\.com"),
     ("Paylocity", r"recruiting\.paylocity\.com"),
-    ("ADP Workforce Now", r"workforcenow\.adp\.com|recruiting\.adp\.com"),
+    ("ADP Recruiting Management", r"recruiting\.adp\.com"),
     ("Oracle Taleo", r"taleo\.net|tbe\.taleo"),
     ("Jobylon", r"jobylon\.com"),
     ("Personio", r"\.jobs\.personio\."),
