@@ -33,6 +33,15 @@ class TestHostMatch(unittest.TestCase):
         self.assertEqual(res.confidence, "high")
         self.assertEqual(res.config["type"], "workday")
 
+    def test_adp_host_high_confidence(self):
+        url = ("https://workforcenow.adp.com/mascsr/default/mdf/recruitment/"
+               "recruitment.html?cid=abc-123&ccId=19000101_000001&lang=en_CA")
+        res = run_probe(url, [("workforcenow.adp.com", page("<html></html>"))])
+        self.assertEqual(res.type, "adp")
+        self.assertEqual(res.confidence, "high")
+        self.assertNotIn("cid", res.config)  # already in the URL
+        self.assertEqual(res.config["url"], url)
+
     def test_successfactors_host_high_confidence(self):
         # SAP-hosted RMK career sites live on *.sapsf.com — a host match.
         res = run_probe("https://career17.sapsf.com/career?company=acme&site=xyz",
@@ -174,6 +183,19 @@ class TestEmbeddedSignature(unittest.TestCase):
         self.assertEqual(res.type, "oracle")
         self.assertNotIn("host", res.config)
 
+    def test_adp_embedded_link_pins_board_params(self):
+        # A company page linking to its ADP WFN career center: the company URL has
+        # no cid, so probe must pin the embedded board's query fields.
+        html = ('<a href="https://workforcenow.adp.com/mascsr/default/mdf/recruitment/'
+                'recruitment.html?cid=abc-123&amp;ccId=19000101_000001&amp;lang=en_CA">'
+                'Careers</a>')
+        res = run_probe("https://www.acme.ca/careers",
+                        [("www.acme.ca", page(html))])
+        self.assertEqual(res.type, "adp")
+        self.assertEqual(res.config["cid"], "abc-123")
+        self.assertEqual(res.config["ccId"], "19000101_000001")
+        self.assertEqual(res.config["lang"], "en_CA")
+
     def test_smartrecruiters_vanity_pins_real_company(self):
         # A vanity careers page's first path segment is meaningless ("company") —
         # probe must pin the company id embedded in the page instead, or the board
@@ -232,6 +254,15 @@ class TestUnsupportedAndUnknown(unittest.TestCase):
                         default=api({}, status=404))
         self.assertIsNone(res.type)
         self.assertEqual(res.other, "Breezy HR")
+
+    def test_adp_recruiting_management_stays_unsupported(self):
+        # recruiting.adp.com is a different ADP product, not the WFN API.
+        html = '<a href="https://recruiting.adp.com/srccar/public/RTI.home?c=1">x</a>'
+        res = run_probe("https://careers.example-corp.com",
+                        [("careers.example-corp.com", page(html))],
+                        default=api({}, status=404))
+        self.assertIsNone(res.type)
+        self.assertEqual(res.other, "ADP Recruiting Management")
 
     def test_no_signature_unknown(self):
         res = run_probe("https://careers.nondescript.com",

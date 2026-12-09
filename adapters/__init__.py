@@ -16,6 +16,7 @@ key is a display-name guess, used only when no API-provided name is known.
 Without the hook the entry is just name (from the host), type and url.
 """
 
+from adapters.adp import fetch_adp
 from adapters.ashby import fetch_ashby
 from adapters.avature import fetch_avature
 from adapters.bamboohr import fetch_bamboohr
@@ -64,4 +65,5 @@ ADAPTERS = {
     "workable": fetch_workable,
     "yello": fetch_yello,
     "zohorecruit": fetch_zohorecruit,
+    "adp": fetch_adp,
 }

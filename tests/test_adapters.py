@@ -23,7 +23,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from adapters import (ashby, avature, bamboohr, dayforce, eightfold, gem, greenhouse,
+from adapters import (adp, ashby, avature, bamboohr, dayforce, eightfold, gem, greenhouse,
                       icims, jazzhr, jobvite, lever, oracle, phenom, radancy,
                       ripplematch, rippling, smartrecruiters, successfactors,
                       ukg, workable, workday, yello, zohorecruit)
@@ -1595,6 +1595,87 @@ class TestYello(AdapterTestCase):
               self._search_resp(jobs_data))])
         self.assert_contract(jobs)
         self.assertEqual(jobs[0]["company"], "MYBOARD")
+
+
+class TestADP(AdapterTestCase):
+    """ADP Workforce Now staffing API: `locale` required, 1-based `$skip`,
+    pages capped at 20 rows regardless of `$top`."""
+
+    URL = ("https://workforcenow.adp.com/mascsr/default/mdf/recruitment/"
+           "recruitment.html?cid=abc-123&ccId=19000101_000001&lang=en_CA"
+           "&selectedMenuKey=CurrentOpenings")
+
+    @staticmethod
+    def _req(ext_id, title, locs, item="9200000000001_7"):
+        fields = [{"nameCode": {"codeValue": "CareerCenterRefId"}}]
+        if ext_id:
+            fields.append({"nameCode": {"codeValue": "ExternalJobID"},
+                           "stringValue": ext_id})
+        return {"itemID": item, "requisitionTitle": title,
+                "postDate": "2026-12-03T16:48:00",
+                "customFieldGroup": {"stringFields": fields},
+                "requisitionLocations": [
+                    {"nameCode": {"shortName": s}} if s is not None else {"nameCode": {}}
+                    for s in locs]}
+
+    def _pages(self, url, **kw):
+        if "$skip=1&" in url + "&":
+            reqs = [self._req(str(600000 + i), f"Job {i}", [" Toronto, ON, CA"])
+                    for i in range(20)]
+        elif "$skip=21&" in url + "&":
+            reqs = [self._req("618039", " Data Analyst ",
+                              [" Remote, CA", None, " Toronto, ON, CA", " Remote, CA"])]
+        else:
+            raise AssertionError(f"unexpected page {url}")
+        return jresp(payload={"jobRequisitions": reqs,
+                              "meta": {"startSequence": 1, "totalNumber": 21}})
+
+    def test_pages_one_based_and_stops_on_total(self):
+        jobs, fake = self.run_adapter(
+            adp, adp.fetch_adp, {"name": "Acme", "url": self.URL},
+            [("GET", "job-requisitions", self._pages)])
+        self.assert_contract(jobs)
+        self.assertEqual(len(jobs), 21)
+        self.assertEqual(len(fake.calls), 2)
+        first = fake.calls[0][1]
+        self.assertIn("locale=en_CA", first)
+        self.assertIn("ccId=19000101_000001", first)
+        self.assertIn("$top=20&$skip=1", first)  # literal `$`, not %24
+        j = jobs[-1]
+        self.assertEqual(j["id"], "adp:abc-123:618039")
+        self.assertEqual(j["title"], "Data Analyst")
+        self.assertEqual(j["location"], "Remote, CA ; Toronto, ON, CA")
+        self.assertEqual(j["posted"], "2026-12-03")
+        self.assertIn("jobId=618039", j["url"])
+        self.assertIn("cid=abc-123", j["url"])
+        self.assertNotIn("locale", j["url"])
+        self.assertEqual(j["company"], "Acme")
+
+    def test_empty_board(self):
+        jobs, fake = self.run_adapter(
+            adp, adp.fetch_adp, {"name": "Acme", "url": self.URL},
+            [("GET", "job-requisitions", jresp(payload={
+                "jobRequisitions": [], "meta": {"startSequence": 1, "totalNumber": 0}}))])
+        self.assertEqual(jobs, [])
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_item_id_fallback_and_pinned_fields(self):
+        payload = {"jobRequisitions": [self._req("", "Dev", [], item="9201_3")],
+                   "meta": {"totalNumber": 1}}
+        jobs, fake = self.run_adapter(
+            adp, adp.fetch_adp,
+            {"name": "Acme", "url": "https://acme.com/careers", "cid": "pinned-cid"},
+            [("GET", "job-requisitions", jresp(payload=payload))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["id"], "adp:pinned-cid:9201_3")
+        self.assertEqual(jobs[0]["location"], "")
+        self.assertIn("locale=en_US", fake.calls[0][1])  # lang default
+        self.assertNotIn("ccId", fake.calls[0][1])
+
+    def test_missing_cid_raises(self):
+        with self.assertRaises(ValueError):
+            self.run_adapter(adp, adp.fetch_adp,
+                             {"url": "https://workforcenow.adp.com/x.html"}, [])
 
 
 if __name__ == "__main__":
