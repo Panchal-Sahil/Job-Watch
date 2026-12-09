@@ -228,6 +228,53 @@ class TestBambooHR(AdapterTestCase):
         self.assertEqual(jobs[0]["location"], "Ottawa, ON")
         self.assertEqual(jobs[1]["location"], "Remote")  # empty location, isRemote
 
+    def test_remote_posting_reads_ats_location(self):
+        # Plurilock / Intercept (2026-12): remote postings (locationType "1")
+        # leave the office `location` null and put the region in `atsLocation`.
+        payload = {"result": [
+            {"id": "48", "jobOpeningName": "Product Co-op",
+             "location": {"city": None, "state": None},
+             "atsLocation": {"country": "Canada", "state": "Ontario",
+                             "province": None, "city": "Toronto"},
+             "isRemote": None, "locationType": "1"},
+        ]}
+        jobs, _ = self.run_adapter(
+            bamboohr, bamboohr.fetch_bamboohr,
+            {"url": "https://acme.bamboohr.com/careers"},
+            [("GET", "acme.bamboohr.com/careers/list", jresp(payload=payload))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"], "Toronto, Ontario, Canada (Remote)")
+
+    def test_ats_location_province_variant(self):
+        # Plurilock 107: the region is in `province`, `state` is null.
+        payload = {"result": [
+            {"id": "107", "jobOpeningName": "General Accountant",
+             "location": {"city": None, "state": None},
+             "atsLocation": {"country": "Philippines", "state": None,
+                             "province": "Manila", "city": "Tondo"},
+             "isRemote": None, "locationType": "1"},
+        ]}
+        jobs, _ = self.run_adapter(
+            bamboohr, bamboohr.fetch_bamboohr,
+            {"url": "https://acme.bamboohr.com/careers"},
+            [("GET", "acme.bamboohr.com/careers/list", jresp(payload=payload))])
+        self.assertEqual(jobs[0]["location"], "Tondo, Manila, Philippines (Remote)")
+
+    def test_office_location_wins_over_ats_location(self):
+        # Birdseye 182 fills both; atsLocation is only a fallback.
+        payload = {"result": [
+            {"id": "182", "jobOpeningName": "Security Monitoring Agent",
+             "location": {"city": "Belgrade", "state": "New Belgrade"},
+             "atsLocation": {"country": "Serbia", "state": None,
+                             "province": "New Belgrade", "city": "Belgrade"},
+             "isRemote": None, "locationType": "0"},
+        ]}
+        jobs, _ = self.run_adapter(
+            bamboohr, bamboohr.fetch_bamboohr,
+            {"url": "https://acme.bamboohr.com/careers"},
+            [("GET", "acme.bamboohr.com/careers/list", jresp(payload=payload))])
+        self.assertEqual(jobs[0]["location"], "Belgrade, New Belgrade")
+
 
 class TestRippling(AdapterTestCase):
     def test_normalizes(self):
