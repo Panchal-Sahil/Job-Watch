@@ -170,9 +170,9 @@ def fetch_workday(board):
             # Some tenants' list view omits locationsText entirely (Accenture,
             # Thomson Reuters, Parsons): a blank can never pass the location
             # filter, so resolve it whatever the multi-location knob says.
-            unresolved = not location or (board.get("resolve_multi_location")
-                                          and _MULTI_LOC_RE.match(location))
-            if ext and unresolved and title_ok(title):
+            needs_detail = not location or (board.get("resolve_multi_location")
+                                            and _MULTI_LOC_RE.match(location))
+            if ext and needs_detail and title_ok(title):
                 resolved = _resolve_locations(host, tenant, site, ext)
                 if resolved:
                     location = resolved
