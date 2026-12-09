@@ -175,7 +175,7 @@ def _choose_split(facets, applied, expected):
     return best
 
 
-def _expected(facets):
+def _board_size(facets):
     """A capped board's real size, which `total` hides: the largest sum over its
     sliceable facets whose value list is complete (under 55 values). A facet
     some postings lack sums short of it. A multi-valued facet would overstate it,
@@ -197,7 +197,7 @@ def _fetch_capped(pool, endpoint, root):
     `externalPath`, or its title and bullets when it has none) before anything
     spends a detail lookup on it."""
     pages, leaves = [], []
-    level = [({}, root, _expected(root.get("facets", [])))]
+    level = [({}, root, _board_size(root.get("facets", [])))]
     while level:
         children = []
         for applied, data, expected in level:
@@ -210,11 +210,11 @@ def _fetch_capped(pool, endpoint, root):
                 continue
             param, values = split
             children += [({**applied, param: [v["id"]]}, v["count"]) for v in values]
-        responses = pool.map(lambda c: _fetch_json(endpoint, 0, c[0]), children)
-        level = [(f, data, n) for (f, n), data in zip(children, responses)]
-    pages.extend(pool.map(lambda j: _fetch_page(endpoint, j[1], j[0]),
-                          [(f, off) for f, total in leaves
-                           for off in range(_PAGE_LIMIT, total, _PAGE_LIMIT)]))
+        responses = pool.map(lambda child: _fetch_json(endpoint, 0, child[0]), children)
+        level = [(applied, data, size) for (applied, size), data in zip(children, responses)]
+    rest = [(applied, offset) for applied, total in leaves
+            for offset in range(_PAGE_LIMIT, total, _PAGE_LIMIT)]
+    pages.extend(pool.map(lambda job: _fetch_page(endpoint, job[1], job[0]), rest))
     unique = {}
     for p in (p for postings in pages for p in postings):
         key = p.get("externalPath") or (p.get("title"), tuple(p.get("bulletFields") or ()))
@@ -272,8 +272,8 @@ def fetch_workday(board):
 
         if pages[0] and total >= _CAP:
             pages = _fetch_capped(_pool_for(host), endpoint, data)
-        # Total is known — fan remaining pages out in parallel.
         elif pages[0]:
+            # Total is known — fan remaining pages out in parallel.
             pages.extend(_pool_for(host).map(
                 lambda off: _fetch_page(endpoint, off),
                 range(_PAGE_LIMIT, total, _PAGE_LIMIT),
