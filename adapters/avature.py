@@ -41,10 +41,15 @@ _SUBTITLE_RE = re.compile(
 _LABELLED_RE = re.compile(
     r'<p[^>]*>\s*<span[^>]*>([^<]*?):?\s*</span>(.*?)</p>', re.DOTALL
 )
-_LOC_LABEL_RE = re.compile(r'city|state|province|country|location|region', re.I)
+# Labels are matched whole, per "/"-separated part ("State/Province"), so a
+# field like "Job Location Type" is not read as a location.
+_LOC_LABELS = {"city", "state", "province", "country", "location"}
 _SPAN_RE = re.compile(r'<span[^>]*>([^<]*)</span>')
-_REF_RE = re.compile(r'#|^\d+$')
+# A span that is only a reference number: "Ref #20041997", "Req 12345", "Job ID: 1234".
+_JOB_REF_RE = re.compile(r'^[A-Za-z .:#]*\d{3,}$')
 _DOT_SEP_RE = re.compile(r'\s*\u00b7\s*')
+_TAG_RE = re.compile(r'<[^>]+>')
+_WS_RE = re.compile(r'\s+')
 
 _ROW_RE = re.compile(r'<tr[^>]*>(.*?)</tr>', re.DOTALL)
 _ROW_LINK_RE = re.compile(
@@ -56,23 +61,29 @@ _NEXT_RE = re.compile(r'paginationNextLink.*?href="([^"]+)"', re.DOTALL)
 
 
 def _text(fragment):
-    return re.sub(r'\s+', ' ', unescape(re.sub(r'<[^>]+>', ' ', fragment))).strip()
+    """HTML fragment -> plain text: tags dropped, entities decoded, whitespace collapsed."""
+    return _WS_RE.sub(' ', unescape(_TAG_RE.sub(' ', fragment))).strip()
+
+
+def _is_location_label(label):
+    return all(part.strip().lower() in _LOC_LABELS for part in label.split('/'))
 
 
 def _subtitle_location(body):
-    """Location from the header subtitle: labelled location fields if any,
-    else the unlabelled spans that aren't a reference number ("Ref #123")."""
+    """Location from the header subtitle: labelled location fields joined with
+    ", " if any, else the unlabelled spans that aren't a reference number
+    ("Ref #123"), "·" turned into ", " and several spans joined with "; "."""
     m = _SUBTITLE_RE.search(body)
     if not m:
         return ""
     subtitle = m.group(1)
     labelled = [_text(value) for label, value in _LABELLED_RE.findall(subtitle)
-                if _LOC_LABEL_RE.search(label)]
+                if _is_location_label(label)]
     if any(labelled):
         return ', '.join(p for p in labelled if p)
     spans = (_text(s) for s in _SPAN_RE.findall(_LABELLED_RE.sub('', subtitle)))
     return '; '.join(_DOT_SEP_RE.sub(', ', s) for s in spans
-                     if s and not _REF_RE.search(s))
+                     if s and not _JOB_REF_RE.match(s))
 
 
 def _parse_articles(html, host, company):

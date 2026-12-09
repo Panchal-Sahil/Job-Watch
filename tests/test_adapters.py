@@ -1468,6 +1468,38 @@ class TestAvature(AdapterTestCase):
             '<p><span class="text--bold">Department:</span> Engineering</p>')
         self.assertEqual(locs, ["", "", ""])
 
+    def test_subtitle_country_only_field(self):
+        locs = self._subtitle_locations(
+            '<span> Ref #20038447 </span>'
+            '<p><span class="text--bold">Country:</span> Philippines</p>')
+        self.assertEqual(locs, ["Philippines"])
+
+    def test_subtitle_label_must_be_a_location_label(self):
+        # "Job Location Type" contains "Location" but is not a location field,
+        # and must not block the unlabelled span either.
+        locs = self._subtitle_locations(
+            '<span> Canada · Ontario · Toronto </span>'
+            '<p><span class="text--bold">Job Location Type:</span> Hybrid</p>')
+        self.assertEqual(locs, ["Canada, Ontario, Toronto"])
+
+    def test_subtitle_reference_shapes(self):
+        locs = self._subtitle_locations(
+            '<span> Req 12345 </span>',
+            '<span> Job ID: 12345 </span>',
+            '<span> Brazil · Sao Paulo #2 </span>')
+        self.assertEqual(locs, ["", "", "Brazil, Sao Paulo #2"])
+
+    def test_list_item_location_wins_over_subtitle(self):
+        page = self._subtitle_article(
+            "60000", '<span> Mexico · Guanajuato · Leon </span>'
+        ).replace('</article>',
+                  '<span class="list-item-location">Toronto, Canada</span></article>')
+        jobs, _ = self.run_adapter(
+            avature, avature.fetch_avature,
+            {"name": "Acme", "url": "https://careers.acme.com/en_US/careers"},
+            [("GET", "careers.acme.com", jresp(text=page))])
+        self.assertEqual(jobs[0]["location"], "Toronto, Canada")
+
 
 class TestJobvite(AdapterTestCase):
     """HTML-scraped Jobvite board at jobs.jobvite.com/<slug>."""
