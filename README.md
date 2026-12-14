@@ -271,8 +271,3 @@ fields for this type (or guess a better display name), define an optional
 adapter. Shared helpers (`HTTP`, `HEADERS`, `BROWSER_UA`, `TIMEOUT`,
 `new_session`, `polite_sleep`, `_slug_from_url`, `name_from_slug`, `pin_slug`)
 live in `adapters/common.py`.
-
-Before optimizing an adapter's paging, read
-[docs/optimization-plan.md](docs/optimization-plan.md): where a run's time goes,
-and which speedups are measured dead ends (raising Workday's page size past 20
-returns HTTP 400 and takes out all 99 Workday boards).
