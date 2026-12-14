@@ -36,6 +36,3 @@ Tickets link here instead of repeating these.
   already been shown.
 - **Ask before editing `config.json`.** It is the live board list. `probe.py --add` is the
   way to add boards.
-- **Write one-line commit messages and split the work into small commits.** Match the
-  history in `git log --oneline`: a few lowercase words in the imperative, one logical
-  change per commit.
