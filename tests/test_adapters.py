@@ -580,6 +580,29 @@ class TestUKG(AdapterTestCase):
         self.assertEqual(jobs[0]["location"], "Toronto, ON")
         self.assertEqual(len([c for c in fake.calls if c[0] == "POST"]), 2)
 
+    def test_null_description_falls_back_to_name_then_address(self):
+        # Dream's board sends "LocalizedDescription": null on some locations.
+        locations = [
+            {"LocalizedDescription": None, "LocalizedName": "Düsseldorf, DEU"},
+            {"LocalizedDescription": None, "LocalizedName": None,
+             "Address": {"City": "Calgary", "State": {"Code": "AB"},
+                         "Country": {"Code": "CAN"}}},
+            {"LocalizedDescription": "TOR - 74 Victoria St 8F",
+             "LocalizedName": None},
+        ]
+        payload = {"totalCount": 1, "opportunities": [
+            {"Id": 7, "Title": "Analyst", "Locations": locations,
+             "PostedDate": "2026-12-01"}]}
+
+        jobs, _ = self.run_adapter(
+            ukg, ukg.fetch_ukg,
+            {"url": "https://recruiting.ultipro.ca/DRE5000/JobBoard/g/"},
+            [("POST", "recruiting.ultipro.ca/DRE5000/JobBoard/g/JobBoardView/LoadSearchResults",
+              lambda url, **kw: jresp(payload=payload))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"],
+                         "Düsseldorf, DEU; Calgary, AB, CAN; TOR - 74 Victoria St 8F")
+
 
 class TestWorkday(AdapterTestCase):
     def _job(self, i, loc="Toronto"):

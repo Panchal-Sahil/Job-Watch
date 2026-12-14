@@ -5,6 +5,19 @@ from urllib.parse import urlparse
 from adapters.common import BROWSER_UA, HTTP, polite_sleep, TIMEOUT
 
 
+def _location(loc):
+    """A location's description; some boards send it null, so fall back to its
+    name, then to the city/state/country codes of its address."""
+    if loc.get("LocalizedDescription"):
+        return loc["LocalizedDescription"]
+    if loc.get("LocalizedName"):
+        return loc["LocalizedName"]
+    addr = loc.get("Address") or {}
+    parts = [addr.get("City"), (addr.get("State") or {}).get("Code"),
+             (addr.get("Country") or {}).get("Code")]
+    return ", ".join(p for p in parts if p)
+
+
 def fetch_ukg(board):
     """UKG Pro Recruiting (UltiPro) public job board API.
     URL like https://recruiting.ultipro.ca/<TENANT>/JobBoard/<guid>/ -> both."""
@@ -27,7 +40,7 @@ def fetch_ukg(board):
         data = r.json()
         opps = data.get("opportunities", [])
         for p in opps:
-            locs = "; ".join(l.get("LocalizedDescription", "") for l in p.get("Locations", []))
+            locs = "; ".join(filter(None, map(_location, p.get("Locations") or [])))
             jid = p.get("Id")
             jobs.append({
                 "id": f"ukg:{tenant}:{jid}",
