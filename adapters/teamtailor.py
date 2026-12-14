@@ -6,6 +6,7 @@ declares as its <link rel="alternate">. One request, no paging.
 Locations sit in the feed's `tt:` namespace as structured city/country fields.
 """
 
+import re
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
@@ -34,6 +35,13 @@ def _location(item):
     return "; ".join(places)
 
 
+def _job_key(item, link):
+    """The item's guid, else the numeric job id its link starts with
+    (/jobs/8879726-<title slug>: the slug changes when a job is renamed)."""
+    m = re.search(r"/jobs/(\d+)", link)
+    return _text(item, "guid") or (m.group(1) if m else link)
+
+
 def _posted(pub):
     try:
         return parsedate_to_datetime(pub).date().isoformat()
@@ -51,12 +59,13 @@ def fetch_teamtailor(board):
     company = board.get("name") or _text(channel, "title") or host
     jobs = []
     for item in channel.iter("item"):
+        link = _text(item, "link")
         jobs.append({
-            "id": f"teamtailor:{host}:{_text(item, 'guid')}",
+            "id": f"teamtailor:{host}:{_job_key(item, link)}",
             "title": _text(item, "title"),
             "location": _location(item),
             "posted": _posted(_text(item, "pubDate")),
-            "url": _text(item, "link") or board["url"],
+            "url": link or board["url"],
             "company": company,
         })
     return jobs

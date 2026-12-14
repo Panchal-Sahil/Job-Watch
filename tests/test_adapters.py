@@ -3241,6 +3241,19 @@ class TestTeamtailor(AdapterTestCase):
         jobs, _ = self._run(self._feed([]))
         self.assertEqual(jobs, [])
 
+    def test_item_without_guid_keys_on_the_link_job_id(self):
+        # The link's title slug changes on a rename; its numeric job id doesn't.
+        feed = self._feed([
+            self._item("A", "https://careers.keepit.com/jobs/8879726-junior-sdr", "",
+                       "Mon, 14 Dec 2026 10:21:11 +0100"),
+            self._item("B", "https://careers.keepit.com/jobs/8868049-sdr-switzerland", "",
+                       "Mon, 14 Dec 2026 10:21:11 +0100"),
+        ])
+        jobs, _ = self._run(feed)
+        self.assertEqual([j["id"] for j in jobs],
+                         ["teamtailor:careers.keepit.com:8879726",
+                          "teamtailor:careers.keepit.com:8868049"])
+
 
 if __name__ == "__main__":
     unittest.main()
