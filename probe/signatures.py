@@ -31,8 +31,10 @@ HOST_RULES = [
 # actively confirmed. ORDER MATTERS: most-specific first (Radancy/Phenom embed
 # stray Workday URLs, so their signatures must precede Workday's generic one).
 HTML_SIGNATURES = [
-    ("greenhouse", r"(?:boards|job-boards)\.greenhouse\.io|grnh\.se|greenhouse\.io/embed",
-     r"(?:boards|job-boards)\.greenhouse\.io/(?:embed/job_board\?for=)?([a-z0-9_-]+)"),
+    # boards-api.greenhouse.io/v1/boards/<slug>: pages that fetch the API directly.
+    ("greenhouse", r"(?:boards|job-boards|boards-api)\.greenhouse\.io|grnh\.se|greenhouse\.io/embed",
+     r"(?:(?:boards|job-boards)\.greenhouse\.io/(?:embed/job_board\?for=)?"
+     r"|boards-api\.greenhouse\.io/v1/boards/)([a-z0-9_-]+)"),
     ("lever", r"jobs\.lever\.co|api\.lever\.co",
      r"(?:jobs|api)\.lever\.co/(?:v0/postings/)?([a-z0-9_-]+)"),
     ("ashby", r"jobs\.ashbyhq\.com|ashbyhq\.com/posting-api",
