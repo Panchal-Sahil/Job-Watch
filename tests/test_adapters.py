@@ -25,8 +25,8 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from adapters import (adp, ashby, avature, bamboohr, dayforce, eightfold, gem, greenhouse,
-                      icims, jazzhr, jobvite, lever, oracle, phenom, radancy,
-                      recruitee, ripplematch, rippling, smartrecruiters, successfactors,
+                      icims, jazzhr, jobvite, lever, oracle, phenom, pinpoint,
+                      radancy, recruitee, ripplematch, rippling, smartrecruiters, successfactors,
                       taleo, teamtailor, ukg, workable, workday, yello,
                       zohorecruit)
 from tests import fakehttp
@@ -3336,6 +3336,80 @@ class TestRecruitee(AdapterTestCase):
                          "https://huaweicanada.recruitee.com/o/data-analyst")
         self.assertEqual(jobs[0]["posted"], "2026-12-08")
         self.assertEqual(jobs[0]["company"], "Huawei Canada")
+
+    def test_empty_board(self):
+        jobs, _ = self._run([])
+        self.assertEqual(jobs, [])
+
+
+class TestPinpoint(AdapterTestCase):
+    """A Pinpoint career site serves every published posting as JSON at
+    <origin>/postings.json, on its <company>.pinpointhq.com tenant or on the
+    company's own domain (shaped like www.lifeatvena.com)."""
+
+    HOST = "www.lifeatvena.com"
+
+    @classmethod
+    def _posting(cls, pid, title, city, province, name, workplace="onsite", **extra):
+        uuid = f"8119f524-4c19-4796-a487-{pid:012d}"
+        posting = {"id": str(pid), "title": title,
+                   "url": f"https://{cls.HOST}/en/postings/{uuid}",
+                   "path": f"/en/postings/{uuid}",
+                   "workplace_type": workplace, "deadline_at": None,
+                   "job": {"id": str(pid + 6000), "requisition_id": "PIN-0365"},
+                   "location": {"id": "52875", "city": city, "province": province,
+                                "name": name, "postal_code": "", "street_address": ""}}
+        posting.update(extra)
+        return posting
+
+    def _run(self, postings, url="https://www.lifeatvena.com/", host=HOST, **board):
+        return self.run_adapter(
+            pinpoint, pinpoint.fetch_pinpoint, {"url": url, **board},
+            [("GET", f"{host}/postings.json", jresp(payload={"data": postings}))])
+
+    def test_normalizes_postings_on_a_custom_domain(self):
+        jobs, fake = self._run([
+            self._posting(630255, "  Product Manager, Integrations ", "Canada", "Canada",
+                          "Canada - Remote (0002)", workplace="remote"),
+            # The city and province name no country; only the tenant's label does.
+            self._posting(535066, "Staff Technical Lead, Back End [Java]", "Pune",
+                          "Maharashtra", "India - Resident - Pune"),
+        ], name="Vena")
+        self.assert_contract(jobs)
+        self.assertEqual(len(fake.calls), 1)
+        self.assertEqual(
+            [(j["id"], j["title"], j["location"], j["posted"], j["company"]) for j in jobs],
+            [("pinpoint:www.lifeatvena.com:630255", "Product Manager, Integrations",
+              "Canada (Canada - Remote (0002))", "", "Vena"),
+             ("pinpoint:www.lifeatvena.com:535066", "Staff Technical Lead, Back End [Java]",
+              "Pune, Maharashtra (India - Resident - Pune)", "", "Vena")])
+        self.assertEqual(jobs[0]["url"], "https://www.lifeatvena.com/en/postings/"
+                                         "8119f524-4c19-4796-a487-000000630255")
+
+    def test_location_variants(self):
+        jobs, _ = self._run([
+            # workwithus.pinpointhq.com: the label is just the workplace type.
+            self._posting(1, "A", "London", "London", "Remote", workplace="remote"),
+            self._posting(2, "B", "Toronto", "Ontario", "Toronto, Ontario"),
+            self._posting(3, "C", "", "", "Waterloo HQ"),
+            self._posting(4, "D", "", "", "", workplace="remote"),
+            self._posting(5, "E", "", "", "", location=None, workplace="remote"),
+            self._posting(6, "F", None, None, None),
+        ])
+        self.assert_contract(jobs)
+        self.assertEqual([j["location"] for j in jobs],
+                         ["London (Remote)", "Toronto, Ontario", "Waterloo HQ",
+                          "Remote", "Remote", ""])
+
+    def test_tenant_host_without_name_or_posting_url_falls_back(self):
+        jobs, _ = self._run(
+            [self._posting(7, "Data Analyst", "Ottawa", "Ontario", "Ottawa",
+                           url=None, path="/postings/abc-123")],
+            url="https://vena.pinpointhq.com/", host="vena.pinpointhq.com")
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["id"], "pinpoint:vena.pinpointhq.com:7")
+        self.assertEqual(jobs[0]["url"], "https://vena.pinpointhq.com/postings/abc-123")
+        self.assertEqual(jobs[0]["company"], "vena.pinpointhq.com")
 
     def test_empty_board(self):
         jobs, _ = self._run([])

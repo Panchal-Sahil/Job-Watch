@@ -8,7 +8,7 @@ so repeat runs show only fresh postings.
 Terminal-only, no accounts, no database. Reads public career board APIs
 for personal use.
 
-Supports 27 ATS platforms. Other types plug in as small adapters.
+Supports 28 ATS platforms. Other types plug in as small adapters.
 
 | ATS | URL looks like | config `type` |
 |-----|----------------|---------------|
@@ -40,6 +40,7 @@ Supports 27 ATS platforms. Other types plug in as small adapters.
 | Oracle Taleo (Business Edition) | `<pod>.tbe.taleo.net/<pod>NN/ats/careers/v2/jobSearch?org=<ORG>&cws=<n>` | `taleo` |
 | Teamtailor | `<company>.teamtailor.com/jobs`, or a careers domain loading `teamtailor-cdn.com` assets | `teamtailor` |
 | Recruitee | `<company>.recruitee.com` | `recruitee` |
+| Pinpoint | `<company>.pinpointhq.com`, or a careers domain Pinpoint serves (`www.lifeatvena.com`) | `pinpoint` |
 
 - **Greenhouse/Lever/Ashby**: the slug comes from the last path segment. Override
   with `"token"`/`"company"`/`"board"`.
@@ -110,6 +111,14 @@ A board's own `"query"` takes precedence; leave it unset to use the default.
   city, province/state and country (`Waterloo, Ontario, Canada; Markham, Ontario, Canada`).
   A company page that only links to its Recruitee site isn't detected: probe the
   `recruitee.com` link instead.
+- **Pinpoint**: reads the site's public postings JSON (`<origin>/postings.json`),
+  which a `pinpointhq.com` tenant and a careers domain Pinpoint serves both answer,
+  so any page on the site works as the board URL and the whole board comes in one
+  request. Location is the city and province, followed by the company's own label
+  for the location when it names more (`Pune, Maharashtra (India - Resident - Pune)`);
+  the label is often the only place the country appears. Pinpoint's JSON carries
+  no posting date, so `posted` is blank. A company page that only links to its
+  Pinpoint site isn't detected: probe the `pinpointhq.com` link instead.
 - **Avature**: vanity portals (`jobs.siemens.com`, `emplois.bnc.ca`, `jobs.ea.com`)
   with no public JSON API. Jobs come from the listing HTML, paged by following
   the "Next" link. Put the company's early-career filter params **in the

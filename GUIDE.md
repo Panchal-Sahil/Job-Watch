@@ -191,7 +191,7 @@ in the `"boards"` array. Minimal entry:
 ```
 
 The supported `type` values (and what their URLs look like) are listed in **`README.md`** —
-27 systems including `workday`, `greenhouse`, `lever`, `ashby`, `icims`, `oracle`, `taleo`, `jobvite`, etc.
+28 systems including `workday`, `greenhouse`, `lever`, `ashby`, `icims`, `oracle`, `taleo`, `jobvite`, etc.
 
 Most boards need only `name`, `type`, `url`. A few need an override when the tool can't
 figure something out from the URL alone — common ones:

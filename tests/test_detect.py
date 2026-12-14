@@ -426,6 +426,45 @@ class TestRecruitee(unittest.TestCase):
         self.assertNotEqual(res.type, "recruitee")
 
 
+class TestPinpoint(unittest.TestCase):
+    """A Pinpoint career site is served by Pinpoint itself (body class
+    pinpoint-page), on the company's own domain (www.lifeatvena.com) or a
+    <company>.pinpointhq.com tenant; either origin serves /postings.json."""
+
+    SITE = ('<body dir=\'auto\' class="external-body theme-styled pinpoint-page '
+            'pinpoint-page--home theme-default">'
+            '<a href="https://www.pinpointhq.com">Powered by</a></body>')
+
+    def test_custom_domain_detected_from_page(self):
+        url = "https://www.lifeatvena.com/"
+        res = run_probe(url, [("www.lifeatvena.com", page(self.SITE))])
+        self.assertEqual(res.type, "pinpoint")
+        self.assertEqual(res.confidence, "medium")
+        self.assertIsNone(res.other)
+        self.assertEqual(res.config, {"name": "Lifeatvena", "type": "pinpoint", "url": url})
+
+    def test_tenant_host_high_confidence(self):
+        url = "https://vena.pinpointhq.com/"
+        res = run_probe(url, [("vena.pinpointhq.com", page("<html>jobs</html>"))])
+        self.assertEqual(res.type, "pinpoint")
+        self.assertEqual(res.confidence, "high")
+        self.assertEqual(res.config, {"name": "Vena", "type": "pinpoint", "url": url})
+
+    def test_marketing_and_app_hosts_are_not_tenants(self):
+        for url in ("https://www.pinpointhq.com/", "https://app.pinpointhq.com/"):
+            host = url.split("/")[2]
+            res = run_probe(url, [(host, page("<html>Pinpoint ATS</html>"))],
+                            default=api({}, status=404))
+            self.assertNotEqual(res.type, "pinpoint", url)
+
+    def test_page_only_linking_to_pinpoint_is_not_a_board(self):
+        # No /postings.json on this origin: it only links out to its Pinpoint site.
+        html = '<a href="https://acme.pinpointhq.com/">See our openings</a>'
+        res = run_probe("https://www.acme.com/careers",
+                        [("www.acme.com", page(html))], default=api({}, status=404))
+        self.assertNotEqual(res.type, "pinpoint")
+
+
 class TestConfigEntry(unittest.TestCase):
     """The full config entry probe emits, key order included (_format_entry and
     config.json's 2-line style depend on it). One case per per-type branch."""
