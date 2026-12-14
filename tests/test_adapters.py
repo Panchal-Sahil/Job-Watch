@@ -140,6 +140,29 @@ class TestGreenhouse(AdapterTestCase):
         self.assertEqual(j["url"], "https://job-boards.greenhouse.io/acme/jobs/123")
         self.assertEqual(j["company"], "Acme")
 
+    def test_null_location_and_title_do_not_sink_the_board(self):
+        # Later's live API sends "location": {"name": null} on some postings; the
+        # board must still come back whole, with the null fields as "".
+        payload = {"jobs": [
+            {"id": 1, "title": "Data Intern", "location": {"name": None},
+             "updated_at": "2026-01-15T10:00:00Z",
+             "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/1"},
+            {"id": 2, "title": None, "location": {"name": "Remote"},
+             "updated_at": "2026-01-16T10:00:00Z",
+             "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/2"},
+            {"id": 3, "title": "Software Intern", "location": {"name": "Toronto, ON"},
+             "updated_at": "2026-01-17T10:00:00Z",
+             "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/3"},
+        ]}
+        jobs, _ = self.run_adapter(
+            greenhouse, greenhouse.fetch_greenhouse,
+            {"name": "Acme", "url": "https://job-boards.greenhouse.io/acme"},
+            [("GET", "boards-api.greenhouse.io/v1/boards/acme/jobs", jresp(payload=payload))])
+        self.assert_contract(jobs)
+        self.assertEqual([j["id"] for j in jobs], ["gh:acme:1", "gh:acme:2", "gh:acme:3"])
+        self.assertEqual([j["location"] for j in jobs], ["", "Remote", "Toronto, ON"])
+        self.assertEqual([j["title"] for j in jobs], ["Data Intern", "", "Software Intern"])
+
 
 class TestLever(AdapterTestCase):
     def test_normalizes_and_converts_epoch(self):
