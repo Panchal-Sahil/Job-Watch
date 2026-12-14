@@ -22,6 +22,12 @@ def fetch_radancy(board):
     title_re = re.compile(r'class="[^"]*title[^"]*"[^>]*>(.*?)</', re.S)
     # Close on any tag: location is <span> in some templates, <li> in others.
     loc_re = re.compile(r'class="[^"]*location[^"]*"[^>]*>(.*?)</', re.S)
+    # Fallback for a blank first pass: the whole location element, up to its own
+    # closing tag (Munich Re's <li> opens with an empty <i class="icon"></i>).
+    loc_el_re = re.compile(r'<(\w+)[^>]*\bclass="[^"]*location[^"]*"[^>]*>(.*?)</\1>', re.S)
+
+    def text_of(fragment):
+        return re.sub(r"<[^>]+>|\s+", " ", fragment).strip()
 
     def attr(tag, name):
         m = re.search(name + r'="([^"]*)"', tag)
@@ -50,8 +56,12 @@ def fetch_radancy(board):
             # (or 2000 chars) so a missing location can't bleed from a neighbor.
             nxt = (matches[i + 1].start() if i + 1 < len(matches)
                    else min(len(text), m.end() + 2000))
-            ml = loc_re.search(body) or loc_re.search(text[m.end():nxt])
-            location = re.sub(r"<[^>]+>|\s+", " ", ml.group(1)).strip() if ml else ""
+            after = text[m.end():nxt]
+            ml = loc_re.search(body) or loc_re.search(after)
+            location = text_of(ml.group(1)) if ml else ""
+            if not location:
+                me = loc_el_re.search(body) or loc_el_re.search(after)
+                location = text_of(me.group(2)) if me else ""
             jobs.append({
                 "id": f"radancy:{host}:{jid}",
                 "title": html.unescape(re.sub(r"\s+", " ", title)).strip(),
