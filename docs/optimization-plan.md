@@ -31,6 +31,17 @@ the multi-valued Skills facet reached 79% of Accenture but took 3835 requests an
 2.5× the Workday floor, so it is not used. One branch run drew three 429 board failures
 (wd5, wd1) and the next drew none.
 
+**Radancy declared page count (2026-12-14, #68).** Radancy now pages up to the
+`data-total-pages` that page 1 declares, instead of stopping at 41 pages (615 jobs), so 8
+boards grew from 615 to their full size. The slowest boards, timed alone through
+`make_fetcher` (twice each): L3Harris (146 pages, 2179 jobs) 15.5–15.7s, Munich RE (115
+pages, 1721 jobs) 11.8–12.0s. In a Radancy-only run of all 15 boards they took 48.8s and
+91.7s; before the change, Munich RE took 49s there for 41 pages. Server latency varies,
+but even the worst figure is under a third of the ~300s Workday floor, so faster paging
+(a larger page size or parallel pages) isn't needed yet. `_TYPE_WEIGHT["radancy"] = 17`
+in `jobwatch.py` now understates the heavy boards. It only orders submission and was left
+alone.
+
 Not done:
 - Early stop on seen IDs (item 3): `seen.json` holds only matched IDs, so it needs a
   change to what that file means.

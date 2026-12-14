@@ -1,14 +1,27 @@
 """Radancy / TalentBrew career site adapter."""
 
 import html
+import logging
 import re
 from urllib.parse import urlparse
 
 from adapters.common import BROWSER_UA, HTTP, polite_sleep, TIMEOUT
 
+log = logging.getLogger(__name__)
+
+# Page limit for a results page that declares no page count, so a broken page
+# can't loop forever. A declared count is followed with no cap on top of it.
+FALLBACK_PAGES = 41
+# <section id="search-results" ... data-total-pages="146" ...> on page 1.
+_TOTAL_PAGES_RE = re.compile(r'\bdata-total-pages="(\d+)"')
+
 
 def fetch_radancy(board):
-    """Radancy / TalentBrew. Server-rendered HTML, paginated with `?p=N`."""
+    """Radancy / TalentBrew. Server-rendered HTML, paginated with `?p=N`.
+
+    Page 1 declares the board's page count (`data-total-pages`); every page up to
+    it is fetched. Without one, paging stops at FALLBACK_PAGES and says so.
+    """
     parsed = urlparse(board["url"])
     host = parsed.netloc
     company = board.get("name", host)
@@ -33,12 +46,18 @@ def fetch_radancy(board):
         m = re.search(name + r'="([^"]*)"', tag)
         return m.group(1) if m else ""
 
-    jobs, seen_ids, page = [], set(), 1
-    while True:
+    def get_page(page):
         sep = "&" if query else ""
         r = HTTP.get(f"{base}?{query}{sep}p={page}", headers=ua, timeout=TIMEOUT)
         r.raise_for_status()
-        text = r.text
+        return r.text
+
+    # Resolve the page count up front, from what page 1 declares.
+    page, text = 1, get_page(1)
+    declared = _TOTAL_PAGES_RE.search(text)
+    limit = int(declared.group(1)) if declared else FALLBACK_PAGES
+    jobs, seen_ids = [], set()
+    while True:
         new = 0
         matches = list(anchor_re.finditer(text))
         for i, m in enumerate(matches):
@@ -70,8 +89,16 @@ def fetch_radancy(board):
                 "url": f"https://{host}{href}",
                 "company": company,
             })
-        if new == 0 or page > 40:  # no fresh items (last page) / safety cap
+        # No fresh items guards against a wrong count or jobs vanishing mid-run.
+        if new == 0:
+            break
+        if page >= limit:
+            if not declared:
+                log.warning("radancy %s: no declared page count; stopped at the "
+                            "%d-page limit, later jobs may be missing",
+                            company, FALLBACK_PAGES)
             break
         page += 1
         polite_sleep(0.3)
+        text = get_page(page)
     return jobs

@@ -1731,6 +1731,44 @@ class TestRadancy(AdapterTestCase):
         self.assertEqual(jobs[0]["location"],
                          "Princeton, United States; Atlanta, United States")
 
+    @staticmethod
+    def _paged(declared=None):
+        """Route serving one fresh job per page, forever. `declared` puts the
+        live template's page count on <section id="search-results">."""
+        def route(url, **kw):
+            p = parse_qs(urlparse(url).query)["p"][0]  # not "p=1" in url: p=10 matches
+            section = ('<section id="search-results" data-total-results="675" '
+                       f'data-total-pages="{declared}" data-current-page="{p}" '
+                       'data-records-per-page="15">' if declared is not None else "<section>")
+            return jresp(text=f'{section}<a data-job-id="J{p}" href="/job/J{p}">Job {p}</a>'
+                              '<span class="job-location">Remote</span></section>')
+        return route
+
+    def _get_pages(self, fake):
+        return [int(parse_qs(urlparse(c[1]).query)["p"][0])
+                for c in fake.calls if c[0] == "GET"]
+
+    def test_pages_through_every_declared_page(self):
+        # 45 declared pages, past the 41-page limit used when no count is declared.
+        jobs, fake = self.run_adapter(
+            radancy, radancy.fetch_radancy,
+            {"url": "https://careers.acme.com/search-jobs"},
+            [("GET", "careers.acme.com/search-jobs", self._paged(declared=45))])
+        self.assert_contract(jobs)
+        self.assertEqual(len(jobs), 45)
+        self.assertEqual(self._get_pages(fake), list(range(1, 46)))  # never p=46
+
+    def test_no_declared_count_stops_at_limit_and_warns(self):
+        with self.assertLogs("adapters.radancy", "WARNING") as logs:
+            jobs, fake = self.run_adapter(
+                radancy, radancy.fetch_radancy,
+                {"url": "https://careers.acme.com/search-jobs", "name": "Acme"},
+                [("GET", "careers.acme.com/search-jobs", self._paged())])
+        self.assertEqual(len(jobs), 41)  # jobs fetched so far still come back
+        self.assertEqual(self._get_pages(fake), list(range(1, 42)))
+        self.assertIn("Acme", logs.output[0])
+        self.assertIn("41", logs.output[0])
+
 
 class TestICIMSClassic(AdapterTestCase):
     """Classic *.icims.com portal: server-rendered job cards over a 'Page N of M'
