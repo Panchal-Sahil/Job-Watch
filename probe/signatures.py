@@ -42,7 +42,6 @@ HTML_SIGNATURES = [
     ("eightfold", r"eightfold\.ai|pcsxConfig|/api/pcsx/", None),
     ("icims", r"\.icims\.com|iCIMS_JobsTable|iCIMS_JobCardItem", None),
     ("oracle", r"\.oraclecloud\.com|/hcmUI/CandidateExperience", None),
-    ("taleo", r"//(?!www\.)[a-z0-9-]+\.taleo\.net", None),  # Enterprise tenant link, not TBE
     ("dayforce", r"dayforcehcm\.com", None),
     ("smartrecruiters", r"smartrecruiters\.com", None),
     ("bamboohr", r"\.bamboohr\.com", None),
@@ -58,6 +57,8 @@ HTML_SIGNATURES = [
     ("yello", r"yello\.co|recsolu\.com", None),
     ("zohorecruit", r"\.zohorecruit\.(com|ca|eu|in|com\.au|jp)", None),
     ("adp", r"workforcenow\.adp\.com/mascsr", None),
+    # Last: pages that left Taleo keep links to the old tenant ("application status").
+    ("taleo", r"//(?!www\.)[a-z0-9-]+\.taleo\.net", None),  # Enterprise tenant link, not TBE
 ]
 
 OTHER_ATS = [

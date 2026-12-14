@@ -329,6 +329,17 @@ class TestTaleo(unittest.TestCase):
                         default=api({}, status=404))
         self.assertNotEqual(res.type, "taleo")
 
+    def test_stale_taleo_link_loses_to_a_live_board(self):
+        # Companies that left Taleo keep "application status" links to the old
+        # tenant; the board the page actually embeds must win.
+        html = ('<a href="https://acme.wd1.myworkdayjobs.com/External">Jobs</a>'
+                '<a href="https://acme.taleo.net/careersection/2/mysubmissions.ftl">'
+                'Application status</a>')
+        res = run_probe("https://careers.example-corp.com",
+                        [("careers.example-corp.com", page(html))],
+                        default=api({}, status=404))
+        self.assertEqual(res.type, "workday")
+
 
 class TestConfigEntry(unittest.TestCase):
     """The full config entry probe emits, key order included (_format_entry and
