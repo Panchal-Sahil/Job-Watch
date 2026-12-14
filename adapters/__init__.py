@@ -35,6 +35,7 @@ from adapters.rippling import fetch_rippling
 from adapters.smartrecruiters import fetch_smartrecruiters
 from adapters.successfactors import fetch_successfactors
 from adapters.taleo import fetch_taleo
+from adapters.teamtailor import fetch_teamtailor
 from adapters.ukg import fetch_ukg
 from adapters.workday import fetch_workday
 from adapters.gem import fetch_gem
@@ -68,4 +69,5 @@ ADAPTERS = {
     "zohorecruit": fetch_zohorecruit,
     "adp": fetch_adp,
     "taleo": fetch_taleo,
+    "teamtailor": fetch_teamtailor,
 }

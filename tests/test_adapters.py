@@ -27,7 +27,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from adapters import (adp, ashby, avature, bamboohr, dayforce, eightfold, gem, greenhouse,
                       icims, jazzhr, jobvite, lever, oracle, phenom, radancy,
                       ripplematch, rippling, smartrecruiters, successfactors,
-                      taleo, ukg, workable, workday, yello, zohorecruit)
+                      taleo, teamtailor, ukg, workable, workday, yello,
+                      zohorecruit)
 from tests import fakehttp
 from tests.fakehttp import FakeRequests, jresp
 
@@ -3147,6 +3148,111 @@ class TestTaleoBusinessEdition(AdapterTestCase):
             self.run_adapter(taleo, taleo.fetch_taleo,
                              {"url": "https://tre.tbe.taleo.net/tre01/ats/careers/v2/"
                                      "jobSearch?org=CNLLTD"}, [])
+
+
+class TestTeamtailor(AdapterTestCase):
+    """Teamtailor career sites publish every open job as RSS at <origin>/jobs.rss,
+    with locations in the feed's tt: namespace (shaped like careers.keepit.com)."""
+
+    @staticmethod
+    def _loc(name, city, country):
+        return (f"<tt:location><tt:name>{name}</tt:name><tt:address></tt:address>"
+                f"<tt:zip></tt:zip><tt:city>{city}</tt:city>"
+                f"<tt:country>{country}</tt:country></tt:location>")
+
+    @staticmethod
+    def _item(title, link, guid, pub, locations="", remote="none"):
+        return (f"<item><title>{title}</title><description>&lt;p&gt;x&lt;/p&gt;</description>"
+                f"<pubDate>{pub}</pubDate><link>{link}</link>"
+                f"<remoteStatus>{remote}</remoteStatus><guid>{guid}</guid>"
+                f"<tt:locations>{locations}</tt:locations>"
+                f"<tt:department>Sales</tt:department><tt:role></tt:role></item>")
+
+    @staticmethod
+    def _feed(items, title="Keepit"):
+        return ('<?xml version="1.0" encoding="UTF-8"?>'
+                '<rss version="2.0" xmlns:tt="https://teamtailor.com/locations"><channel>'
+                f"<title>{title}</title><description>Open jobs</description>"
+                f"<link>https://careers.keepit.com/jobs</link>{''.join(items)}"
+                "</channel></rss>")
+
+    def _run(self, feed, url="https://careers.keepit.com/jobs", **board):
+        return self.run_adapter(
+            teamtailor, teamtailor.fetch_teamtailor, {"url": url, **board},
+            [("GET", "careers.keepit.com/jobs.rss", jresp(text=feed))])
+
+    def test_normalizes_several_items(self):
+        feed = self._feed([
+            self._item("  Junior SDR  ",
+                       "https://careers.keepit.com/jobs/8879726-junior-sdr",
+                       "7db923f7-e2b2-431e-ba3b-83d9971e78a0",
+                       "Mon, 14 Dec 2026 10:21:11 +0100",
+                       self._loc("US, Dallas", "Dallas", "United States")),
+            self._item("Ecosystem Development Manager",
+                       "https://careers.keepit.com/jobs/8843393-ecosystem-development-manager",
+                       "5f3ac8ef-5dd9-4364-8fd0-46a377dcadca",
+                       "Fri, 04 Dec 2026 14:14:01 +0100",
+                       self._loc("Germany, München", "München", "Germany")
+                       + self._loc("Denmark, Copenhagen", "København", "Denmark"),
+                       remote="fully"),
+            self._item("Nurse Practitioner",
+                       "https://careers.keepit.com/jobs/759012-nurse-practitioner",
+                       "de1fa854-0ad8-46f6-a2af-7e5a618bea01",
+                       "Mon, 14 Dec 2026 23:14:24 -0500",
+                       self._loc("38 Major Street - Hospice", "Toronto", "Canada")),
+        ])
+        jobs, fake = self._run(feed)
+        self.assert_contract(jobs)
+        self.assertEqual(len(fake.calls), 1)
+        self.assertEqual(
+            [(j["id"], j["title"], j["location"], j["posted"]) for j in jobs],
+            [("teamtailor:careers.keepit.com:7db923f7-e2b2-431e-ba3b-83d9971e78a0",
+              "Junior SDR", "Dallas, United States", "2026-12-14"),
+             ("teamtailor:careers.keepit.com:5f3ac8ef-5dd9-4364-8fd0-46a377dcadca",
+              "Ecosystem Development Manager",
+              "München, Germany; København, Denmark", "2026-12-04"),
+             # The posting's own date, not the UTC one (15 Dec).
+             ("teamtailor:careers.keepit.com:de1fa854-0ad8-46f6-a2af-7e5a618bea01",
+              "Nurse Practitioner", "Toronto, Canada", "2026-12-14")])
+        self.assertEqual(jobs[0]["url"],
+                         "https://careers.keepit.com/jobs/8879726-junior-sdr")
+        self.assertEqual({j["company"] for j in jobs}, {"Keepit"})
+
+    def test_root_url_reads_the_same_feed(self):
+        feed = self._feed([self._item("A", "https://careers.keepit.com/jobs/1-a", "g1",
+                                      "Mon, 14 Dec 2026 10:21:11 +0100")])
+        jobs, fake = self._run(feed, url="https://careers.keepit.com/", name="Keepit A/S")
+        self.assertEqual(fake.calls[0][1], "https://careers.keepit.com/jobs.rss")
+        self.assertEqual(jobs[0]["company"], "Keepit A/S")
+
+    def test_location_without_city_or_country_uses_its_label(self):
+        feed = self._feed([
+            self._item("A", "https://careers.keepit.com/jobs/1-a", "g1",
+                       "Mon, 14 Dec 2026 10:21:11 +0100",
+                       self._loc("Head Office", "", "")),
+            self._item("B", "https://careers.keepit.com/jobs/2-b", "g2",
+                       "Mon, 14 Dec 2026 10:21:11 +0100"),
+        ])
+        jobs, _ = self._run(feed)
+        self.assert_contract(jobs)
+        self.assertEqual([j["location"] for j in jobs], ["Head Office", ""])
+
+    def test_empty_feed(self):
+        jobs, _ = self._run(self._feed([]))
+        self.assertEqual(jobs, [])
+
+    def test_item_without_guid_keys_on_the_link_job_id(self):
+        # The link's title slug changes on a rename; its numeric job id doesn't.
+        feed = self._feed([
+            self._item("A", "https://careers.keepit.com/jobs/8879726-junior-sdr", "",
+                       "Mon, 14 Dec 2026 10:21:11 +0100"),
+            self._item("B", "https://careers.keepit.com/jobs/8868049-sdr-switzerland", "",
+                       "Mon, 14 Dec 2026 10:21:11 +0100"),
+        ])
+        jobs, _ = self._run(feed)
+        self.assertEqual([j["id"] for j in jobs],
+                         ["teamtailor:careers.keepit.com:8879726",
+                          "teamtailor:careers.keepit.com:8868049"])
 
 
 if __name__ == "__main__":

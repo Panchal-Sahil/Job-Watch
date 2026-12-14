@@ -8,7 +8,7 @@ so repeat runs show only fresh postings.
 Terminal-only, no accounts, no database. Reads public career board APIs
 for personal use.
 
-Supports 25 ATS platforms. Other types plug in as small adapters.
+Supports 26 ATS platforms. Other types plug in as small adapters.
 
 | ATS | URL looks like | config `type` |
 |-----|----------------|---------------|
@@ -38,6 +38,7 @@ Supports 25 ATS platforms. Other types plug in as small adapters.
 | ADP Workforce Now | `workforcenow.adp.com/mascsr/.../recruitment.html?cid=<uuid>&...` | `adp` |
 | Oracle Taleo (Enterprise) | `<tenant>.taleo.net/careersection/<section>/jobsearch.ftl` | `taleo` |
 | Oracle Taleo (Business Edition) | `<pod>.tbe.taleo.net/<pod>NN/ats/careers/v2/jobSearch?org=<ORG>&cws=<n>` | `taleo` |
+| Teamtailor | `<company>.teamtailor.com/jobs`, or a careers domain loading `teamtailor-cdn.com` assets | `teamtailor` |
 
 - **Greenhouse/Lever/Ashby**: the slug comes from the last path segment. Override
   with `"token"`/`"company"`/`"board"`.
@@ -99,6 +100,10 @@ A board's own `"query"` takes precedence; leave it unset to use the default.
   by the format its date picker declares. A company page that only links to a
   Business Edition site is recognized but not supported: probe the
   `tbe.taleo.net` link instead.
+- **Teamtailor**: reads the career site's public RSS feed (`<origin>/jobs.rss`,
+  which the jobs page declares), so any page on the site works as the board URL.
+  The whole board comes in one request. Location is each listed office's city and
+  country (`München, Germany; London, United Kingdom`), else its own label.
 - **Avature**: vanity portals (`jobs.siemens.com`, `emplois.bnc.ca`, `jobs.ea.com`)
   with no public JSON API. Jobs come from the listing HTML, paged by following
   the "Next" link. Put the company's early-career filter params **in the
