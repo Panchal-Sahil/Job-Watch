@@ -26,6 +26,7 @@ HOST_RULES = [
     ("taleo", r"^(?!www\.)[a-z0-9-]+\.(tbe\.)?taleo\.net$"),  # Enterprise, Business Edition
     ("teamtailor", r"^(?!www\.)[a-z0-9-]+\.teamtailor\.com$"),  # www is the marketing site
     ("recruitee", r"^(?!www\.)[a-z0-9-]+\.recruitee\.com$"),  # www is the marketing site
+    ("pinpoint", r"^(?!(?:www|app)\.)[a-z0-9-]+\.pinpointhq\.com$"),  # marketing site, app
 ]
 
 # (type, html-regex, slug-capture-regex-or-None). Medium confidence — HTML can
@@ -63,6 +64,9 @@ HTML_SIGNATURES = [
     ("adp", r"workforcenow\.adp\.com/mascsr", None),
     # The career site's own assets: a page that only links to one has no /jobs.rss.
     ("teamtailor", r"teamtailor-cdn\.com/assets/careersite", None),
+    # The body class of a Pinpoint-served page: a page that only links to one has
+    # no /postings.json.
+    ("pinpoint", r"class=\"[^\"]*\bpinpoint-page\b", None),
     # Last: pages that left Taleo keep links to the old tenant ("application status").
     ("taleo", r"//(?!www\.)[a-z0-9-]+\.taleo\.net", None),  # Enterprise tenant link, not TBE
 ]
@@ -77,6 +81,5 @@ OTHER_ATS = [
     ("Oracle Taleo Business Edition", r"tbe\.taleo\.net"),
     ("Jobylon", r"jobylon\.com"),
     ("Personio", r"\.jobs\.personio\."),
-    ("Pinpoint", r"pinpointhq\.com"),
     ("Workday (peakon/other)", r"\.wd\d+\."),
 ]
