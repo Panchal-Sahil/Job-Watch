@@ -191,7 +191,7 @@ in the `"boards"` array. Minimal entry:
 ```
 
 The supported `type` values (and what their URLs look like) are listed in **`README.md`** —
-18 systems including `workday`, `greenhouse`, `lever`, `ashby`, `icims`, `oracle`, `jobvite`, etc.
+25 systems including `workday`, `greenhouse`, `lever`, `ashby`, `icims`, `oracle`, `taleo`, `jobvite`, etc.
 
 Most boards need only `name`, `type`, `url`. A few need an override when the tool can't
 figure something out from the URL alone — common ones:
@@ -199,7 +199,8 @@ figure something out from the URL alone — common ones:
 | Field | When you need it |
 |-------|------------------|
 | `"site": "..."` | Workday board returns nothing — pin the site slug |
-| `"host": "..."` | Oracle vanity domain — point at the real `*.oraclecloud.com` backend |
+| `"host": "..."` | Oracle vanity domain — point at the real `*.oraclecloud.com` backend; Taleo careers page in front of the tenant — point at `<tenant>.taleo.net` |
+| `"section": "..."` | Taleo tenant with several career sections — pick one (default: the tenant's own) |
 | `"token"` / `"company"` / `"board"` | Greenhouse / Lever / Ashby behind a custom domain |
 | `"query": ["intern", ...]` | Override the search keywords for one keyword-driven board |
 

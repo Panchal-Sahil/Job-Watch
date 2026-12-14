@@ -8,7 +8,7 @@ so repeat runs show only fresh postings.
 Terminal-only, no accounts, no database. Reads public career board APIs
 for personal use.
 
-Supports 24 ATS platforms. Other types plug in as small adapters.
+Supports 25 ATS platforms. Other types plug in as small adapters.
 
 | ATS | URL looks like | config `type` |
 |-----|----------------|---------------|
@@ -36,6 +36,7 @@ Supports 24 ATS platforms. Other types plug in as small adapters.
 | Yello | `<sub>.yello.co/job_boards/<board_id>` | `yello` |
 | ZohoRecruit | `<org>.zohorecruit.com/jobs/<page>` | `zohorecruit` |
 | ADP Workforce Now | `workforcenow.adp.com/mascsr/.../recruitment.html?cid=<uuid>&...` | `adp` |
+| Oracle Taleo (Enterprise) | `<tenant>.taleo.net/careersection/<section>/jobsearch.ftl` | `taleo` |
 
 - **Greenhouse/Lever/Ashby**: the slug comes from the last path segment. Override
   with `"token"`/`"company"`/`"board"`.
@@ -79,6 +80,14 @@ A board's own `"query"` takes precedence; leave it unset to use the default.
 - **Oracle HCM**: uses the Candidate Experience REST API (clean JSON).
   Vanity domains (e.g. `jobs.nokia.com`) proxy only the UI, not the API. For
   those, pass the real `*.oraclecloud.com` backend via `"host": "..."`.
+- **Oracle Taleo (Enterprise)**: reads the career section's own job list
+  (`jobsearch.ajax`), which needs no portal number and still answers when the
+  section's search page redirects to a separate careers site. A company careers
+  page in front of the tenant (e.g. `jobs.arup.com`) needs the tenant pinned as
+  `"host": "<tenant>.taleo.net"`; probe does this. The career section comes from
+  `"section"`, else the URL's `/careersection/<section>/`, else the tenant's own
+  redirect to its default section. Search results carry no posting date. Taleo
+  Business Edition (`*.tbe.taleo.net`) is not supported yet.
 - **Avature**: vanity portals (`jobs.siemens.com`, `emplois.bnc.ca`, `jobs.ea.com`)
   with no public JSON API. Jobs come from the listing HTML, paged by following
   the "Next" link. Put the company's early-career filter params **in the
@@ -157,7 +166,7 @@ page **white-labels** a Greenhouse/Lever/Ashby backend (probe extracts the real
 slug and confirms via the public API); or probe **guesses** the slug from the
 domain (low confidence, so check that the listed jobs belong to the right
 company). Probe also reports recognized-but-unsupported platforms (Brassring,
-Taleo, etc.) or `unknown`, and prints a ready-to-paste `config.json` entry.
+Taleo Business Edition, etc.) or `unknown`, and prints a ready-to-paste `config.json` entry.
 
 `--add` first **verifies the board works**: probe runs the same fetch jobwatch
 would, and adds the board as long as that fetch **succeeds** (a reachable board
