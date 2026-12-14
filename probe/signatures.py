@@ -23,6 +23,7 @@ HOST_RULES = [
     ("yello", r"(^|\.)yello\.co$"),
     ("zohorecruit", r"\.zohorecruit\.(com|ca|eu|in|com\.au|jp)$"),
     ("adp", r"(^|\.)workforcenow\.adp\.com$"),
+    ("taleo", r"^[a-z0-9-]+\.taleo\.net$"),  # Enterprise; not *.tbe.taleo.net
 ]
 
 # (type, html-regex, slug-capture-regex-or-None). Medium confidence — HTML can
@@ -41,6 +42,7 @@ HTML_SIGNATURES = [
     ("eightfold", r"eightfold\.ai|pcsxConfig|/api/pcsx/", None),
     ("icims", r"\.icims\.com|iCIMS_JobsTable|iCIMS_JobCardItem", None),
     ("oracle", r"\.oraclecloud\.com|/hcmUI/CandidateExperience", None),
+    ("taleo", r"//[a-z0-9-]+\.taleo\.net", None),  # Enterprise tenant link, not TBE
     ("dayforce", r"dayforcehcm\.com", None),
     ("smartrecruiters", r"smartrecruiters\.com", None),
     ("bamboohr", r"\.bamboohr\.com", None),
@@ -67,7 +69,7 @@ OTHER_ATS = [
     ("Teamtailor", r"teamtailor\.com"),
     ("Paylocity", r"recruiting\.paylocity\.com"),
     ("ADP Recruiting Management", r"recruiting\.adp\.com"),
-    ("Oracle Taleo", r"taleo\.net|tbe\.taleo"),
+    ("Oracle Taleo Business Edition", r"tbe\.taleo\.net"),
     ("Jobylon", r"jobylon\.com"),
     ("Personio", r"\.jobs\.personio\."),
     ("Pinpoint", r"pinpointhq\.com"),
