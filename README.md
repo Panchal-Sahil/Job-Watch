@@ -8,7 +8,7 @@ so repeat runs show only fresh postings.
 Terminal-only, no accounts, no database. Reads public career board APIs
 for personal use.
 
-Supports 26 ATS platforms. Other types plug in as small adapters.
+Supports 27 ATS platforms. Other types plug in as small adapters.
 
 | ATS | URL looks like | config `type` |
 |-----|----------------|---------------|
@@ -39,6 +39,7 @@ Supports 26 ATS platforms. Other types plug in as small adapters.
 | Oracle Taleo (Enterprise) | `<tenant>.taleo.net/careersection/<section>/jobsearch.ftl` | `taleo` |
 | Oracle Taleo (Business Edition) | `<pod>.tbe.taleo.net/<pod>NN/ats/careers/v2/jobSearch?org=<ORG>&cws=<n>` | `taleo` |
 | Teamtailor | `<company>.teamtailor.com/jobs`, or a careers domain loading `teamtailor-cdn.com` assets | `teamtailor` |
+| Recruitee | `<company>.recruitee.com` | `recruitee` |
 
 - **Greenhouse/Lever/Ashby**: the slug comes from the last path segment. Override
   with `"token"`/`"company"`/`"board"`.
@@ -104,6 +105,11 @@ A board's own `"query"` takes precedence; leave it unset to use the default.
   which the jobs page declares), so any page on the site works as the board URL.
   The whole board comes in one request. Location is each listed office's city and
   country (`München, Germany; London, United Kingdom`), else its own label.
+- **Recruitee**: reads the tenant's public offers JSON (`<company>.recruitee.com/api/offers/`),
+  so the whole board comes in one request. Location is each listed office's
+  city, province/state and country (`Waterloo, Ontario, Canada; Markham, Ontario, Canada`).
+  A company page that only links to its Recruitee site isn't detected: probe the
+  `recruitee.com` link instead.
 - **Avature**: vanity portals (`jobs.siemens.com`, `emplois.bnc.ca`, `jobs.ea.com`)
   with no public JSON API. Jobs come from the listing HTML, paged by following
   the "Next" link. Put the company's early-career filter params **in the
