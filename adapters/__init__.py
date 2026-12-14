@@ -30,6 +30,7 @@ from adapters.lever import fetch_lever
 from adapters.oracle import fetch_oracle
 from adapters.phenom import fetch_phenom
 from adapters.radancy import fetch_radancy
+from adapters.recruitee import fetch_recruitee
 from adapters.ripplematch import fetch_ripplematch
 from adapters.rippling import fetch_rippling
 from adapters.smartrecruiters import fetch_smartrecruiters
@@ -70,4 +71,5 @@ ADAPTERS = {
     "adp": fetch_adp,
     "taleo": fetch_taleo,
     "teamtailor": fetch_teamtailor,
+    "recruitee": fetch_recruitee,
 }

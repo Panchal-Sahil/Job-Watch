@@ -25,6 +25,7 @@ HOST_RULES = [
     ("adp", r"(^|\.)workforcenow\.adp\.com$"),
     ("taleo", r"^(?!www\.)[a-z0-9-]+\.(tbe\.)?taleo\.net$"),  # Enterprise, Business Edition
     ("teamtailor", r"^(?!www\.)[a-z0-9-]+\.teamtailor\.com$"),  # www is the marketing site
+    ("recruitee", r"^(?!www\.)[a-z0-9-]+\.recruitee\.com$"),  # www is the marketing site
 ]
 
 # (type, html-regex, slug-capture-regex-or-None). Medium confidence — HTML can
@@ -70,7 +71,6 @@ OTHER_ATS = [
     ("IBM/Infinite Brassring (Kenexa)", r"brassring\.com|kenexa"),
     ("Cornerstone OnDemand", r"\.csod\.com|cornerstoneondemand"),
     ("Beamery", r"beamery\.com|beamery"),
-    ("Recruitee", r"\.recruitee\.com"),
     ("Breezy HR", r"breezy\.hr"),
     ("Paylocity", r"recruiting\.paylocity\.com"),
     ("ADP Recruiting Management", r"recruiting\.adp\.com"),

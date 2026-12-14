@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from adapters import (adp, ashby, avature, bamboohr, dayforce, eightfold, gem, greenhouse,
                       icims, jazzhr, jobvite, lever, oracle, phenom, radancy,
-                      ripplematch, rippling, smartrecruiters, successfactors,
+                      recruitee, ripplematch, rippling, smartrecruiters, successfactors,
                       taleo, teamtailor, ukg, workable, workday, yello,
                       zohorecruit)
 from tests import fakehttp
@@ -3253,6 +3253,93 @@ class TestTeamtailor(AdapterTestCase):
         self.assertEqual([j["id"] for j in jobs],
                          ["teamtailor:careers.keepit.com:8879726",
                           "teamtailor:careers.keepit.com:8868049"])
+
+
+class TestRecruitee(AdapterTestCase):
+    """A Recruitee career site serves every published offer as JSON at
+    <tenant>.recruitee.com/api/offers/ (shaped like huaweicanada.recruitee.com)."""
+
+    HOST = "huaweicanada.recruitee.com"
+
+    @staticmethod
+    def _place(city, state, country):
+        return {"city": city, "state": state, "country": country,
+                "name": f"{city}, 300 Hagey Boulevard", "country_code": "CA"}
+
+    @classmethod
+    def _offer(cls, oid, slug, title, places, location="", published="2026-12-11 14:02:43 UTC",
+               **extra):
+        offer = {"id": oid, "guid": f"g{oid}", "slug": slug, "title": title,
+                 "location": location, "locations": places,
+                 "city": "", "country": "", "state_name": "", "remote": False,
+                 "published_at": published, "created_at": "2026-12-08 19:33:16 UTC",
+                 "careers_url": f"https://{cls.HOST}/o/{slug}",
+                 "company_name": "Huawei Technologies Canada Co., Ltd.",
+                 "status": "published"}
+        offer.update(extra)
+        return offer
+
+    def _run(self, offers, url="https://huaweicanada.recruitee.com/", **board):
+        return self.run_adapter(
+            recruitee, recruitee.fetch_recruitee, {"url": url, **board},
+            [("GET", f"{self.HOST}/api/offers/", jresp(payload={"offers": offers}))])
+
+    def test_normalizes_several_offers(self):
+        jobs, fake = self._run([
+            self._offer(2861287, "intern-engineer-ml-infrastructure",
+                        "  Intern Engineer - ML Infrastructure  ",
+                        [self._place("Waterloo", "Ontario", "Canada")],
+                        location="Waterloo, Ontario, Canada"),
+            # A multi-location offer; the API's own `location` string names only
+            # the first, and its city carries a stray trailing space.
+            self._offer(2363057, "senior-researcher", "Senior Researcher",
+                        [self._place("Montréal ", "Quebec", "Canada"),
+                         self._place("Edmonton", "Alberta", "Canada"),
+                         self._place("Montréal", "Quebec", "Canada")],
+                        location="Montréal , Quebec, Canada",
+                        published="2026-11-30 09:00:00 UTC"),
+        ])
+        self.assert_contract(jobs)
+        self.assertEqual(len(fake.calls), 1)
+        self.assertEqual(
+            [(j["id"], j["title"], j["location"], j["posted"]) for j in jobs],
+            [("recruitee:huaweicanada.recruitee.com:2861287",
+              "Intern Engineer - ML Infrastructure",
+              "Waterloo, Ontario, Canada", "2026-12-11"),
+             ("recruitee:huaweicanada.recruitee.com:2363057", "Senior Researcher",
+              "Montréal, Quebec, Canada; Edmonton, Alberta, Canada", "2026-11-30")])
+        self.assertEqual(
+            jobs[0]["url"],
+            "https://huaweicanada.recruitee.com/o/intern-engineer-ml-infrastructure")
+        self.assertEqual({j["company"] for j in jobs},
+                         {"Huawei Technologies Canada Co., Ltd."})
+
+    def test_offer_without_locations_list_falls_back(self):
+        jobs, _ = self._run([
+            self._offer(1, "a", "A", [], location="Markham, Ontario, Canada"),
+            self._offer(2, "b", "B", [], city="Ottawa ", state_name="Ontario",
+                        country="Canada"),
+            self._offer(3, "c", "C", [], remote=True),
+        ])
+        self.assert_contract(jobs)
+        self.assertEqual([j["location"] for j in jobs],
+                         ["Markham, Ontario, Canada", "Ottawa, Ontario, Canada", "Remote"])
+
+    def test_offer_without_careers_url_or_publish_date_falls_back(self):
+        jobs, _ = self._run(
+            [self._offer(7, "data-analyst", "Data Analyst",
+                         [self._place("Markham", "Ontario", "Canada")],
+                         careers_url=None, published_at=None)],
+            name="Huawei Canada")
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["url"],
+                         "https://huaweicanada.recruitee.com/o/data-analyst")
+        self.assertEqual(jobs[0]["posted"], "2026-12-08")
+        self.assertEqual(jobs[0]["company"], "Huawei Canada")
+
+    def test_empty_board(self):
+        jobs, _ = self._run([])
+        self.assertEqual(jobs, [])
 
 
 if __name__ == "__main__":

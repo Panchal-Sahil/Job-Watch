@@ -407,6 +407,25 @@ class TestTeamtailor(unittest.TestCase):
         self.assertNotEqual(res.type, "teamtailor")
 
 
+class TestRecruitee(unittest.TestCase):
+    """A Recruitee career site lives on a <company>.recruitee.com tenant host."""
+
+    def test_tenant_host_high_confidence(self):
+        url = "https://huaweicanada.recruitee.com/"
+        res = run_probe(url, [("huaweicanada.recruitee.com", page("<html>offers</html>"))])
+        self.assertEqual(res.type, "recruitee")
+        self.assertEqual(res.confidence, "high")
+        self.assertIsNone(res.other)
+        self.assertEqual(res.config, {"name": "Huaweicanada", "type": "recruitee",
+                                      "url": url})
+
+    def test_marketing_site_is_not_a_tenant(self):
+        res = run_probe("https://www.recruitee.com/",
+                        [("www.recruitee.com", page("<html>Recruitee ATS</html>"))],
+                        default=api({}, status=404))
+        self.assertNotEqual(res.type, "recruitee")
+
+
 class TestConfigEntry(unittest.TestCase):
     """The full config entry probe emits, key order included (_format_entry and
     config.json's 2-line style depend on it). One case per per-type branch."""
