@@ -24,6 +24,7 @@ HOST_RULES = [
     ("zohorecruit", r"\.zohorecruit\.(com|ca|eu|in|com\.au|jp)$"),
     ("adp", r"(^|\.)workforcenow\.adp\.com$"),
     ("taleo", r"^(?!www\.)[a-z0-9-]+\.(tbe\.)?taleo\.net$"),  # Enterprise, Business Edition
+    ("teamtailor", r"^(?!www\.)[a-z0-9-]+\.teamtailor\.com$"),  # www is the marketing site
 ]
 
 # (type, html-regex, slug-capture-regex-or-None). Medium confidence — HTML can
@@ -59,6 +60,8 @@ HTML_SIGNATURES = [
     ("yello", r"yello\.co|recsolu\.com", None),
     ("zohorecruit", r"\.zohorecruit\.(com|ca|eu|in|com\.au|jp)", None),
     ("adp", r"workforcenow\.adp\.com/mascsr", None),
+    # The career site's own assets: a page that only links to one has no /jobs.rss.
+    ("teamtailor", r"teamtailor-cdn\.com/assets/careersite", None),
     # Last: pages that left Taleo keep links to the old tenant ("application status").
     ("taleo", r"//(?!www\.)[a-z0-9-]+\.taleo\.net", None),  # Enterprise tenant link, not TBE
 ]
@@ -69,7 +72,6 @@ OTHER_ATS = [
     ("Beamery", r"beamery\.com|beamery"),
     ("Recruitee", r"\.recruitee\.com"),
     ("Breezy HR", r"breezy\.hr"),
-    ("Teamtailor", r"teamtailor\.com"),
     ("Paylocity", r"recruiting\.paylocity\.com"),
     ("ADP Recruiting Management", r"recruiting\.adp\.com"),
     ("Oracle Taleo Business Edition", r"tbe\.taleo\.net"),

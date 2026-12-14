@@ -375,6 +375,38 @@ class TestTaleo(unittest.TestCase):
         self.assertEqual(res.type, "workday")
 
 
+class TestTeamtailor(unittest.TestCase):
+    """A Teamtailor career site loads its careersite assets from teamtailor-cdn.com,
+    on the company's own domain (careers.keepit.com) or a *.teamtailor.com tenant."""
+
+    SITE = ('<link rel="stylesheet" href="https://assets-aws.teamtailor-cdn.com/'
+            'assets/careersite-a4aa50a3.css">'
+            '<a href="https://www.teamtailor.com/en/?utm_source=careersite">Teamtailor</a>')
+
+    def test_career_site_on_company_domain(self):
+        url = "https://careers.kensingtonhealth.org/"
+        res = run_probe(url, [("careers.kensingtonhealth.org", page(self.SITE))],
+                        default=api({}, status=404))
+        self.assertEqual(res.type, "teamtailor")
+        self.assertEqual(res.confidence, "medium")
+        self.assertIsNone(res.other)
+        self.assertEqual(res.config["url"], url)
+
+    def test_tenant_host_high_confidence(self):
+        res = run_probe("https://acme.teamtailor.com/jobs",
+                        [("acme.teamtailor.com", page(self.SITE))])
+        self.assertEqual(res.type, "teamtailor")
+        self.assertEqual(res.confidence, "high")
+
+    def test_marketing_link_alone_is_not_a_career_site(self):
+        # A company page that mentions Teamtailor has no /jobs.rss of its own.
+        html = '<a href="https://www.teamtailor.com/">Built with Teamtailor</a>'
+        res = run_probe("https://careers.example-corp.com",
+                        [("careers.example-corp.com", page(html))],
+                        default=api({}, status=404))
+        self.assertNotEqual(res.type, "teamtailor")
+
+
 class TestConfigEntry(unittest.TestCase):
     """The full config entry probe emits, key order included (_format_entry and
     config.json's 2-line style depend on it). One case per per-type branch."""
