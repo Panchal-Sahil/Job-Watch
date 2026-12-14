@@ -28,8 +28,8 @@ _ID_RUN = 9  # id, title, id, title, id x5: how every job's fields open
 # Posting-date column formats seen across sections (lang=en).
 _DATE_FORMATS = ("%d-%b-%y", "%b %d, %Y", "%d %b %Y", "%Y-%m-%d")
 _SECTION_PATH = re.compile(r"/careersection/(?!iam/)([^/?#]+)/")  # iam: sign-in, not a section
-# An Enterprise tenant is one label under taleo.net (www is Oracle's own site);
-# Business Edition is *.tbe.taleo.net.
+# An Enterprise tenant is one label under taleo.net (www is Oracle's own site), so
+# this never matches a Business Edition (*.tbe.taleo.net) link.
 _TENANT_LINK = re.compile(r"//(?!www\.)([a-z0-9-]+\.taleo\.net)(/careersection/(?!iam/)([^/?#\s\"']+)/)?",
                           re.I)
 
@@ -157,6 +157,10 @@ _JQ_DATE = {"dd": "%d", "d": "%d", "mm": "%m", "m": "%m", "MM": "%B", "M": "%b",
             "yy": "%Y", "y": "%y"}
 
 
+def _is_business_edition(url):
+    return urlparse(url).netloc.lower().endswith(".tbe.taleo.net")
+
+
 def _text(fragment):
     return html.unescape(re.sub(r"<[^>]+>", "", fragment)).strip()
 
@@ -239,11 +243,11 @@ def _fetch_business(url, company):
 def fetch_taleo(board):
     """Enterprise career sections, or a Business Edition career website when the
     board URL is on *.tbe.taleo.net."""
+    if _is_business_edition(board["url"]):  # the URL carries pod, org and cws
+        return _fetch_business(board["url"], board.get("name", urlparse(board["url"]).netloc))
     parsed = urlparse(board["url"])
     host = board.get("host") or parsed.netloc
     company = board.get("name", host)
-    if parsed.netloc.lower().endswith(".tbe.taleo.net"):
-        return _fetch_business(board["url"], company)
     m = _SECTION_PATH.search(parsed.path)
     section = board.get("section") or (m.group(1) if m else None) or _resolve_section(host)
     return _fetch_enterprise(host, section, company)
@@ -254,9 +258,8 @@ def probe_entry(url, page_html, slug, on_ats):
     section it links, if any; otherwise the adapter asks the tenant for its default.
     A Business Edition URL needs no pin, but its host is a pod shared by many
     companies, so the name is guessed from its org."""
-    parsed = urlparse(url)
-    if parsed.netloc.lower().endswith(".tbe.taleo.net"):
-        org = parse_qs(parsed.query).get("org", [""])[0]
+    if _is_business_edition(url):
+        org = parse_qs(urlparse(url).query).get("org", [""])[0]
         return {"name": name_from_slug(org)} if org else {}
     fields = {}
     links = list(_TENANT_LINK.finditer(page_html or ""))

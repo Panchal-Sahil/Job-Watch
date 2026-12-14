@@ -3022,6 +3022,13 @@ class TestTaleoBusinessEdition(AdapterTestCase):
         jobs, _ = self._run(first)
         self.assertEqual((jobs[0]["location"], jobs[0]["posted"]), ("", ""))
 
+    def test_page_naming_no_columns_leaves_them_blank(self):
+        first = self._first([self._row("1", "A", "Chalk River, ON", "14/12/2026")],
+                            total=1, columns=())
+        jobs, _ = self._run(first)
+        self.assertEqual((jobs[0]["title"], jobs[0]["location"], jobs[0]["posted"]),
+                         ("A", "", ""))
+
     def test_shortfall_against_declared_total_fails(self):
         # The next page repeats a job already seen, so paging stops one short.
         first = self._first([self._row("1", "A", "X", "Term", "14/12/2026"),
@@ -3036,6 +3043,17 @@ class TestTaleoBusinessEdition(AdapterTestCase):
         jobs, fake = self._run(self._first([], total=0))
         self.assertEqual(jobs, [])
         self.assertEqual(len(fake.calls), 1)
+
+    def test_old_jsp_url_reads_the_same_list(self):
+        # Pre-v2 links (searchResults.jsp) name the same pod, org and cws.
+        first = self._first([self._row("1", "A", "X", "Term", "14/12/2026")], total=1)
+        jobs, fake = self.run_adapter(
+            taleo, taleo.fetch_taleo,
+            {"url": "https://tre.tbe.taleo.net/tre01/ats/careers/searchResults.jsp"
+                    "?org=CNLLTD&cws=42"},
+            [("POST", "tre.tbe.taleo.net/tre01/ats/careers/v2/searchResults?org=CNLLTD&cws=42",
+              first)])
+        self.assertEqual(jobs[0]["id"], "taleo:tre.tbe.taleo.net:CNLLTD:1")
 
     def test_url_without_cws_is_refused(self):
         # The server answers a search without `cws` with a redirect, not jobs.
