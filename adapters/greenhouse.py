@@ -20,7 +20,7 @@ def fetch_greenhouse(board):
             {
                 "id": f"gh:{token}:{p.get('id')}",
                 "title": (p.get("title") or "").strip(),
-                "location": (p.get("location") or {}).get("name", "").strip(),
+                "location": ((p.get("location") or {}).get("name") or "").strip(),
                 "posted": (p.get("updated_at") or "")[:10],
                 "url": p.get("absolute_url", board["url"]),
                 "company": company,
