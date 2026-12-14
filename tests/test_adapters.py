@@ -1750,13 +1750,33 @@ class TestRadancy(AdapterTestCase):
 
     def test_pages_through_every_declared_page(self):
         # 45 declared pages, past the 41-page limit used when no count is declared.
-        jobs, fake = self.run_adapter(
-            radancy, radancy.fetch_radancy,
-            {"url": "https://careers.acme.com/search-jobs"},
-            [("GET", "careers.acme.com/search-jobs", self._paged(declared=45))])
+        with self.assertNoLogs("adapters.radancy", "WARNING"):
+            jobs, fake = self.run_adapter(
+                radancy, radancy.fetch_radancy,
+                {"url": "https://careers.acme.com/search-jobs"},
+                [("GET", "careers.acme.com/search-jobs", self._paged(declared=45))])
         self.assert_contract(jobs)
         self.assertEqual(len(jobs), 45)
         self.assertEqual(self._get_pages(fake), list(range(1, 46)))  # never p=46
+
+    def test_declared_count_still_stops_on_a_page_with_no_new_jobs(self):
+        # The count says 45, but from page 10 on the server repeats page 9's job.
+        paged = self._paged(declared=45)
+
+        def route(url, **kw):
+            p = int(parse_qs(urlparse(url).query)["p"][0])
+            return paged(url.replace(f"p={p}", "p=9") if p > 9 else url)
+
+        jobs, fake = self.run_adapter(
+            radancy, radancy.fetch_radancy,
+            {"url": "https://careers.acme.com/search-jobs"},
+            [("GET", "careers.acme.com/search-jobs", route)])
+        self.assertEqual(len(jobs), 9)
+        self.assertEqual(self._get_pages(fake), list(range(1, 11)))
+
+    def test_no_declared_count_ending_early_does_not_warn(self):
+        with self.assertNoLogs("adapters.radancy", "WARNING"):
+            self.test_parses_both_templates_and_stops()
 
     def test_no_declared_count_stops_at_limit_and_warns(self):
         with self.assertLogs("adapters.radancy", "WARNING") as logs:
