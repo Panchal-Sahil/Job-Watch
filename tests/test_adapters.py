@@ -1703,6 +1703,34 @@ class TestRadancy(AdapterTestCase):
         self.assertEqual(jobs[3]["location"], "Toronto, Ontario")
         self.assertGreaterEqual(len([c for c in fake.calls if c[0] == "GET"]), 2)
 
+    # Trimmed from careers.munichre.com (2026-12): the location <li> opens with an
+    # empty icon <i class="icon"></i>, and the text sits in a <span> after it.
+    MUNICHRE = (
+        '<h5 class="search-results-list__job-title">'
+        '<a class="search-results-list__job-link" href="/en/job/princeton/director-cyber-claims/3342/47768273728"'
+        ' data-job-id="47768273728" id="job-47768273728">Director Cyber Claims</a></h5>'
+        '<ul class="search-results-list__job-info-list">'
+        '<li class="search-results-list__job-info job-list-01-list__job-info--location">'
+        '<i class="icon"></i> <span>Princeton, United States; Atlanta, United States</span> </li>'
+        '<li class="search-results-list__job-info job-list-01-list__job-info--category">'
+        '<i class="icon"></i> <span>Claims &amp; Underwriting</span> </li></ul>'
+        '<button type="button" class="js-save-job-btn" data-job-id="47768273728">'
+        '<i class="icon"></i><span class="sr-only">Save for Later</span></button>')
+
+    def test_location_after_empty_icon(self):
+        def route(url, **kw):
+            return jresp(text=self.MUNICHRE if "p=1" in url else "<html>no jobs</html>")
+
+        jobs, _ = self.run_adapter(
+            radancy, radancy.fetch_radancy,
+            {"url": "https://careers.munichre.com/en/search-jobs"},
+            [("GET", "careers.munichre.com/en/search-jobs", route)])
+        self.assert_contract(jobs)
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]["title"], "Director Cyber Claims")
+        self.assertEqual(jobs[0]["location"],
+                         "Princeton, United States; Atlanta, United States")
+
 
 class TestICIMSClassic(AdapterTestCase):
     """Classic *.icims.com portal: server-rendered job cards over a 'Page N of M'
