@@ -139,15 +139,17 @@ class TestEmbeddedSignature(unittest.TestCase):
         # also mentions breezy.hr; the supported, API-referenced ATS must win.
         html = ('<link as="fetch" href="https://boards-api.greenhouse.io/v1/boards/'
                 'duoco/departments"/><link as="fetch" href="https://duoco.breezy.hr/json"/>')
+        # Host differs from the board slug, so only the API reference can supply it.
         res = run_probe(
-            "https://careers.duoco.com",
-            [("careers.duoco.com", page(html)),
+            "https://careers.example-corp.com",
+            [("careers.example-corp.com", page(html)),
              ("boards-api.greenhouse.io/v1/boards/duoco/jobs", api({"jobs": [1, 2]})),
              ("boards-api.greenhouse.io/v1/boards/duoco", api({"name": "DuoCo"}))],
             default=api({}, status=404))
         self.assertEqual(res.type, "greenhouse")
         self.assertEqual(res.slug, "duoco")
         self.assertEqual(res.job_count, 2)
+        self.assertEqual(res.config.get("token"), "duoco")
 
     def test_greenhouse_signature_but_empty_board_keeps_looking(self):
         # "greenhouse gas" ESG copy with no real board -> not a greenhouse hit
