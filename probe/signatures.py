@@ -37,7 +37,7 @@ HTML_SIGNATURES = [
      r"(?:jobs|api)\.lever\.co/(?:v0/postings/)?([a-z0-9_-]+)"),
     ("ashby", r"jobs\.ashbyhq\.com|ashbyhq\.com/posting-api",
      r"jobs\.ashbyhq\.com/([a-z0-9_-]+)"),
-    ("radancy", r"talentbrew|tbcdn|/search-jobs\?orgIds", None),
+    ("radancy", r"talentbrew|tbcdn|cdn\.radancy\.|/search-jobs\?orgIds", None),
     ("phenom", r"var\s+phApp|phApp\.ddo|widgetApiEndpoint", None),
     ("eightfold", r"eightfold\.ai|pcsxConfig|/api/pcsx/", None),
     ("icims", r"\.icims\.com|iCIMS_JobsTable|iCIMS_JobCardItem", None),

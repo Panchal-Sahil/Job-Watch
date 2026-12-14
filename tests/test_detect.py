@@ -164,6 +164,15 @@ class TestEmbeddedSignature(unittest.TestCase):
         self.assertEqual(res.type, "phenom")
         self.assertEqual(res.confidence, "medium")
 
+    def test_radancy_signature_via_eu_cdn(self):
+        # Radancy's EU sites (Munich Re) load from cdn.radancy.eu, with no
+        # talentbrew/tbcdn reference anywhere on the page.
+        html = '<img src="https://cdn.radancy.eu/company/3167/v1_0/logos/x.webp">'
+        res = run_probe("https://careers.munichre.com/en/search-jobs",
+                        [("careers.munichre.com", page(html))])
+        self.assertEqual(res.type, "radancy")
+        self.assertEqual(res.config["type"], "radancy")
+
     def test_oracle_vanity_pins_real_api_host(self):
         # A vanity CE domain embeds the real *.oraclecloud.com host — probe must pin
         # it into the entry's `host` so the board can actually fetch (the vanity host
