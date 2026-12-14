@@ -1,10 +1,13 @@
-"""Oracle Taleo ATS adapter. Enterprise career sections (<tenant>.taleo.net/careersection)."""
+"""Oracle Taleo ATS adapter. Enterprise career sections (<tenant>.taleo.net/careersection)
+and Business Edition career websites (<pod>.tbe.taleo.net/<pod>NN/ats/careers)."""
 
+import html
 import re
 from datetime import datetime
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
-from adapters.common import BROWSER_UA, HTTP, polite_sleep, TIMEOUT
+from adapters.common import (BROWSER_UA, HTTP, name_from_slug, new_session, polite_sleep,
+                            TIMEOUT)
 
 # The career section's own list call. Unlike the REST job board it needs no portal
 # number, and it still answers when the section's search page redirects elsewhere.
@@ -25,8 +28,8 @@ _ID_RUN = 9  # id, title, id, title, id x5: how every job's fields open
 # Posting-date column formats seen across sections (lang=en).
 _DATE_FORMATS = ("%d-%b-%y", "%b %d, %Y", "%d %b %Y", "%Y-%m-%d")
 _SECTION_PATH = re.compile(r"/careersection/(?!iam/)([^/?#]+)/")  # iam: sign-in, not a section
-# An Enterprise tenant is one label under taleo.net (www is Oracle's own site);
-# Business Edition is *.tbe.taleo.net.
+# An Enterprise tenant is one label under taleo.net (www is Oracle's own site), so
+# this never matches a Business Edition (*.tbe.taleo.net) link.
 _TENANT_LINK = re.compile(r"//(?!www\.)([a-z0-9-]+\.taleo\.net)(/careersection/(?!iam/)([^/?#\s\"']+)/)?",
                           re.I)
 
@@ -139,13 +142,111 @@ def _fetch_enterprise(host, section, company):
     return jobs
 
 
+# Business Edition result rows: the job link, then one <div> per configured column.
+_TBE_ROW = re.compile(r'<a href="([^"]*viewRequisition[^"]*)" class="viewJobLink">(.*?)</a>'
+                      r'\s*</h4>((?:\s*<div[^>]*>.*?</div>)*)', re.S)
+_TBE_CELL = re.compile(r"<div[^>]*>(.*?)</div>", re.S)
+_TBE_NEXT = re.compile(r'<a href="([^"]+)" class="jscroll-next"')
+_TBE_TOTAL = re.compile(r'class="oracletaleocwsv2-panel-number"[^>]*>\s*(\d+)')
+# The sort picker names the columns in display order; the first is the title.
+_TBE_PICKER = re.compile(r'<select[^>]*class="[^"]*orderbyPicker[^"]*"[^>]*>(.*?)</select>', re.S)
+_TBE_OPTION = re.compile(r"<option[^>]*>(.*?)</option>", re.S)
+_TBE_DATE_FORMAT = re.compile(r"dateFormat:'([^']+)'")
+# jQuery UI datepicker tokens -> strptime ('yy' is the four-digit year).
+_JQ_DATE = {"dd": "%d", "d": "%d", "mm": "%m", "m": "%m", "MM": "%B", "M": "%b",
+            "yy": "%Y", "y": "%y"}
+
+
+def _is_business_edition(url):
+    return urlparse(url).netloc.lower().endswith(".tbe.taleo.net")
+
+
+def _text(fragment):
+    return html.unescape(re.sub(r"<[^>]+>", "", fragment)).strip()
+
+
+def _columns(page):
+    """(column count, location index, date index) for a row's cells, from the
+    column names the page declares; an index is None where no such column is."""
+    picker = _TBE_PICKER.search(page)
+    names = [_text(o).lower() for o in _TBE_OPTION.findall(picker.group(1))][1:] if picker else []
+    loc = next((i for i, n in enumerate(names) if "location" in n), None)
+    date = next((i for i, n in enumerate(names) if "date" in n or "posted" in n), None)
+    return len(names), loc, date
+
+
+def _date_format(page):
+    """The page's declared date format as a strptime pattern, or None."""
+    m = _TBE_DATE_FORMAT.search(page)
+    return re.sub(r"dd|d|mm|m|MM|M|yy|y", lambda t: _JQ_DATE[t.group(0)], m.group(1)) if m else None
+
+
+def _parse_date(text, fmt):
+    try:
+        return datetime.strptime(text, fmt).date().isoformat() if fmt else ""
+    except ValueError:
+        return ""
+
+
+def _fetch_business(url, company):
+    """A Business Edition career website. The search POST opens a session; each
+    page then names the next one in its `jscroll-next` link, until none is left."""
+    parsed = urlparse(url)
+    host, query = parsed.netloc, parse_qs(parsed.query)
+    pod = parsed.path.strip("/").split("/")[0]
+    org, cws = (query.get(k, [""])[0] for k in ("org", "cws"))
+    if not (pod and org and cws):
+        raise ValueError(f"Taleo Business Edition URL needs a pod path, org and cws: {url}")
+    sess = new_session()
+    sess.headers["User-Agent"] = BROWSER_UA
+    r = sess.post(f"https://{host}/{pod}/ats/careers/v2/searchResults?org={org}&cws={cws}",
+                  data={"act": "search", "org": org, "cws": cws}, timeout=TIMEOUT)
+    r.raise_for_status()
+    total = _TBE_TOTAL.search(r.text)
+    if not total:
+        raise RuntimeError(f"Taleo {host} {org}: no job total on the results page")
+    total = int(total.group(1))
+    width, loc_col, date_col = _columns(r.text)  # fragment pages repeat neither
+    date_fmt = _date_format(r.text)
+    jobs, seen = [], set()
+    while True:
+        added = 0
+        for href, title, cells in _TBE_ROW.findall(r.text):
+            cells = [_text(c) for c in _TBE_CELL.findall(cells)]
+            if len(cells) != width:  # columns don't line up: guess nothing
+                cells = [""] * width
+            href = html.unescape(href)
+            rid = parse_qs(urlparse(href).query).get("rid", [""])[0]
+            if not rid or rid in seen:
+                continue
+            seen.add(rid)
+            added += 1
+            jobs.append({
+                "id": f"taleo:{host}:{org}:{rid}",
+                "title": _text(title),
+                "location": cells[loc_col] if loc_col is not None else "",
+                "posted": _parse_date(cells[date_col], date_fmt) if date_col is not None else "",
+                "url": href,
+                "company": company,
+            })
+        nxt = _TBE_NEXT.search(r.text)
+        if not nxt or not added:
+            break
+        polite_sleep(0.3)
+        r = sess.get(urljoin(f"https://{host}/", html.unescape(nxt.group(1))), timeout=TIMEOUT)
+        r.raise_for_status()
+    if len(jobs) < total:
+        raise RuntimeError(f"Taleo {host} {org}: {len(jobs)} of {total} jobs")
+    return jobs
+
+
 def fetch_taleo(board):
-    """Enterprise career sections. Business Edition boards (*.tbe.taleo.net) are
-    refused by name until that path is added beside _fetch_enterprise."""
+    """Enterprise career sections, or a Business Edition career website when the
+    board URL is on *.tbe.taleo.net."""
+    if _is_business_edition(board["url"]):  # the URL carries pod, org and cws
+        return _fetch_business(board["url"], board.get("name", urlparse(board["url"]).netloc))
     parsed = urlparse(board["url"])
     host = board.get("host") or parsed.netloc
-    if host.endswith(".tbe.taleo.net"):
-        raise ValueError(f"Taleo Business Edition is not supported yet: {board['url']}")
     company = board.get("name", host)
     m = _SECTION_PATH.search(parsed.path)
     section = board.get("section") or (m.group(1) if m else None) or _resolve_section(host)
@@ -154,7 +255,12 @@ def fetch_taleo(board):
 
 def probe_entry(url, page_html, slug, on_ats):
     """A careers page in front of the tenant pins the tenant `host`, and the career
-    section it links, if any; otherwise the adapter asks the tenant for its default."""
+    section it links, if any; otherwise the adapter asks the tenant for its default.
+    A Business Edition URL needs no pin, but its host is a pod shared by many
+    companies, so the name is guessed from its org."""
+    if _is_business_edition(url):
+        org = parse_qs(urlparse(url).query).get("org", [""])[0]
+        return {"name": name_from_slug(org)} if org else {}
     fields = {}
     links = list(_TENANT_LINK.finditer(page_html or ""))
     if not on_ats and links:

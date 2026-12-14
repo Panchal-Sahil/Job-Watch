@@ -23,7 +23,7 @@ HOST_RULES = [
     ("yello", r"(^|\.)yello\.co$"),
     ("zohorecruit", r"\.zohorecruit\.(com|ca|eu|in|com\.au|jp)$"),
     ("adp", r"(^|\.)workforcenow\.adp\.com$"),
-    ("taleo", r"^(?!www\.)[a-z0-9-]+\.taleo\.net$"),  # Enterprise; not *.tbe.taleo.net
+    ("taleo", r"^(?!www\.)[a-z0-9-]+\.(tbe\.)?taleo\.net$"),  # Enterprise, Business Edition
 ]
 
 # (type, html-regex, slug-capture-regex-or-None). Medium confidence — HTML can

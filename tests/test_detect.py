@@ -273,8 +273,9 @@ class TestUnsupportedAndUnknown(unittest.TestCase):
 
 
 class TestTaleo(unittest.TestCase):
-    """Taleo Enterprise is supported; Business Edition (*.tbe.taleo.net) waits on
-    its own ticket and stays recognized-but-unsupported."""
+    """Taleo Enterprise and Business Edition (*.tbe.taleo.net) are both `taleo`.
+    A Business Edition board is fetched from its own URL (pod, org, cws), so only
+    that URL is supported; a page merely linking one stays recognized."""
 
     # A Fluid-recruiting front end over the tenant, shaped like jobs.arup.com: it
     # names the tenant but links only section-less pages.
@@ -307,7 +308,7 @@ class TestTaleo(unittest.TestCase):
         self.assertEqual(list(res.config.items()),
                          [("name", "Hdr"), ("type", "taleo"), ("url", url)])
 
-    def test_business_edition_stays_unsupported(self):
+    def test_page_linking_business_edition_stays_unsupported(self):
         html = ('<a href="https://chc.tbe.taleo.net/chc01/ats/careers/v2/'
                 'searchResults?org=ACME&cws=37">Jobs</a>')
         res = run_probe("https://careers.example-corp.com",
@@ -316,11 +317,18 @@ class TestTaleo(unittest.TestCase):
         self.assertIsNone(res.type)
         self.assertEqual(res.other, "Oracle Taleo Business Edition")
 
-    def test_business_edition_host_is_not_enterprise(self):
-        res = run_probe("https://chc.tbe.taleo.net/chc01/ats/careers/v2/searchResults",
-                        [("chc.tbe.taleo.net", page("<html>tbe.taleo.net</html>"))],
+    def test_business_edition_url_is_supported(self):
+        url = ("https://tre.tbe.taleo.net/tre01/ats/careers/v2/jobSearch"
+               "?act=redirectCwsV2&cws=42&org=CNLLTD")
+        html = ('<a href="https://tre.tbe.taleo.net/tre01/ats/careers/v2/'
+                'jobSearch?org=CNLLTD&cws=42">New Search</a>')
+        res = run_probe(url, [("tre.tbe.taleo.net", page(html))],
                         default=api({}, status=404))
-        self.assertNotEqual(res.type, "taleo")
+        self.assertEqual(res.type, "taleo")
+        self.assertEqual(res.confidence, "high")
+        # The host is a pod shared by many companies; the org names this one.
+        self.assertEqual(list(res.config.items()),
+                         [("name", "Cnlltd"), ("type", "taleo"), ("url", url)])
 
     def test_oracle_marketing_host_is_not_a_tenant(self):
         html = '<a href="https://www.taleo.net/">Powered by Taleo</a>'

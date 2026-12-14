@@ -2909,11 +2909,158 @@ class TestTaleoEnterprise(AdapterTestCase):
                                    [("POST", "jobsearch.ajax", self._paged([[rec]], total=1))])
         self.assertEqual(jobs[0]["location"], "")
 
-    def test_business_edition_board_is_refused_clearly(self):
-        with self.assertRaisesRegex(ValueError, "Business Edition"):
+
+class TestTaleoBusinessEdition(AdapterTestCase):
+    """Taleo Business Edition (*.tbe.taleo.net): a shared pod serving many orgs. The
+    search POST opens a session; later pages are HTML fragments behind the `next`
+    link the server writes into each page. Fixtures copy Canadian Nuclear
+    Laboratories' live markup."""
+
+    URL = ("https://tre.tbe.taleo.net/tre01/ats/careers/v2/jobSearch"
+           "?act=redirectCwsV2&cws=42&org=CNLLTD")
+    BASE = "https://tre.tbe.taleo.net/tre01/ats/careers/v2"
+    COLUMNS = ("Job Title", "Location", "Classification", "Refreshed Posting Date")
+
+    @classmethod
+    def _row(cls, rid, title, *cells):
+        info = "".join(f'<div tabindex="0" >{c}</div>\n' for c in cells)
+        return ('<div class="oracletaleocwsv2-accordion oracletaleocwsv2-accordion-expandable">'
+                '<div class="oracletaleocwsv2-accordion-head-info">\n'
+                f'<h4 class="oracletaleocwsv2-head-title"><a href="{cls.BASE}/viewRequisition'
+                f'?org=CNLLTD&cws=42&rid={rid}" class="viewJobLink">{title}</a></h4>\n'
+                f'{info}</div>\n<!--/.accordion-head-info -->\n'
+                f'<a href="{cls.BASE}/applyRequisition?org=CNLLTD&cws=42&rid={rid}">Apply</a>'
+                '</div>\n')
+
+    @staticmethod
+    def _next(row_from):
+        return (f'<a href="/tre01/ats/careers/v2/searchResults?next&rowFrom={row_from}'
+                '&act=null&sortColumn=null&sortOrder=null&currentTime=1" '
+                'class="jscroll-next">next</a>')
+
+    @classmethod
+    def _first(cls, rows, total, nxt="", columns=COLUMNS, date_format="dd/mm/yy"):
+        """The search POST's answer: total callout, sort picker, rows, datepicker."""
+        options = "".join(f'<option value="{cls.BASE}/searchResults?org=CNLLTD&cws=42'
+                          f'&act=sort&sortColumn={i}">{c}</option>\n'
+                          for i, c in enumerate(columns))
+        picker = ('<select class="form-select orderbyPicker" id="sel1" name="sel1">\n'
+                  f'{options}</select>')
+        datepicker = (f"<script>$(function(){{$('#d').datepicker({{closeText:'Close',"
+                      f"dateFormat:'{date_format}',firstDay:0}});}});</script>"
+                      if date_format else "")
+        return jresp(text=(
+            '<div class="panel panel-default oracletaleocwsv2-totals-callout">'
+            f'<span class="oracletaleocwsv2-panel-number" tabindex="0">{total}</span></div>'
+            f'{picker}<div class="scroll">{"".join(rows)}{nxt}</div>{datepicker}'))
+
+    @staticmethod
+    def _fragment(rows, nxt=""):
+        return jresp(text='<link rel="stylesheet" href="x.css"/>' + "".join(rows) + nxt)
+
+    def test_pages_through_the_next_link(self):
+        first = self._first([self._row("9244", "Biology Student", "Chalk River, ON",
+                                       "Term", "14/12/2026"),
+                             self._row("9278", "Communications &amp; Engagement Student",
+                                       "Whiteshell Laboratories (Manitoba)", "Term",
+                                       "14/09/2026")],
+                            total=3, nxt=self._next(2))
+        rest = self._fragment([self._row("9237", "Civil Engineering Student",
+                                         "Fredericton", "Term", "01/12/2026")])
+        jobs, fake = self.run_adapter(
+            taleo, taleo.fetch_taleo,
+            {"name": "Canadian Nuclear Laboratories", "url": self.URL},
+            [("POST", "tre.tbe.taleo.net/tre01/ats/careers/v2/searchResults?org=CNLLTD&cws=42",
+              first),
+             ("GET", "tre.tbe.taleo.net/tre01/ats/careers/v2/searchResults?next&rowFrom=2",
+              rest)])
+        self.assert_contract(jobs)
+        # The pod serves many orgs, so the org is part of the id.
+        self.assertEqual([j["id"] for j in jobs],
+                         ["taleo:tre.tbe.taleo.net:CNLLTD:9244",
+                          "taleo:tre.tbe.taleo.net:CNLLTD:9278",
+                          "taleo:tre.tbe.taleo.net:CNLLTD:9237"])
+        self.assertEqual(fake.calls[0][2]["data"],
+                         {"act": "search", "org": "CNLLTD", "cws": "42"})
+        j = jobs[1]
+        self.assertEqual(j["title"], "Communications & Engagement Student")
+        self.assertEqual(j["url"], f"{self.BASE}/viewRequisition?org=CNLLTD&cws=42&rid=9278")
+        self.assertEqual(j["company"], "Canadian Nuclear Laboratories")
+
+    def _run(self, first, *fragments):
+        rules = [("POST", "searchResults?org=", first)]
+        rules += [("GET", f"rowFrom={i + 1}&", frag) for i, frag in enumerate(fragments)]
+        return self.run_adapter(taleo, taleo.fetch_taleo, {"url": self.URL}, rules)
+
+    def test_location_and_date_come_from_the_declared_columns(self):
+        # Page 1's sort picker names the columns; fragment pages carry no picker.
+        first = self._first([self._row("1", "A", "Chalk River, ON", "Term", "14/12/2026")],
+                            total=2, nxt=self._next(1))
+        rest = self._fragment([self._row("2", "B", "Fredericton", "Term", "01/12/2026")])
+        jobs, _ = self._run(first, rest)
+        self.assertEqual([(j["location"], j["posted"]) for j in jobs],
+                         [("Chalk River, ON", "2026-12-14"), ("Fredericton", "2026-12-01")])
+
+    def test_other_column_order_and_us_date_format(self):
+        # Another site: location in third place, dates month first. 05/06 would read
+        # as 5 June under the day-first format, so only the declared one is used.
+        first = self._first([self._row("1", "A", "Full-time", "05/06/2026", "Boston, MA")],
+                            total=1,
+                            columns=("Title", "Type", "Posted Date", "Job Location"),
+                            date_format="mm/dd/yy")
+        jobs, _ = self._run(first)
+        self.assertEqual((jobs[0]["location"], jobs[0]["posted"]), ("Boston, MA", "2026-05-06"))
+
+    def test_undeclared_date_format_leaves_posted_blank(self):
+        first = self._first([self._row("1", "A", "Chalk River, ON", "Term", "05/06/2026")],
+                            total=1, date_format=None)
+        jobs, _ = self._run(first)
+        self.assertEqual((jobs[0]["location"], jobs[0]["posted"]), ("Chalk River, ON", ""))
+
+    def test_cells_not_matching_the_columns_are_not_guessed(self):
+        first = self._first([self._row("1", "A", "Term", "14/12/2026")], total=1)
+        jobs, _ = self._run(first)
+        self.assertEqual((jobs[0]["location"], jobs[0]["posted"]), ("", ""))
+
+    def test_page_naming_no_columns_leaves_them_blank(self):
+        first = self._first([self._row("1", "A", "Chalk River, ON", "14/12/2026")],
+                            total=1, columns=())
+        jobs, _ = self._run(first)
+        self.assertEqual((jobs[0]["title"], jobs[0]["location"], jobs[0]["posted"]),
+                         ("A", "", ""))
+
+    def test_shortfall_against_declared_total_fails(self):
+        # The next page repeats a job already seen, so paging stops one short.
+        first = self._first([self._row("1", "A", "X", "Term", "14/12/2026"),
+                             self._row("2", "B", "Y", "Term", "14/12/2026")],
+                            total=3, nxt=self._next(1))
+        again = self._fragment([self._row("2", "B", "Y", "Term", "14/12/2026")],
+                               nxt=self._next(2))
+        with self.assertRaisesRegex(RuntimeError, "2 of 3 jobs"):
+            self._run(first, again)
+
+    def test_empty_board(self):
+        jobs, fake = self._run(self._first([], total=0))
+        self.assertEqual(jobs, [])
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_old_jsp_url_reads_the_same_list(self):
+        # Pre-v2 links (searchResults.jsp) name the same pod, org and cws.
+        first = self._first([self._row("1", "A", "X", "Term", "14/12/2026")], total=1)
+        jobs, fake = self.run_adapter(
+            taleo, taleo.fetch_taleo,
+            {"url": "https://tre.tbe.taleo.net/tre01/ats/careers/searchResults.jsp"
+                    "?org=CNLLTD&cws=42"},
+            [("POST", "tre.tbe.taleo.net/tre01/ats/careers/v2/searchResults?org=CNLLTD&cws=42",
+              first)])
+        self.assertEqual(jobs[0]["id"], "taleo:tre.tbe.taleo.net:CNLLTD:1")
+
+    def test_url_without_cws_is_refused(self):
+        # The server answers a search without `cws` with a redirect, not jobs.
+        with self.assertRaisesRegex(ValueError, "cws"):
             self.run_adapter(taleo, taleo.fetch_taleo,
-                             {"url": "https://chc.tbe.taleo.net/chc01/ats/careers/v2/"
-                                     "searchResults?org=ACME&cws=37"}, [])
+                             {"url": "https://tre.tbe.taleo.net/tre01/ats/careers/v2/"
+                                     "jobSearch?org=CNLLTD"}, [])
 
 
 if __name__ == "__main__":
