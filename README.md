@@ -86,7 +86,8 @@ A board's own `"query"` takes precedence; leave it unset to use the default.
   page in front of the tenant (e.g. `jobs.arup.com`) needs the tenant pinned as
   `"host": "<tenant>.taleo.net"`; probe does this. The career section comes from
   `"section"`, else the URL's `/careersection/<section>/`, else the tenant's own
-  redirect to its default section. Search results carry no posting date. Taleo
+  redirect to its default section. Each section picks its own columns, so
+  location and posting date are found by their shape, not by position. Taleo
   Business Edition (`*.tbe.taleo.net`) is not supported yet.
 - **Avature**: vanity portals (`jobs.siemens.com`, `emplois.bnc.ca`, `jobs.ea.com`)
   with no public JSON API. Jobs come from the listing HTML, paged by following
