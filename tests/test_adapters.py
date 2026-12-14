@@ -2894,6 +2894,27 @@ class TestTaleoEnterprise(AdapterTestCase):
         self.assertEqual(jobs, [])
         self.assertEqual(len(fake.calls), 1)
 
+    def test_posted_date_from_either_layout(self):
+        pages = [[self._arup("1", "A", "X"), self._hdr("2", "B", "Y")]]
+        jobs, _ = self.run_adapter(taleo, taleo.fetch_taleo, {"url": self.URL},
+                                   [("POST", "jobsearch.ajax", self._paged(pages, total=2))])
+        self.assertEqual([j["posted"] for j in jobs], ["2026-12-07", "2026-07-07"])
+
+    def test_layout_without_location_column_leaves_it_blank(self):
+        # Without the location group, nothing else may pass for it: the record's
+        # tail also has an id followed by a flag.
+        rec = ["false", "false", "7", "A", "7", "A"] + ["7"] * 5 + ["Full-time"]
+        rec += self._tail("7", "A")
+        jobs, _ = self.run_adapter(taleo, taleo.fetch_taleo, {"url": self.URL},
+                                   [("POST", "jobsearch.ajax", self._paged([[rec]], total=1))])
+        self.assertEqual(jobs[0]["location"], "")
+
+    def test_business_edition_board_is_refused_clearly(self):
+        with self.assertRaisesRegex(ValueError, "Business Edition"):
+            self.run_adapter(taleo, taleo.fetch_taleo,
+                             {"url": "https://chc.tbe.taleo.net/chc01/ats/careers/v2/"
+                                     "searchResults?org=ACME&cws=37"}, [])
+
 
 if __name__ == "__main__":
     unittest.main()

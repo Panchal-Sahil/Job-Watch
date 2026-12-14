@@ -1,6 +1,7 @@
 """Oracle Taleo ATS adapter. Enterprise career sections (<tenant>.taleo.net/careersection)."""
 
 import re
+from datetime import datetime
 from urllib.parse import unquote, urlparse
 
 from adapters.common import BROWSER_UA, HTTP, polite_sleep, TIMEOUT
@@ -20,9 +21,13 @@ _AJAX_FORM = {
 }
 _SEGMENT, _FIELD = "!$!", "!|!"
 _BOOL = ("true", "false")
+_ID_RUN = 9  # id, title, id, title, id x5: how every job's fields open
+# Posting-date column formats seen across sections (lang=en).
+_DATE_FORMATS = ("%d-%b-%y", "%b %d, %Y", "%d %b %Y", "%Y-%m-%d")
 _SECTION_PATH = re.compile(r"/careersection/(?!iam/)([^/?#]+)/")  # iam: sign-in, not a section
-# An Enterprise tenant is one label under taleo.net; Business Edition is *.tbe.taleo.net.
-_TENANT_LINK = re.compile(r"//([a-z0-9-]+\.taleo\.net)(/careersection/(?!iam/)([^/?#\s\"']+)/)?",
+# An Enterprise tenant is one label under taleo.net (www is Oracle's own site);
+# Business Edition is *.tbe.taleo.net.
+_TENANT_LINK = re.compile(r"//(?!www\.)([a-z0-9-]+\.taleo\.net)(/careersection/(?!iam/)([^/?#\s\"']+)/)?",
                           re.I)
 
 
@@ -49,25 +54,38 @@ def _records(fields):
     """Split a flat field run into jobs. Each section configures its own columns,
     so a job is found by the run it opens with: id, title, id, title, then the id
     five more times."""
-    starts = [i for i in range(len(fields) - 8)
+    starts = [i for i in range(len(fields) - _ID_RUN + 1)
               if fields[i].isdigit() and fields[i + 2] == fields[i]
               and fields[i + 1] == fields[i + 3]
-              and all(f == fields[i] for f in fields[i + 4:i + 9])]
+              and all(f == fields[i] for f in fields[i + 4:i + _ID_RUN])]
     return [fields[s:e] for s, e in zip(starts, starts[1:] + [len(fields)])]
 
 
 def _location(rest):
-    """The location column, recognised by what follows it: a flag saying whether
+    """The location column, recognised by the group it opens: a flag saying whether
     the job is posted in more places, then tooltip, 'More...', tooltip, and the
-    overflow list (', A, B'), which is appended."""
+    overflow list (', A, B'), which is appended. With the flag false the four
+    are empty. A section that shows no location yields ""."""
     for i in range(len(rest) - 5):
-        if rest[i + 1] in _BOOL and rest[i] not in _BOOL:
-            loc = _decode(rest[i])
-            if rest[i + 1] == "true":
-                extra = _decode(rest[i + 5]).lstrip(",").strip()
-                if extra:
-                    loc = f"{loc}, {extra}"
-            return loc
+        loc, flag, group = rest[i], rest[i + 1], rest[i + 2:i + 6]
+        if not loc or loc in _BOOL:
+            continue
+        if flag == "false" and not any(group):
+            return _decode(loc)
+        if flag == "true" and group[3].startswith(","):
+            extra = _decode(group[3]).lstrip(",").strip()
+            return f"{_decode(loc)}, {extra}" if extra else _decode(loc)
+    return ""
+
+
+def _posted(rest):
+    """The posting-date column, wherever the section placed it, as YYYY-MM-DD."""
+    for field in rest:
+        for fmt in _DATE_FORMATS:
+            try:
+                return datetime.strptime(field.strip(), fmt).date().isoformat()
+            except ValueError:
+                pass
     return ""
 
 
@@ -100,15 +118,15 @@ def _fetch_enterprise(host, section, company):
                 raise RuntimeError(f"Taleo {host}/{section}: page {page} has no jobs")
             break
         for rec in records:
-            jid = rec[0]
+            jid, rest = rec[0], rec[_ID_RUN:]
             if jid in seen:
                 continue
             seen.add(jid)
             jobs.append({
                 "id": f"taleo:{host}:{jid}",
                 "title": _decode(rec[1]),
-                "location": _location(rec[9:]),
-                "posted": "",
+                "location": _location(rest),
+                "posted": _posted(rest),
                 "url": f"https://{host}/careersection/{section}/jobdetail.ftl?job={jid}&lang=en",
                 "company": company,
             })
@@ -122,9 +140,12 @@ def _fetch_enterprise(host, section, company):
 
 
 def fetch_taleo(board):
-    """Enterprise career sections; the board URL will pick the Business Edition path."""
+    """Enterprise career sections. Business Edition boards (*.tbe.taleo.net) are
+    refused by name until that path is added beside _fetch_enterprise."""
     parsed = urlparse(board["url"])
     host = board.get("host") or parsed.netloc
+    if host.endswith(".tbe.taleo.net"):
+        raise ValueError(f"Taleo Business Edition is not supported yet: {board['url']}")
     company = board.get("name", host)
     m = _SECTION_PATH.search(parsed.path)
     section = board.get("section") or (m.group(1) if m else None) or _resolve_section(host)
