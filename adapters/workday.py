@@ -101,9 +101,11 @@ def _resolve_locations(host, tenant, site, ext):
         detail = f"https://{host}/wday/cxs/{tenant}/{site}{ext}"
         resp = _request(lambda: HTTP.get(detail, headers=HEADERS, timeout=TIMEOUT))
         resp.raise_for_status()
-        info = resp.json().get("jobPostingInfo", {})
-        locs = [info.get("location", "").strip()] + [
-            loc.strip() for loc in info.get("additionalLocations", [])
+        # `or` and not a .get default: a JSON null would raise below, and the
+        # except would discard the locations that are there.
+        info = resp.json().get("jobPostingInfo") or {}
+        locs = [(info.get("location") or "").strip()] + [
+            (loc or "").strip() for loc in info.get("additionalLocations") or []
         ]
         return ", ".join(loc for loc in locs if loc)
     except Exception:
@@ -284,7 +286,7 @@ def fetch_workday(board):
         for p in postings:
             ext = p.get("externalPath", "")
             location = (p.get("locationsText") or "").strip()
-            title = p.get("title", "").strip()
+            title = (p.get("title") or "").strip()
             # Some tenants' list view omits locationsText entirely (Accenture,
             # Thomson Reuters, Parsons): a blank can never pass the location
             # filter, so resolve it whatever the multi-location knob says.
@@ -300,7 +302,7 @@ def fetch_workday(board):
                     "id": f"{tenant}:{_job_key(ext, p.get('bulletFields'))}",
                     "title": title,
                     "location": location,
-                    "posted": p.get("postedOn", "").strip(),
+                    "posted": (p.get("postedOn") or "").strip(),
                     "url": f"https://{host}/{site}{ext.removesuffix('/apply')}" if ext else url,
                     "company": name or tenant,
                 }

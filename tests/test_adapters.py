@@ -852,6 +852,51 @@ class TestWorkday(AdapterTestCase):
         self.assertEqual(len([c for c in fake.calls if c[0] == "GET"]),
                          workday._MAX_ATTEMPTS)
 
+    def test_null_title_and_posted_do_not_sink_the_board(self):
+        """A JSON null defeats a `.get(key, "")` default (Greenhouse lost Later's
+        board that way). One null title or postedOn must not cost ~300 boards'
+        worth of exposure: the posting normalizes to "" and the rest still come back."""
+        postings = [self._job(0), self._job(1), self._job(2)]
+        postings[0]["title"] = None
+        postings[1]["postedOn"] = None
+        jobs, fake = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            [("POST", "/wday/cxs/acme/External_Careers/jobs",
+              jresp(payload={"total": 3, "jobPostings": postings}))])
+        self.assert_contract(jobs)
+        self.assertEqual([j["id"] for j in jobs], ["acme:R0", "acme:R1", "acme:R2"])
+        self.assertEqual([j["title"] for j in jobs], ["", "Job 1", "Job 2"])
+        self.assertEqual([j["posted"] for j in jobs],
+                         ["Posted 5 Days Ago", "", "Posted 5 Days Ago"])
+
+    def test_null_detail_location_keeps_the_additional_ones(self):
+        """A null primary location in the detail used to raise inside the lookup,
+        whose catch-all then threw away the additional locations too."""
+        jobs, _ = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            self._blank_loc_rules(jresp(payload={"jobPostingInfo": {
+                "location": None, "additionalLocations": ["Montreal", None]}})))
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"], "Montreal")
+
+    def test_null_additional_locations_keeps_the_primary(self):
+        jobs, _ = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            self._blank_loc_rules(jresp(payload={"jobPostingInfo": {
+                "location": "Toronto", "additionalLocations": None}})))
+        self.assertEqual(jobs[0]["location"], "Toronto")
+
+    def test_null_posting_info_leaves_location_blank(self):
+        jobs, _ = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            self._blank_loc_rules(jresp(payload={"jobPostingInfo": None})))
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"], "")
+
     def test_myworkdaysite_tenant_derivation(self):
         payload = {"total": 1, "jobPostings": [self._job(0)]}
         jobs, _ = self.run_adapter(
