@@ -322,6 +322,13 @@ class TestTaleo(unittest.TestCase):
                         default=api({}, status=404))
         self.assertNotEqual(res.type, "taleo")
 
+    def test_oracle_marketing_host_is_not_a_tenant(self):
+        html = '<a href="https://www.taleo.net/">Powered by Taleo</a>'
+        res = run_probe("https://careers.example-corp.com",
+                        [("careers.example-corp.com", page(html))],
+                        default=api({}, status=404))
+        self.assertNotEqual(res.type, "taleo")
+
 
 class TestConfigEntry(unittest.TestCase):
     """The full config entry probe emits, key order included (_format_entry and
