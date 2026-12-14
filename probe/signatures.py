@@ -23,6 +23,7 @@ HOST_RULES = [
     ("yello", r"(^|\.)yello\.co$"),
     ("zohorecruit", r"\.zohorecruit\.(com|ca|eu|in|com\.au|jp)$"),
     ("adp", r"(^|\.)workforcenow\.adp\.com$"),
+    ("taleo", r"^(?!www\.)[a-z0-9-]+\.taleo\.net$"),  # Enterprise; not *.tbe.taleo.net
 ]
 
 # (type, html-regex, slug-capture-regex-or-None). Medium confidence — HTML can
@@ -56,6 +57,8 @@ HTML_SIGNATURES = [
     ("yello", r"yello\.co|recsolu\.com", None),
     ("zohorecruit", r"\.zohorecruit\.(com|ca|eu|in|com\.au|jp)", None),
     ("adp", r"workforcenow\.adp\.com/mascsr", None),
+    # Last: pages that left Taleo keep links to the old tenant ("application status").
+    ("taleo", r"//(?!www\.)[a-z0-9-]+\.taleo\.net", None),  # Enterprise tenant link, not TBE
 ]
 
 OTHER_ATS = [
@@ -67,7 +70,7 @@ OTHER_ATS = [
     ("Teamtailor", r"teamtailor\.com"),
     ("Paylocity", r"recruiting\.paylocity\.com"),
     ("ADP Recruiting Management", r"recruiting\.adp\.com"),
-    ("Oracle Taleo", r"taleo\.net|tbe\.taleo"),
+    ("Oracle Taleo Business Edition", r"tbe\.taleo\.net"),
     ("Jobylon", r"jobylon\.com"),
     ("Personio", r"\.jobs\.personio\."),
     ("Pinpoint", r"pinpointhq\.com"),

@@ -272,6 +272,75 @@ class TestUnsupportedAndUnknown(unittest.TestCase):
         self.assertIsNone(res.other)
 
 
+class TestTaleo(unittest.TestCase):
+    """Taleo Enterprise is supported; Business Edition (*.tbe.taleo.net) waits on
+    its own ticket and stays recognized-but-unsupported."""
+
+    # A Fluid-recruiting front end over the tenant, shaped like jobs.arup.com: it
+    # names the tenant but links only section-less pages.
+    VANITY = ('<script>TEE: { TaleoAPIUrl: "https://arupjobs.taleo.net" }</script>'
+              '<a href="https://arupjobs.taleo.net/careersection/mysubmissions.ftl?lang=en">'
+              'My submissions</a>')
+
+    def test_vanity_page_pins_tenant_host(self):
+        url = "https://jobs.arup.com"
+        res = run_probe(url, [("jobs.arup.com", page(self.VANITY))],
+                        default=api({}, status=404))
+        self.assertEqual(res.type, "taleo")
+        self.assertEqual(list(res.config.items()),
+                         [("name", "Arup"), ("type", "taleo"),
+                          ("host", "arupjobs.taleo.net"), ("url", url)])
+
+    def test_vanity_page_linking_a_section_pins_it(self):
+        html = '<a href="https://acme.taleo.net/careersection/2/jobsearch.ftl">Jobs</a>'
+        res = run_probe("https://careers.acme.com", [("careers.acme.com", page(html))],
+                        default=api({}, status=404))
+        self.assertEqual(res.type, "taleo")
+        self.assertEqual(res.config["host"], "acme.taleo.net")
+        self.assertEqual(res.config["section"], "2")
+
+    def test_tenant_host_high_confidence_needs_no_pin(self):
+        url = "https://hdr.taleo.net/careersection/ex/jobsearch.ftl?lang=en"
+        res = run_probe(url, [("hdr.taleo.net", page("<html>Job Search</html>"))])
+        self.assertEqual(res.type, "taleo")
+        self.assertEqual(res.confidence, "high")
+        self.assertEqual(list(res.config.items()),
+                         [("name", "Hdr"), ("type", "taleo"), ("url", url)])
+
+    def test_business_edition_stays_unsupported(self):
+        html = ('<a href="https://chc.tbe.taleo.net/chc01/ats/careers/v2/'
+                'searchResults?org=ACME&cws=37">Jobs</a>')
+        res = run_probe("https://careers.example-corp.com",
+                        [("careers.example-corp.com", page(html))],
+                        default=api({}, status=404))
+        self.assertIsNone(res.type)
+        self.assertEqual(res.other, "Oracle Taleo Business Edition")
+
+    def test_business_edition_host_is_not_enterprise(self):
+        res = run_probe("https://chc.tbe.taleo.net/chc01/ats/careers/v2/searchResults",
+                        [("chc.tbe.taleo.net", page("<html>tbe.taleo.net</html>"))],
+                        default=api({}, status=404))
+        self.assertNotEqual(res.type, "taleo")
+
+    def test_oracle_marketing_host_is_not_a_tenant(self):
+        html = '<a href="https://www.taleo.net/">Powered by Taleo</a>'
+        res = run_probe("https://careers.example-corp.com",
+                        [("careers.example-corp.com", page(html))],
+                        default=api({}, status=404))
+        self.assertNotEqual(res.type, "taleo")
+
+    def test_stale_taleo_link_loses_to_a_live_board(self):
+        # Companies that left Taleo keep "application status" links to the old
+        # tenant; the board the page actually embeds must win.
+        html = ('<a href="https://acme.wd1.myworkdayjobs.com/External">Jobs</a>'
+                '<a href="https://acme.taleo.net/careersection/2/mysubmissions.ftl">'
+                'Application status</a>')
+        res = run_probe("https://careers.example-corp.com",
+                        [("careers.example-corp.com", page(html))],
+                        default=api({}, status=404))
+        self.assertEqual(res.type, "workday")
+
+
 class TestConfigEntry(unittest.TestCase):
     """The full config entry probe emits, key order included (_format_entry and
     config.json's 2-line style depend on it). One case per per-type branch."""

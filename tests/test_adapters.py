@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from adapters import (adp, ashby, avature, bamboohr, dayforce, eightfold, gem, greenhouse,
                       icims, jazzhr, jobvite, lever, oracle, phenom, radancy,
                       ripplematch, rippling, smartrecruiters, successfactors,
-                      ukg, workable, workday, yello, zohorecruit)
+                      taleo, ukg, workable, workday, yello, zohorecruit)
 from tests import fakehttp
 from tests.fakehttp import FakeRequests, jresp
 
@@ -2766,6 +2766,154 @@ class TestADP(AdapterTestCase):
         with self.assertRaises(ValueError):
             self.run_adapter(adp, adp.fetch_adp,
                              {"url": "https://workforcenow.adp.com/x.html"}, [])
+
+
+class TestTaleoEnterprise(AdapterTestCase):
+    """Taleo Enterprise career sections, read through `jobsearch.ajax`: `!$!`-split
+    segments, `!|!`-split fields, every job flattened into one run of fields whose
+    columns each career section configures. Fixtures copy two live layouts."""
+
+    URL = "https://arupjobs.taleo.net/careersection/ex/jobsearch.ftl?lang=en"
+
+    @staticmethod
+    def _tail(jid, title):
+        return ["Apply", f"Apply for this position ({title})", jid, "true", "Re-apply",
+                "Re-apply for this job", jid, "false", "false", jid, "false", "false",
+                f"Submission for the position%5C: {title}", "false", "false",
+                "Add to My Job Cart", f"Add this position to the job cart%5C: {title}",
+                jid, "false", "false", "false"]
+
+    @classmethod
+    def _arup(cls, jid, title, location):
+        """Arup's layout: location right after the id run, then job field, date, number."""
+        return (["false", "false", jid, title, jid, title] + [jid] * 5
+                + [location, "false", "", "", "", "", "Civil Engineering", "07-Dec-26",
+                   "SHE0000HJ"] + cls._tail(jid, title))
+
+    @classmethod
+    def _hdr(cls, jid, title, location, more=""):
+        """HDR's layout: a job-number column before location; `true` plus an overflow
+        list when the job is posted in more places than the column shows."""
+        group = ([location, "true", f"Position available in other locations%5C: {more}",
+                  "More...", f"Position available in other locations%5C: {more}",
+                  f", {more}"] if more else [location, "false", "", "", "", ""])
+        return (["false", "false", "false", jid, title, jid, title] + [jid] * 5
+                + ["193931"] + group + ["Full-time", "Jul 7, 2026"] + cls._tail(jid, title))
+
+    @staticmethod
+    def _ajax(records, total, size=2, page=1):
+        meta = ["ftlerrors", "", "csrftoken", "abc=", "listRequisition.size", str(size),
+                "listRequisition.nbElements", str(total), "rlPager.currentPage", str(page)]
+        segs = ["ftlx1!|!ftlx_initTimeZoneAction_callback",
+                "requisitionListInterface!|!validateTimeZoneId",
+                "!|!".join(f for r in records for f in r),
+                "!|!".join(meta), "topNavInterface!|!Welcome."]
+        return jresp(text="!$!".join(segs))
+
+    def _paged(self, pages, total, size=2):
+        def route(url, data=None, **kw):
+            page = int(data["rlPager.currentPage"])
+            return self._ajax(pages[page - 1], total, size, page)
+        return route
+
+    def test_pages_arup_layout(self):
+        pages = [[self._arup("362501", "Electrical Engineer (Building Services) ",
+                             "United Kingdom-South Yorkshire-Sheffield"),
+                  self._arup("354308", "Civil %26 Structural Engineer%5C: Bridges",
+                             "Australia-Queensland-Brisbane")],
+                 [self._arup("341988", "Senior Electrical Engineer",
+                             "United Kingdom-Greater Manchester-Manchester")]]
+        jobs, fake = self.run_adapter(
+            taleo, taleo.fetch_taleo, {"name": "Arup", "url": self.URL},
+            [("POST", "arupjobs.taleo.net/careersection/ex/jobsearch.ajax",
+              self._paged(pages, total=3))])
+        self.assert_contract(jobs)
+        self.assertEqual([j["id"] for j in jobs],
+                         ["taleo:arupjobs.taleo.net:362501", "taleo:arupjobs.taleo.net:354308",
+                          "taleo:arupjobs.taleo.net:341988"])
+        self.assertEqual(len(fake.calls), 2)
+        j = jobs[1]
+        self.assertEqual(j["title"], "Civil & Structural Engineer: Bridges")
+        self.assertEqual(j["location"], "Australia-Queensland-Brisbane")
+        self.assertEqual(j["url"], "https://arupjobs.taleo.net/careersection/ex/"
+                                   "jobdetail.ftl?job=354308&lang=en")
+        self.assertEqual(j["company"], "Arup")
+        self.assertEqual(jobs[0]["title"], "Electrical Engineer (Building Services)")
+
+    def test_hdr_layout_appends_other_locations(self):
+        pages = [[self._hdr("786436", "ITS / Traffic Designer / EIT",
+                            "United States-Virginia-Vienna",
+                            more="United States-Virginia-Roanoke, United States-Maryland-Fulton"),
+                  self._hdr("794630", "EVSE Design Manager", "United States-New Jersey-Newark")]]
+        jobs, _ = self.run_adapter(
+            taleo, taleo.fetch_taleo,
+            {"url": "https://hdr.taleo.net/careersection/ex/jobsearch.ftl"},
+            [("POST", "hdr.taleo.net/careersection/ex/jobsearch.ajax",
+              self._paged(pages, total=2))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"],
+                         "United States-Virginia-Vienna, United States-Virginia-Roanoke, "
+                         "United States-Maryland-Fulton")
+        self.assertEqual(jobs[1]["location"], "United States-New Jersey-Newark")
+        self.assertEqual(jobs[1]["title"], "EVSE Design Manager")
+
+    def test_resolves_section_from_tenant_redirect(self):
+        # A vanity careers page names neither section nor tenant search page; the
+        # tenant's section-less page redirects into its default section.
+        moved = jresp(status=302, headers={
+            "Location": "https://arupjobs.taleo.net:443/careersection/ex/mysubmissions.ftl"})
+        pages = [[self._arup("362501", "Mechanical Engineer", "Hong Kong")]]
+        jobs, fake = self.run_adapter(
+            taleo, taleo.fetch_taleo,
+            {"name": "Arup", "url": "https://jobs.arup.com", "host": "arupjobs.taleo.net"},
+            [("GET", "arupjobs.taleo.net/careersection/mysubmissions.ftl", moved),
+             ("POST", "arupjobs.taleo.net/careersection/ex/jobsearch.ajax",
+              self._paged(pages, total=1))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["url"], "https://arupjobs.taleo.net/careersection/ex/"
+                                         "jobdetail.ftl?job=362501&lang=en")
+        self.assertIs(fake.calls[0][2].get("allow_redirects"), False)
+
+    def test_empty_page_before_total_fails(self):
+        pages = [[self._arup("1", "A", "X"), self._arup("2", "B", "Y")], []]
+        with self.assertRaisesRegex(RuntimeError, "page 2 has no jobs"):
+            self.run_adapter(taleo, taleo.fetch_taleo, {"url": self.URL},
+                             [("POST", "jobsearch.ajax", self._paged(pages, total=3))])
+
+    def test_shortfall_against_declared_total_fails(self):
+        # Page 2 repeats a page-1 job, so only 3 of the 4 declared jobs arrive.
+        pages = [[self._arup("1", "A", "X"), self._arup("2", "B", "Y")],
+                 [self._arup("2", "B", "Y"), self._arup("3", "C", "Z")]]
+        with self.assertRaisesRegex(RuntimeError, "3 of 4 jobs"):
+            self.run_adapter(taleo, taleo.fetch_taleo, {"url": self.URL},
+                             [("POST", "jobsearch.ajax", self._paged(pages, total=4))])
+
+    def test_empty_board(self):
+        jobs, fake = self.run_adapter(taleo, taleo.fetch_taleo, {"url": self.URL},
+                                      [("POST", "jobsearch.ajax", self._ajax([], total=0))])
+        self.assertEqual(jobs, [])
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_posted_date_from_either_layout(self):
+        pages = [[self._arup("1", "A", "X"), self._hdr("2", "B", "Y")]]
+        jobs, _ = self.run_adapter(taleo, taleo.fetch_taleo, {"url": self.URL},
+                                   [("POST", "jobsearch.ajax", self._paged(pages, total=2))])
+        self.assertEqual([j["posted"] for j in jobs], ["2026-12-07", "2026-07-07"])
+
+    def test_layout_without_location_column_leaves_it_blank(self):
+        # Without the location group, nothing else may pass for it: the record's
+        # tail also has an id followed by a flag.
+        rec = ["false", "false", "7", "A", "7", "A"] + ["7"] * 5 + ["Full-time"]
+        rec += self._tail("7", "A")
+        jobs, _ = self.run_adapter(taleo, taleo.fetch_taleo, {"url": self.URL},
+                                   [("POST", "jobsearch.ajax", self._paged([[rec]], total=1))])
+        self.assertEqual(jobs[0]["location"], "")
+
+    def test_business_edition_board_is_refused_clearly(self):
+        with self.assertRaisesRegex(ValueError, "Business Edition"):
+            self.run_adapter(taleo, taleo.fetch_taleo,
+                             {"url": "https://chc.tbe.taleo.net/chc01/ats/careers/v2/"
+                                     "searchResults?org=ACME&cws=37"}, [])
 
 
 if __name__ == "__main__":
