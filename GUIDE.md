@@ -87,6 +87,18 @@ How to read it:
 **Ctrl+C stops it immediately.** Results fetched so far are dropped and `seen.json` is left
 as it was, so your next run still shows everything the interrupted one would have.
 
+### Checking only some boards
+
+```bash
+python3 jobwatch.py --board Akamai               # boards whose name or URL contains "Akamai"
+python3 jobwatch.py --type oracle                # only boards of one type
+python3 jobwatch.py --board Palo --type radancy  # both at once
+python3 jobwatch.py --board Akamai --raw         # skip the filters, list every unseen job
+```
+
+`--board` matches case-insensitively, so `akamai` works too. `--raw` leaves `seen.json`
+alone (see the note below).
+
 ### About `seen.json`
 This file is jobwatch's memory of every job it has already shown you. You normally never
 touch it. Two useful tricks:
@@ -133,7 +145,7 @@ Confidence levels:
   are that company's** before trusting it.
 
 Other things it might say:
-- `[NOT SUPPORTED — no adapter]` — recognized the system (e.g. Workable, Brassring) but
+- `[NOT SUPPORTED — no adapter]` — recognized the system (e.g. Brassring, Cornerstone) but
   jobwatch can't read it yet. See §8 to add support.
 - `unknown` — couldn't identify it. Try pasting the *actual* job-listing URL (sometimes the
   jobs live in an embedded frame with its own URL).
@@ -190,8 +202,8 @@ in the `"boards"` array. Minimal entry:
   "url": "https://shopify.wd3.myworkdayjobs.com/en-CA/external" }
 ```
 
-The supported `type` values (and what their URLs look like) are listed in **`README.md`** —
-28 systems including `workday`, `greenhouse`, `lever`, `ashby`, `icims`, `oracle`, `taleo`, `jobvite`, etc.
+The supported `type` values are listed in **`README.md`**,
+including `workday`, `greenhouse`, `lever`, `ashby`, `icims`, `oracle`, `taleo`, `jobvite`, etc.
 
 Most boards need only `name`, `type`, `url`. A few need an override when the tool can't
 figure something out from the URL alone — common ones:
@@ -310,19 +322,18 @@ anything beyond the stdlib. The rules a reviewer checks by hand are in `CODING_S
 
 ### Testing a single board live
 
-`test-ats.py` lets you run one ATS type (or one named board) against real data without
-touching `seen.json` or running all 200+ boards:
+To try one ATS type (or one named board) against real data without running every board,
+use jobwatch's own selection flags with `--raw`:
 
 ```bash
-python3 test-ats.py --ats avature                    # all avature boards, filtered
-python3 test-ats.py --ats avature --board "Siemens"  # one board, filtered
-python3 test-ats.py --ats avature --raw              # skip filtering, show everything
-python3 test-ats.py --ats avature --n 10             # show 10 sample jobs (default 5)
+python3 jobwatch.py --type avature --raw                  # every avature board, unfiltered
+python3 jobwatch.py --type avature --board Siemens --raw  # one board
+python3 jobwatch.py --type avature --board Siemens        # one board, through your filters
 ```
 
-Works for any adapter type — `--ats greenhouse`, `--ats workday`, etc. The filtered view
-runs through your `config.json` filters and injects `query_terms` exactly as a real
-jobwatch run does.
+`--raw` leaves `seen.json` alone, but it still hides jobs already in it. To see a board's
+full list, move `seen.json` aside first and put it back after. Without `--raw` it's a
+normal run: your filters and `query_terms` apply, and the matches get marked seen.
 
 ### Checking an adapter change didn't break other boards
 
@@ -380,8 +391,12 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
    For Greenhouse/Lever/Ashby-style boards that need an API double-check, add a confirmer
    in `probe/confirm.py`.
 
-4. **Run the tests** (`python3 -m unittest discover -s tests`). One test checks that every
-   type probe can detect has a registered adapter, so it'll catch a half-finished addition.
+4. **List it in `README.md`**: add the system's name and `type` to the supported-platforms
+   table.
+
+5. **Run the tests** (`python3 -m unittest discover -s tests`). One test checks that every
+   type probe can detect has a registered adapter, and another that the README table lists
+   every registered type, so they'll catch a half-finished addition.
 
 ---
 
@@ -411,7 +426,7 @@ probe/              The probe tool, split into focused pieces:
 tests/              Automated tests, offline (run with unittest).
 .githooks/          The pre-commit hook that runs the tests (enable: see §2).
 .github/workflows/  GitHub Actions: runs the tests on every push and pull request.
-README.md           Reference: the full table of supported systems + per-system notes.
+README.md           Front page: what it is, the supported `type` values, a quickstart.
 CLAUDE.md           Notes for the AI assistant working on this repo.
 GUIDE.md            This file.
 ```
