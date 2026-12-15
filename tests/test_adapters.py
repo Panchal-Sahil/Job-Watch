@@ -157,11 +157,96 @@ class TestGreenhouse(AdapterTestCase):
         jobs, _ = self.run_adapter(
             greenhouse, greenhouse.fetch_greenhouse,
             {"name": "Acme", "url": "https://job-boards.greenhouse.io/acme"},
-            [("GET", "boards-api.greenhouse.io/v1/boards/acme/jobs", jresp(payload=payload))])
+            [("GET", "boards-api.greenhouse.io/v1/boards/acme/jobs/1",
+              jresp(payload={"id": 1, "offices": []})),
+             ("GET", "boards-api.greenhouse.io/v1/boards/acme/jobs", jresp(payload=payload))])
         self.assert_contract(jobs)
         self.assertEqual([j["id"] for j in jobs], ["gh:acme:1", "gh:acme:2", "gh:acme:3"])
         self.assertEqual([j["location"] for j in jobs], ["", "Remote", "Toronto, ON"])
         self.assertEqual([j["title"] for j in jobs], ["Data Intern", "", "Software Intern"])
+
+    BOARD = {"name": "Later", "url": "https://job-boards.greenhouse.io/later"}
+    LIST = "boards-api.greenhouse.io/v1/boards/later/jobs"
+
+    @staticmethod
+    def _posting(job_id, location, title="Data Intern"):
+        return {"id": job_id, "title": title, "location": {"name": location},
+                "updated_at": "2026-12-14T10:00:00Z",
+                "absolute_url": f"https://job-boards.greenhouse.io/later/jobs/{job_id}"}
+
+    def _detail_calls(self, fake):
+        return [url for _, url, _ in fake.calls if "/jobs/" in url]
+
+    def test_blank_location_recovered_from_detail_offices(self):
+        # Later 8966841002 (live 2026-12-14): list location.name is null, but the
+        # job detail lists two offices.
+        payload = {"jobs": [self._posting(8966841002, None)]}
+        detail = {"id": 8966841002, "location": {"name": None}, "offices": [
+            {"id": 1, "name": "Boston, Massachusetts, United States"},
+            {"id": 2, "name": "New York, United States (Remote)"}]}
+        jobs, _ = self.run_adapter(
+            greenhouse, greenhouse.fetch_greenhouse, self.BOARD,
+            [("GET", f"{self.LIST}/8966841002", jresp(payload=detail)),
+             ("GET", self.LIST, jresp(payload=payload))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"],
+                         "Boston, Massachusetts, United States; "
+                         "New York, United States (Remote)")
+
+    def test_empty_offices_stays_blank(self):
+        # Later 8792586002 / 8534752002: null location and no offices either.
+        payload = {"jobs": [self._posting(8792586002, None)]}
+        detail = {"id": 8792586002, "location": {"name": None}, "offices": []}
+        jobs, fake = self.run_adapter(
+            greenhouse, greenhouse.fetch_greenhouse, self.BOARD,
+            [("GET", f"{self.LIST}/8792586002", jresp(payload=detail)),
+             ("GET", self.LIST, jresp(payload=payload))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["location"], "")
+        self.assertEqual(len(self._detail_calls(fake)), 1)
+
+    def test_non_blank_location_makes_no_detail_request(self):
+        payload = {"jobs": [self._posting(10, "Toronto, ON"),
+                            self._posting(11, "  Remote  ")]}
+        jobs, fake = self.run_adapter(
+            greenhouse, greenhouse.fetch_greenhouse, self.BOARD,
+            [("GET", f"{self.LIST}/", jresp(status=500)),
+             ("GET", self.LIST, jresp(payload=payload))])
+        self.assert_contract(jobs)
+        self.assertEqual([j["location"] for j in jobs], ["Toronto, ON", "Remote"])
+        self.assertEqual(self._detail_calls(fake), [])
+
+    def test_title_ok_rejection_skips_detail_request(self):
+        payload = {"jobs": [self._posting(20, None, title="Senior Director"),
+                            self._posting(21, "", title="Data Intern")]}
+        detail = {"offices": [{"name": "Remote"}]}
+        board = {**self.BOARD, "title_ok": lambda t: "Intern" in t}
+        jobs, fake = self.run_adapter(
+            greenhouse, greenhouse.fetch_greenhouse, board,
+            [("GET", f"{self.LIST}/2", jresp(payload=detail)),
+             ("GET", self.LIST, jresp(payload=payload))])
+        self.assert_contract(jobs)
+        self.assertEqual([j["location"] for j in jobs], ["", "Remote"])
+        self.assertEqual(self._detail_calls(fake), [
+            "https://boards-api.greenhouse.io/v1/boards/later/jobs/21"])
+
+    def test_failing_detail_leaves_blank_and_keeps_the_board(self):
+        def refused(url, **kw):
+            raise ConnectionError("connection refused")
+        payload = {"jobs": [self._posting(30, None), self._posting(31, None),
+                            self._posting(32, None), self._posting(33, "Toronto, ON")]}
+        jobs, fake = self.run_adapter(
+            greenhouse, greenhouse.fetch_greenhouse, self.BOARD,
+            [("GET", f"{self.LIST}/30",
+              jresp(status=500, payload={"offices": [{"name": "Not trusted"}]})),
+             ("GET", f"{self.LIST}/31", refused),
+             ("GET", f"{self.LIST}/32", jresp(text="<html>not json</html>")),
+             ("GET", self.LIST, jresp(payload=payload))])
+        self.assert_contract(jobs)
+        self.assertEqual([j["id"] for j in jobs],
+                         ["gh:later:30", "gh:later:31", "gh:later:32", "gh:later:33"])
+        self.assertEqual([j["location"] for j in jobs], ["", "", "", "Toronto, ON"])
+        self.assertEqual(len(self._detail_calls(fake)), 3)
 
 
 class TestLever(AdapterTestCase):
