@@ -20,7 +20,7 @@ location entirely (some tenants never fill it). Either way the adapter reads the
 real locations from that job's detail endpoint, one request per job, and only for
 titles the advisory `title_ok` says could pass the filters. Within that gate, a
 blank location is looked up whatever `resolve_multi_location` says (a blank can
-never pass a location filter); "N Locations" only when it is set. If the list
+only be shown as "[location unknown]"); "N Locations" only when it is set. If the list
 view had no location and the detail's `location` and `additionalLocations` are
 blank too (Ryan), the last resort is the detail's `jobRequisitionLocation`, read
 as "<descriptor>, <country>".

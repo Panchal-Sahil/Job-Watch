@@ -256,6 +256,11 @@ The knobs:
   `"re:\\b(ON|BC|QC)\\s*$"` keeps "North York ON". (That is the JSON form, with each backslash doubled.)
   The example config's US-state pattern in `location_none` leaves out `CA`, because a
   board may write Canada as `CA`.
+- **Jobs with no location** — some postings name no place anywhere in the board's data.
+  If the location is blank (or only spaces), the location checks can't place the job, so
+  they're skipped. The job is listed anyway, with `[location unknown]` where the location
+  would be, and you decide whether it's relevant. The title checks still apply in full.
+  Like any match, it's shown once and then remembered as seen.
 
 ### How to adjust it
 

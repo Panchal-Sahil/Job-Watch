@@ -70,12 +70,22 @@ def _title_matches(title, filters):
     return True
 
 
+def _location_blank(location):
+    """Blank or whitespace-only: the job has no location to filter or print."""
+    return not location.strip()
+
+
 def matches(job, filters):
     # Original case: plain keywords match case-insensitively, `re:` ones don't.
     loc = job["location"]
 
     if not _title_matches(job["title"], filters):
         return False
+
+    # Nothing to place: the posting names no location anywhere. Show it rather
+    # than drop it unseen; report_lines tags it "[location unknown]".
+    if _location_blank(loc):
+        return True
 
     # location_none with location_rescue: drop foreign postings but rescue
     # ones also naming Canada ("Remote (United States | Canada)").
@@ -256,8 +266,9 @@ def report_lines(result):
         return ["No new matching jobs."]
     lines = [f"{len(result.new_jobs)} new matching job(s):", ""]
     for job in result.new_jobs:
+        where = "[location unknown]" if _location_blank(job["location"]) else job["location"]
         lines += [f"• {job['title']}",
-                  f"    {job['company']} — {job['location']}  ({job['posted']})",
+                  f"    {job['company']} — {where}  ({job['posted']})",
                   f"    {job['url']}",
                   ""]
     return lines

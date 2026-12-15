@@ -41,7 +41,8 @@ python3 probe.py --file <file> --add    # add every URL in a file (Markdown work
 ```
 
 Your first run lists all current matches. After that you see postings added since the
-run before.
+run before. A posting with a matching title but no location is listed too, marked
+`[location unknown]`.
 
 ## Guide
 

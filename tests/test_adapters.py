@@ -896,9 +896,9 @@ class TestWorkday(AdapterTestCase):
 
     def test_blank_location_resolved_from_detail(self):
         """A tenant whose list view omits `locationsText` left every job blank, and
-        `matches()` drops a blank location, so the whole board was silently lost. The
+        `matches()` dropped a blank location, so the whole board was silently lost. The
         detail endpoint is authoritative; resolve from it even with the multi-location
-        knob off, since a blank (unlike "3 Locations") can never match."""
+        knob off, since a blank (unlike "3 Locations") can't be location-filtered."""
         jobs, fake = self.run_adapter(
             workday, workday.fetch_workday,
             {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},

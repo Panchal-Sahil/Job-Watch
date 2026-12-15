@@ -101,6 +101,17 @@ class TestMatchesLocation(unittest.TestCase):
             jobwatch.matches(job("Software Intern", "Remote (United States | Canada)"),
                              FILTERS))
 
+    def test_blank_location_is_kept_when_the_title_passes(self):
+        """No board data names a place, so location_any can't place it — show it (#88)."""
+        for loc in ("", "   "):
+            with self.subTest(location=loc):
+                self.assertTrue(jobwatch.matches(job("Software Intern", loc), FILTERS))
+
+    def test_blank_location_still_needs_a_passing_title(self):
+        for title in ("Marketing Manager", "Senior Software Intern"):
+            with self.subTest(title=title):
+                self.assertFalse(jobwatch.matches(job(title, ""), FILTERS))
+
     def test_location_matching_is_case_insensitive(self):
         self.assertTrue(jobwatch.matches(job("Software Intern", "TORONTO, ON"), FILTERS))
 
@@ -415,6 +426,13 @@ class TestRun(unittest.TestCase):
         self.assertEqual(res.new_jobs, [])
         self.assertEqual(res.seen, set())
 
+    def test_location_unknown_job_is_shown_and_marked_seen(self):
+        """Shown once, like any match — not again on every run (#88)."""
+        res = self._run({"Acme": [posting("a:1", location=""),
+                                  posting("a:2", title="Marketing Manager", location="")]})
+        self.assertEqual([j["id"] for j in res.new_jobs], ["a:1"])
+        self.assertEqual(res.seen, {"a:1"})
+
     def test_raw_shows_everything_but_marks_nothing_seen(self):
         """--raw is a read-only look: the next normal run must still show matches."""
         jobs = [posting("a:1"), posting("a:2", title="Marketing Manager")]
@@ -494,6 +512,14 @@ class TestReportLines(unittest.TestCase):
         self.assertIn("• Software Intern", lines)
         self.assertIn("    Acme — Toronto, ON  (2026-11-01)", lines)
         self.assertIn("    https://x/a:1", lines)
+
+    def test_blank_location_reads_location_unknown(self):
+        for loc in ("", "   "):
+            with self.subTest(location=loc):
+                res = jobwatch.RunResult(new_jobs=[posting("a:1", location=loc)],
+                                         failed=[], seen=set())
+                self.assertIn("    Acme — [location unknown]  (2026-11-01)",
+                              jobwatch.report_lines(res))
 
     def test_no_jobs(self):
         res = jobwatch.RunResult(new_jobs=[], failed=[], seen=set())
