@@ -93,7 +93,7 @@ as it was, so your next run still shows everything the interrupted one would hav
 python3 jobwatch.py --board Akamai               # boards whose name or URL contains "Akamai"
 python3 jobwatch.py --type oracle                # only boards of one type
 python3 jobwatch.py --board Palo --type radancy  # both at once
-python3 jobwatch.py --board Akamai --raw         # skip the filters, list every job
+python3 jobwatch.py --board Akamai --raw         # skip the filters, list every unseen job
 ```
 
 `--board` matches case-insensitively, so `akamai` works too. `--raw` leaves `seen.json`
@@ -145,7 +145,7 @@ Confidence levels:
   are that company's** before trusting it.
 
 Other things it might say:
-- `[NOT SUPPORTED — no adapter]` — recognized the system (e.g. Workable, Brassring) but
+- `[NOT SUPPORTED — no adapter]` — recognized the system (e.g. Brassring, Cornerstone) but
   jobwatch can't read it yet. See §8 to add support.
 - `unknown` — couldn't identify it. Try pasting the *actual* job-listing URL (sometimes the
   jobs live in an embedded frame with its own URL).
@@ -322,19 +322,18 @@ anything beyond the stdlib. The rules a reviewer checks by hand are in `CODING_S
 
 ### Testing a single board live
 
-`test-ats.py` lets you run one ATS type (or one named board) against real data without
-touching `seen.json` or running all 200+ boards:
+To try one ATS type (or one named board) against real data without running every board,
+use jobwatch's own selection flags with `--raw`:
 
 ```bash
-python3 test-ats.py --ats avature                    # all avature boards, filtered
-python3 test-ats.py --ats avature --board "Siemens"  # one board, filtered
-python3 test-ats.py --ats avature --raw              # skip filtering, show everything
-python3 test-ats.py --ats avature --n 10             # show 10 sample jobs (default 5)
+python3 jobwatch.py --type avature --raw                  # every avature board, unfiltered
+python3 jobwatch.py --type avature --board Siemens --raw  # one board
+python3 jobwatch.py --type avature --board Siemens        # one board, through your filters
 ```
 
-Works for any adapter type — `--ats greenhouse`, `--ats workday`, etc. The filtered view
-runs through your `config.json` filters and injects `query_terms` exactly as a real
-jobwatch run does.
+`--raw` leaves `seen.json` alone, but it still hides jobs already in it. To see a board's
+full list, move `seen.json` aside first and put it back after. Without `--raw` it's a
+normal run: your filters and `query_terms` apply, and the matches get marked seen.
 
 ### Checking an adapter change didn't break other boards
 
