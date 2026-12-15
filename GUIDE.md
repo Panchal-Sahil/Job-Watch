@@ -232,9 +232,9 @@ The knobs:
   `lead`). A safety net against senior roles slipping through.
 - **`location_any`** — keep only if the location mentions one of these (the default lists
   Canada and Canadian cities/provinces).
-- **`location_none`** — drop the job if its location has any of these (`united states`,
+- **`location_none`**: drop the job if its location has any of these (`united states`,
   `india`, …). Use it to filter out foreign postings.
-- **`location_rescue`** — keep a job that `location_none` would drop when its location
+- **`location_rescue`**: keep a job that `location_none` would drop when its location
   matches one of these. You list the places to keep yourself. One posting can name
   several countries: "Remote (US | Canada)" matches `united states`, so it survives only
   if `canada` is in `location_rescue`. A rescued job still has to pass `location_any`.
