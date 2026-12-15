@@ -112,7 +112,7 @@ def _resolve_locations(host, tenant, site, ext):
         return ""
 
 
-def _job_key(ext, bullets):
+def _job_key(ext, bullets, title_location):
     """The posting's dedup key: the bullet holding its requisition id.
 
     `bulletFields` order varies by tenant — the req id may come after a location
@@ -120,7 +120,13 @@ def _job_key(ext, bullets):
     the path's trailing `_<req id>` names, allowing a `-<digits>` repost suffix
     (`_R00344639-1`). Match on the tail alone: a bullet anywhere in the path could
     be a city, and stripping `-<digits>` from the tail would break `R-172665`.
-    Falls back to the first bullet, and to the whole path when there are none."""
+    Falls back to the first bullet, and to the whole path when there are none.
+
+    A posting without a path (none seen live yet; preventive) can't name its
+    req-id bullet, so it keys on all its bullets, lest a city listed first give
+    every posting there one id; with no bullets either, on `title_location`."""
+    if not ext:
+        return "|".join(bullets) if bullets else title_location
     if not bullets:
         return ext
     tail = ext.removesuffix("/apply").rsplit("/", 1)[-1].rsplit("_", 1)[-1]
@@ -284,9 +290,11 @@ def fetch_workday(board):
     jobs = []
     for postings in pages:
         for p in postings:
-            ext = p.get("externalPath", "")
+            ext = p.get("externalPath") or ""
             location = (p.get("locationsText") or "").strip()
             title = (p.get("title") or "").strip()
+            # Key on the listed location: a detail lookup must not move the id.
+            key = _job_key(ext, p.get("bulletFields"), f"{title}|{location}")
             # Some tenants' list view omits locationsText entirely (Accenture,
             # Thomson Reuters, Parsons): a blank can never pass the location
             # filter, so resolve it whatever the multi-location knob says.
@@ -299,7 +307,7 @@ def fetch_workday(board):
                 polite_sleep(0.5)
             jobs.append(
                 {
-                    "id": f"{tenant}:{_job_key(ext, p.get('bulletFields'))}",
+                    "id": f"{tenant}:{key}",
                     "title": title,
                     "location": location,
                     "posted": (p.get("postedOn") or "").strip(),
