@@ -1022,8 +1022,9 @@ class TestWorkday(AdapterTestCase):
         The blank location made `matches()` drop the posting."""
         job = self._blank_detail({"jobRequisitionLocation": self._NORTH_YORK})
         self.assertEqual(job["location"], "North York, Canada")
-        # The id is keyed on the listed location, before the lookup.
-        self.assertEqual(job["id"], self._blank_detail({})["id"])
+        # The id the pre-fix code gave this posting (`/job/0` names no req id, so
+        # the first bullet keys it); the detail lookup must not move it.
+        self.assertEqual(job["id"], "acme:US - VA, Centreville")
 
     def test_requisition_location_without_country_gives_the_descriptor(self):
         for req in ({"descriptor": "North York", "country": None},
@@ -1038,9 +1039,11 @@ class TestWorkday(AdapterTestCase):
                 self.assertEqual(self._blank_detail(info)["location"], "")
 
     def test_detail_location_wins_over_requisition_location(self):
-        job = self._blank_detail({"location": "Toronto",
-                                  "jobRequisitionLocation": self._NORTH_YORK})
-        self.assertEqual(job["location"], "Toronto")
+        for info, want in (({"location": "Toronto"}, "Toronto"),
+                           ({"additionalLocations": ["Montreal"]}, "Montreal")):
+            with self.subTest(info=info):
+                job = self._blank_detail({**info, "jobRequisitionLocation": self._NORTH_YORK})
+                self.assertEqual(job["location"], want)
 
     def test_requisition_location_skipped_for_a_listed_placeholder(self):
         """The fallback is for a blank list location only: a posting listed as

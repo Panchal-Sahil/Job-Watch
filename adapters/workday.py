@@ -122,9 +122,9 @@ def _post_page(endpoint, offset, facets=None):
 
 
 def _resolve_locations(host, tenant, site, ext, last_resort=False):
-    """Fetch a job's detail endpoint; return real locations or "" on failure.
-    With `last_resort` (the list view gave no location at all), a detail whose
-    `location` and `additionalLocations` are blank falls back to
+    """Fetch a job's detail endpoint; return its `location` and
+    `additionalLocations` joined, or "" on failure. With `last_resort` (the list
+    view gave no location at all), a detail whose two are blank falls back to
     `jobRequisitionLocation`."""
     try:
         detail = f"https://{host}/wday/cxs/{tenant}/{site}{ext}"
