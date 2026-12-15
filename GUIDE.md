@@ -87,6 +87,18 @@ How to read it:
 **Ctrl+C stops it immediately.** Results fetched so far are dropped and `seen.json` is left
 as it was, so your next run still shows everything the interrupted one would have.
 
+### Checking only some boards
+
+```bash
+python3 jobwatch.py --board Akamai               # boards whose name or URL contains "Akamai"
+python3 jobwatch.py --type oracle                # only boards of one type
+python3 jobwatch.py --board Palo --type radancy  # both at once
+python3 jobwatch.py --board Akamai --raw         # skip the filters, list every job
+```
+
+`--board` matches case-insensitively, so `akamai` works too. `--raw` leaves `seen.json`
+alone (see the note below).
+
 ### About `seen.json`
 This file is jobwatch's memory of every job it has already shown you. You normally never
 touch it. Two useful tricks:
@@ -190,8 +202,8 @@ in the `"boards"` array. Minimal entry:
   "url": "https://shopify.wd3.myworkdayjobs.com/en-CA/external" }
 ```
 
-The supported `type` values are listed in **`README.md`** —
-28 systems including `workday`, `greenhouse`, `lever`, `ashby`, `icims`, `oracle`, `taleo`, `jobvite`, etc.
+The supported `type` values are listed in **`README.md`**,
+including `workday`, `greenhouse`, `lever`, `ashby`, `icims`, `oracle`, `taleo`, `jobvite`, etc.
 
 Most boards need only `name`, `type`, `url`. A few need an override when the tool can't
 figure something out from the URL alone — common ones:
