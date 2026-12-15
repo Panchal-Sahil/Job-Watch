@@ -258,6 +258,15 @@ numeral ("Security Analyst **I**") as early-career, without matching mid/senior
   posting can name several countries: "Remote (US | Canada)" gets dropped by
   `location_none: "united states"` unless `canada` is in the rescue list.
 
+`re:` works in all three location lists too. The pattern is case-sensitive and
+runs against the location exactly as the board returned it (not lowercased), so
+it can read a bare state or province code. Some Workday tenants write "City ST"
+with no comma, which `, on` can't see; `re:\b(ON|BC|QC)\s*$` in `location_any`
+catches "North York ON" without also matching "north york on" or "London". The
+example config ships a Canadian-province pattern in `location_any` and
+`location_rescue` and a US-state pattern in `location_none`. The state pattern
+leaves out `CA`, which many boards use as Canada's country code.
+
 ### Tuning it
 To **broaden** results, add words to a group (more synonyms = more matches).
 To **narrow**, add a new group (every group is an extra requirement) or add

@@ -34,14 +34,17 @@
     "location_any": [
       "canada", "ontario", "british columbia", "alberta", "quebec",
       "toronto", "vancouver", "montreal", "ottawa", "calgary",
-      ", on", ", bc", ", qc", ", ab"
+      ", on", ", bc", ", qc", ", ab",
+      "re:\\b(ON|BC|QC|AB|NS|MB|SK|NB|PE|NT|YT|NU)\\s*$"
     ],
     "location_none": [
-      "united states", "usa", "u.s.", "united kingdom", "india"
+      "united states", "usa", "u.s.", "united kingdom", "india",
+      "re:\\b(AL|AK|AZ|AR|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\\s*$"
     ],
     "location_rescue": [
       "canada", "ontario", "british columbia", "alberta", "quebec",
-      ", on", ", bc", ", qc", ", ab"
+      ", on", ", bc", ", qc", ", ab",
+      "re:\\b(ON|BC|QC|AB|NS|MB|SK|NB|PE|NT|YT|NU)\\s*$"
     ]
   },
   "boards": [
