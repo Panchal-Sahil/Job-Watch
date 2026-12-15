@@ -870,6 +870,41 @@ class TestWorkday(AdapterTestCase):
         self.assertEqual([j["posted"] for j in jobs],
                          ["Posted 5 Days Ago", "", "Posted 5 Days Ago"])
 
+    def test_null_external_path_keys_on_the_bullet(self):
+        """A null externalPath used to raise in `_job_key` and cost the board. The
+        posting keeps its requisition-id bullet as its key and falls back to the
+        board URL for its link."""
+        postings = [self._job(0), self._job(1), self._job(2)]
+        postings[0]["externalPath"] = None
+        board_url = "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"
+        jobs, _ = self.run_adapter(
+            workday, workday.fetch_workday, {"url": board_url},
+            [("POST", "/wday/cxs/acme/External_Careers/jobs",
+              jresp(payload={"total": 3, "jobPostings": postings}))])
+        self.assert_contract(jobs)
+        self.assertEqual([j["id"] for j in jobs], ["acme:R0", "acme:R1", "acme:R2"])
+        self.assertEqual(jobs[0]["url"], board_url)
+        self.assertEqual(jobs[1]["url"],
+                         "https://acme.wd5.myworkdayjobs.com/External_Careers/job/1")
+
+    def test_pathless_bulletless_postings_key_on_title_and_location(self):
+        """With neither a path nor bullets the key used to be "None" or "", one id
+        for every such posting, so seen.json hid all but the first. Key them on
+        title and location instead; a posting with a path keeps its path."""
+        postings = [self._job(0), self._job(1, loc="Montreal"), self._job(2)]
+        postings[0]["externalPath"] = None
+        del postings[1]["externalPath"]
+        for p in postings:
+            del p["bulletFields"]
+        jobs, fake = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            [("POST", "/wday/cxs/acme/External_Careers/jobs",
+              jresp(payload={"total": 3, "jobPostings": postings}))])
+        self.assert_contract(jobs)
+        self.assertEqual([j["id"] for j in jobs],
+                         ["acme:Job 0|Toronto", "acme:Job 1|Montreal", "acme:/job/2"])
+
     def test_null_detail_location_keeps_the_additional_ones(self):
         """A null primary location in the detail used to raise inside the lookup,
         whose catch-all then threw away the additional locations too."""
