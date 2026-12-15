@@ -1,4 +1,10 @@
-"""BambooHR ATS adapter."""
+"""BambooHR ATS adapter.
+
+Fetches the whole board in one request from the public /careers/list JSON. A
+remote posting has no office address, so its location is the region BambooHR
+lists for the role, with a "(Remote)" suffix (e.g. "Toronto, Ontario, Canada
+(Remote)").
+"""
 
 from urllib.parse import urlparse
 

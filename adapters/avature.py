@@ -13,7 +13,8 @@ Pagination follows the "Next" link (paginationNextLink) in the HTML using
 either folderOffset/folderRecordsPerPage or jobOffset/jobRecordsPerPage params.
 
 The board 'url' is the full search URL with any pre-configured filter params
-(e.g. early-career category filters) already baked in. A first page with no
+(e.g. early-career category filters) already baked in; those filters apply
+server-side. There is no keyword search: `query` is ignored. A first page with no
 jobs that isn't a job listing at all (a login or application portal) raises,
 so the board shows as failed instead of silently empty.
 """

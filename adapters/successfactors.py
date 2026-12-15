@@ -1,4 +1,29 @@
-"""SAP SuccessFactors (RMK) ATS adapter. Modern CSB JSON API, classic tile fallback."""
+"""SAP SuccessFactors (RMK) ATS adapter. Modern CSB JSON API, classic tile fallback.
+
+The board URL's filters apply server-side on both site generations, so a board
+narrows to a company's Canada or student jobs by putting that category or facet in
+its URL.
+
+Career Site Builder sites (newer) are fetched through their JSON jobs API at
+/services/recruiting/v1/jobs. The landing page derives a search from the board URL
+and declares it in `appParams`; the adapter sends that same category, facet
+filters, keywords and location (`_page_filters`). Locations come from the standard
+fields, else from the location-like fields the page itself shows on result cards
+(`jobResultsCardFields`, e.g. a custom "Primary City" plus "Country/Region").
+Replicas behind the API order the same jobs differently, so the adapter re-pages
+up to `_MAX_PASSES` times until it has every job `totalJobs` declares.
+
+A site whose page 0 isn't that API's JSON falls back to the classic
+tile-search-results endpoint, with the board URL's query string kept intact.
+Classic tile search breaks sort ties differently per `startrow` window and wraps to
+page 0 past its end, so each pass pages up to the total the search page declares
+(`jobRecordsFound`, else the "Results 1 - 25 of N" label), under up to four sort
+orders (`_CLASSIC_SORTS`) until every job has been seen.
+
+Either generation fails the board instead of returning a partial list: a page that
+won't fetch, a classic search page that serves tiles but declares no total, or a
+board still short of its total after the last pass.
+"""
 
 import html
 import json

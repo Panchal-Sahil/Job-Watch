@@ -5,7 +5,12 @@ A Pinpoint career site serves every published posting as JSON at
 <company>.pinpointhq.com tenant or on the company's own domain
 (www.lifeatvena.com); both serve the same JSON, so the board URL's own origin
 is the endpoint and any page on the site works as the board URL.
-The JSON carries no posting date.
+The JSON carries no posting date. Location is the city and province, followed by
+the tenant's own label when it names more
+(`Pune, Maharashtra (India - Resident - Pune)`); that label is often the only
+place the country appears.
+A company page that only links to its Pinpoint site isn't detected by probe:
+probe the pinpointhq.com link instead.
 """
 
 import re

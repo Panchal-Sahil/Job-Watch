@@ -1,4 +1,13 @@
-"""Oracle Recruiting Cloud (Candidate Experience) ATS adapter."""
+"""Oracle Recruiting Cloud (Candidate Experience) ATS adapter.
+
+Reads the Candidate Experience REST API (recruitingCEJobRequisitions, clean JSON)
+for the site named by the board URL's /sites/<SITE>/ path, or by `"site"`.
+
+A vanity domain (e.g. jobs.nokia.com) proxies only the UI, not /hcmRestApi. For
+one, the adapter reads the real *.oraclecloud.com backend out of the vanity page,
+and reads it again once if the API answers HTML (a stale pod). A board can pin
+that backend as `"host"`; probe does this, and it saves the extra page fetch.
+"""
 
 import re
 import threading

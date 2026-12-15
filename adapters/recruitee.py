@@ -2,7 +2,11 @@
 
 A Recruitee career site (<company>.recruitee.com) serves every published offer
 as JSON at <origin>/api/offers/. One request, no paging.
-Each offer lists its locations as structured city/state/country fields.
+Each offer lists its locations as structured city/state/country fields, read as
+one "City, State, Country" per office
+(`Waterloo, Ontario, Canada; Markham, Ontario, Canada`).
+A company page that only links to its Recruitee site isn't detected by probe:
+probe the recruitee.com link instead.
 """
 
 from urllib.parse import urlparse

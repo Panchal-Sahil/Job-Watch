@@ -1,4 +1,26 @@
-"""Workday ATS adapter."""
+"""Workday ATS adapter.
+
+The board URL (<tenant>.wdN.myworkdayjobs.com/[locale/]<site>) gives the CXS jobs
+endpoint; pin `"site"` (or `"tenant"`) when the URL doesn't yield it. The whole
+board is fetched and filtered locally: no search text or location filter is sent.
+
+One query serves at most 2000 postings (`_CAP`); past that, an offset returns
+page 0 again. A board whose page 0 reports 2000 is split into slices on its own
+facets, splitting a slice again until each is under the cap, and the slices are
+merged by posting path (`_fetch_capped`). Only single-valued non-location facets
+(job category, job type, ...) are sliced on. Location facets are skipped because
+HR mis-tags countries, so slicing on them drops postings. Multi-valued facets like
+Skills are skipped because their slices overlap and multiply the requests. A slice
+no facet can narrow is read only up to the cap, so a board like Accenture (39k
+postings, most in one Software Engineering slice) still comes back short. A board
+under 2000 costs no extra requests.
+
+The list view can say "N Locations" for a multi-office posting, or omit the
+location entirely (some tenants never fill it). Either way the adapter reads the
+real locations from that job's detail endpoint, one request per job, and only for
+titles the advisory `title_ok` says could pass the filters. A blank location is
+always looked up; "N Locations" only when `resolve_multi_location` is set.
+"""
 
 import re
 import threading

@@ -5,7 +5,9 @@ Search API:  GET /job_boards/<board_id>/search?query=&filters=[]&page_number=N
 Returns JSON with an HTML fragment, count_on_page, and more_requisitions flag.
 The fragment carries no location at all; only the job's own page names it, as a
 <span> after the req-id <span> under the <h1> title (EY Global: "CAN-Waterloo",
-or several comma-joined offices).
+or several comma-joined offices). That is one request per job, so only jobs whose
+title the advisory `title_ok` says could pass the filters are looked up; the rest
+keep a blank location.
 """
 
 import re

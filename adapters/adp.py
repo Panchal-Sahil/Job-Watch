@@ -11,6 +11,8 @@ asks for, and its `$skip` is 1-based (`$skip=0` silently drops a row).
 
 `cid` / `ccId` / `lang` come from the board URL, or from same-named board fields
 (probe pins those when it finds an ADP link embedded in a company's own page).
+The shared host can't supply a company name, so give each board a `"name"`:
+without one, `company` is blank.
 """
 
 import html

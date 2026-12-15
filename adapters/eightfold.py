@@ -1,4 +1,11 @@
-"""Eightfold (PCSX career site) ATS adapter."""
+"""Eightfold (PCSX career site) ATS adapter.
+
+Reads the board page's CSRF token and API domain, then pages /api/pcsx/search.
+Like Phenom it searches by keyword: each term in the board's `"query"` (else the
+top-level `query_terms`) is one search, merged by position id, and no terms means
+one empty search for the whole site. Pin the API domain as `"domain":
+"company.com"` when the page doesn't declare it.
+"""
 
 import re
 from datetime import datetime, timezone
