@@ -5,7 +5,7 @@ read the section you need and run the commands as shown. Everything runs in a
 terminal from the project folder:
 
 ```bash
-cd /home/sp/Documents/Projects/Job-Watch
+cd /path/to/Job-Watch
 ```
 
 ---
@@ -203,6 +203,10 @@ figure something out from the URL alone — common ones:
 | `"section": "..."` | Taleo tenant with several career sections — pick one (default: the tenant's own) |
 | `"token"` / `"company"` / `"board"` | Greenhouse / Lever / Ashby behind a custom domain |
 | `"query": ["intern", ...]` | Override the search keywords for one keyword-driven board |
+| `"cid"` / `"ccId"` / `"lang"` | ADP board whose `url` is a company page that links to ADP. Copy the values from the ADP link's query string. Give every ADP board a `"name"`: all ADP boards share one host, so jobwatch can't take a name from it |
+| `"domain": "company.com"` | Eightfold board where jobwatch can't read the API domain off the page |
+| Filter params in the `url` | SuccessFactors and Avature apply the board URL's query string on the server. Set the company's Canada or student filters on its site, then paste that URL |
+| `"resolve_multi_location": true` (top level of `config.json`, not on a board) | Workday postings show "3 Locations" instead of places. jobwatch then opens each such job's page for the real list, but only for titles that could pass your filters. It looks up blank Workday locations with or without this setting |
 
 When in doubt, let `probe.py --add` build the entry — it fills in the right overrides.
 
@@ -228,12 +232,18 @@ The knobs:
   `lead`). A safety net against senior roles slipping through.
 - **`location_any`** — keep only if the location mentions one of these (the default lists
   Canada and Canadian cities/provinces).
-- **`location_none`** — drop foreign postings (`united states`, `india`, …). Smart
-  exception: a posting that *also* names Canada (e.g. "Remote (US | Canada)") is kept.
+- **`location_none`** — drop the job if its location has any of these (`united states`,
+  `india`, …). Use it to filter out foreign postings.
+- **`location_rescue`** — keep a job that `location_none` would drop when its location
+  matches one of these. You list the places to keep yourself. One posting can name
+  several countries: "Remote (US | Canada)" matches `united states`, so it survives only
+  if `canada` is in `location_rescue`. A rescued job still has to pass `location_any`.
 - **`re:` in location lists** — works in `location_any`, `location_none` and
   `location_rescue`. It's case-sensitive and sees the location exactly as the board
   wrote it, so it can catch "City ST" locations that have no comma:
   `"re:\\b(ON|BC|QC)\\s*$"` keeps "North York ON". (That is the JSON form, with each backslash doubled.)
+  The example config's US-state pattern in `location_none` leaves out `CA`, because
+  many boards use `CA` for Canada.
 
 ### How to adjust it
 
@@ -413,7 +423,7 @@ GUIDE.md            This file.
 It's built to run by hand, but you can have cron run it on a schedule and log the output:
 
 ```cron
-0 9,13,17 * * *  cd /home/sp/Documents/Projects/Job-Watch && python3 jobwatch.py >> log.txt 2>&1
+0 9,13,17 * * *  cd /path/to/Job-Watch && python3 jobwatch.py >> log.txt 2>&1
 ```
 
 (Open your crontab with `crontab -e`.) That checks at 9am, 1pm, and 5pm daily and appends
@@ -432,5 +442,6 @@ the `new_jobs` list near the end of `main()` in `jobwatch.py`.
 | Lots of irrelevant jobs | Tighten `filters` — add a group to `title_groups` or words to `title_none` (§6). |
 | Nothing matches, ever | Filters too strict, or `query_terms` too narrow for the big boards. Loosen them (§6). |
 | Same jobs show every run | `seen.json` may have been deleted or can't be written. Check the folder is writable. |
+| A board that used to work now errors or returns `0 jobs` | Phenom, SuccessFactors, Eightfold, iCIMS careers-home, JazzHR, Jobvite, Avature, Yello and ZohoRecruit boards scrape HTML or search by keyword, so a site redesign can break them. Re-run `probe.py <url>`; if the board's page changed shape, its adapter needs a code fix. |
 | probe says `unknown` | Try the real listings URL (sometimes inside an embedded frame), not the marketing page. |
 | Want a clean slate | `rm seen.json` and run again — everything current is treated as new. |
