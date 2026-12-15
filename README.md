@@ -1,16 +1,16 @@
 # Job Watch
 
-Job aggregators rank by algorithm and lag hours behind a company's own career page.
-jobwatch polls each company's applicant tracking system (ATS) board, applies
-your filters, and prints the postings that appeared since your last run. It runs in a
-terminal, with no accounts and no database.
+Job aggregators rank listings by their own algorithms and lag hours behind a company's
+career page. jobwatch polls each company's applicant tracking system (ATS) board and
+prints the postings that pass your filters and appeared since your last run. It runs in
+a terminal, with no accounts and no database.
 
 Reads public career board APIs for personal use.
 
 ## Supported platforms
 
-Each board in `config.json` names its platform with a `type`. `probe.py` detects the
-platform from a careers page URL and writes the `type` for you.
+You tag each board in `config.json` with its platform's `type`. Give `probe.py` a careers
+page URL and it detects the platform and writes the `type` for you.
 
 | Platform | `type` | Platform | `type` |
 |----------|--------|----------|--------|
@@ -40,8 +40,8 @@ python3 probe.py <careers-url> --add    # detect a board's platform and add it
 python3 probe.py --file <file> --add    # add every URL in a file (Markdown works)
 ```
 
-The first run prints every current match; after that, jobwatch shows you only new
-postings.
+Your first run lists all current matches. After that you see postings added since the
+run before.
 
 ## Guide
 
