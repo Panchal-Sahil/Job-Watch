@@ -1,7 +1,9 @@
 """Oracle Taleo ATS adapter. Enterprise career sections (<tenant>.taleo.net/careersection)
 and Business Edition career websites (<pod>.tbe.taleo.net/<pod>NN/ats/careers).
 
-Enterprise: reads the career section's own job list (jobsearch.ajax). A company
+Enterprise: reads the career section's own job list (jobsearch.ajax), which needs
+no portal number and still answers when the section's search page redirects to a
+separate careers site. A company
 careers page in front of the tenant (e.g. jobs.arup.com) needs the tenant pinned as
 `"host": "<tenant>.taleo.net"`; probe does this. The section comes from
 `"section"`, else the URL's /careersection/<section>/, else the tenant's redirect
@@ -11,7 +13,8 @@ and posting date are found by their shape, not by position.
 Business Edition: the same `taleo` type, chosen when the URL is on
 *.tbe.taleo.net. The board URL must be the career website's, carrying the pod path
 (/tre01/), `org` and `cws`; any of its pages works (jobSearch, searchResults, the
-old .jsp pages). Jobs come from the search results HTML in one session. The pod
+old .jsp pages). Jobs come from the search results HTML in one session, paged
+through the next-page link each page names. The pod
 host serves many companies, so job ids include the `org`. Location and posting
 date come from the columns the page's sort picker names, and dates are parsed in
 the format its date picker declares. A company page that only links to a

@@ -18,8 +18,9 @@ under 2000 costs no extra requests.
 The list view can say "N Locations" for a multi-office posting, or omit the
 location entirely (some tenants never fill it). Either way the adapter reads the
 real locations from that job's detail endpoint, one request per job, and only for
-titles the advisory `title_ok` says could pass the filters. A blank location is
-always looked up; "N Locations" only when `resolve_multi_location` is set.
+titles the advisory `title_ok` says could pass the filters. Within that gate, a
+blank location is looked up whatever `resolve_multi_location` says (a blank can
+never pass a location filter); "N Locations" only when it is set.
 """
 
 import re

@@ -5,7 +5,8 @@ publishes every open job as an RSS feed at <origin>/jobs.rss, which its jobs pag
 declares as its <link rel="alternate">. One request, no paging. Only the board URL's
 origin is used, so any page on the site works as the board URL.
 Locations sit in the feed's `tt:` namespace as structured city/country fields,
-read as one "City, Country" per office (`München, Germany; London, United Kingdom`).
+read as one "City, Country" per office (`München, Germany; London, United Kingdom`),
+else the office's own label.
 """
 
 import re
