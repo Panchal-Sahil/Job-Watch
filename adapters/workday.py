@@ -124,7 +124,11 @@ def _job_key(ext, bullets, title_location):
 
     A posting without a path (none seen live yet; preventive) can't name its
     req-id bullet, so it keys on all its bullets, lest a city listed first give
-    every posting there one id; with no bullets either, on `title_location`."""
+    every posting there one id; with no bullets either, on `title_location`.
+
+    A JSON null among the bullets (none seen live yet; preventive) is dropped
+    first, so it can't raise or become the key "None"."""
+    bullets = [b for b in bullets or () if b is not None]
     if not ext:
         return "|".join(bullets) if bullets else title_location
     if not bullets:

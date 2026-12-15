@@ -922,6 +922,59 @@ class TestWorkday(AdapterTestCase):
         self.assertEqual([j["id"] for j in jobs],
                          ["acme:Job 0|Toronto", "acme:Job 1|Montreal", "acme:/job/2"])
 
+    def test_null_bullet_beside_req_id_keys_on_the_req_id(self):
+        """A null in bulletFields used to raise on `.strip()` in `_job_key` and
+        cost the board. The req-id bullet the path names is still the key."""
+        postings = [self._job(0), self._job(1), self._job(2)]
+        postings[0]["externalPath"] = "/job/Toronto/Engineer_R123"
+        postings[0]["bulletFields"] = [None, "R123"]
+        jobs, _ = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            [("POST", "/wday/cxs/acme/External_Careers/jobs",
+              jresp(payload={"total": 3, "jobPostings": postings}))])
+        self.assert_contract(jobs)
+        self.assertEqual([j["id"] for j in jobs], ["acme:R123", "acme:R1", "acme:R2"])
+
+    def test_null_first_bullet_is_skipped_by_the_fallback(self):
+        """When no bullet matches the path's tail the key falls back to the first
+        bullet; a null there made every such posting "<tenant>:None"."""
+        ids = self._ids(
+            {"title": "Intern", "externalPath": "/job/Toronto/Intern_X1",
+             "bulletFields": [None, "R9"]},
+            {"title": "Analyst", "externalPath": "/job/Toronto/Analyst_X2",
+             "bulletFields": [None, "R10"]})
+        self.assertEqual(ids, ["acme:R9", "acme:R10"])
+
+    def test_pathless_posting_joins_only_its_non_null_bullets(self):
+        """Without a path the key joins all the bullets; a null used to raise
+        in the join and cost the board."""
+        postings = [self._job(0), self._job(1)]
+        postings[0]["externalPath"] = None
+        postings[0]["bulletFields"] = [None, "SA - Riyadh", "R1"]
+        jobs, _ = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            [("POST", "/wday/cxs/acme/External_Careers/jobs",
+              jresp(payload={"total": 2, "jobPostings": postings}))])
+        self.assert_contract(jobs)
+        self.assertEqual([j["id"] for j in jobs], ["acme:SA - Riyadh|R1", "acme:R1"])
+
+    def test_all_null_bullets_key_as_if_there_were_none(self):
+        """Bullets that are all null key like no bullets: on the path, or on
+        title and location when there is no path either."""
+        postings = [self._job(0), self._job(1, loc="Montreal")]
+        postings[0]["bulletFields"] = [None]
+        postings[1]["externalPath"] = None
+        postings[1]["bulletFields"] = [None, None]
+        jobs, _ = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            [("POST", "/wday/cxs/acme/External_Careers/jobs",
+              jresp(payload={"total": 2, "jobPostings": postings}))])
+        self.assert_contract(jobs)
+        self.assertEqual([j["id"] for j in jobs], ["acme:/job/0", "acme:Job 1|Montreal"])
+
     def test_null_detail_location_keeps_the_additional_ones(self):
         """A null primary location in the detail used to raise inside the lookup,
         whose catch-all then threw away the additional locations too."""
