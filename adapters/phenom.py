@@ -1,4 +1,11 @@
-"""Phenom People ATS adapter."""
+"""Phenom People ATS adapter.
+
+Reads the `phApp` config off the board page, then pages its /widgets search API.
+It searches by keyword: each term in the board's `"query"` (else the top-level
+`query_terms`, which make_fetcher injects) is one search, and results are merged
+by job id. With no terms at all it runs one empty search, which returns every
+job on the site.
+"""
 
 import html
 import json

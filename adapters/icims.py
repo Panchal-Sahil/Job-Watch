@@ -1,4 +1,13 @@
-"""iCIMS ATS adapter — classic portal (*.icims.com) and careers-home SPA (vanity domains)."""
+"""iCIMS ATS adapter: classic portal (*.icims.com) and careers-home SPA (vanity domains).
+
+Two products behind one `icims` type, chosen by host. A <sub>.icims.com host is
+the classic HTML portal: every search page is fetched and filtered locally, with
+the board URL's query string kept. A white-labeled vanity domain
+(careers.amd.com, www.pepsicojobs.com, ...) runs the newer careers-home SPA,
+whose /api/jobs endpoint searches by keyword like Phenom and Eightfold: each term
+in the board's `"query"` (else the top-level `query_terms`) is one search, and no
+terms means one empty search for the whole site.
+"""
 
 import html
 import json
