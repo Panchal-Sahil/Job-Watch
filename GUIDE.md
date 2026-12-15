@@ -190,7 +190,7 @@ in the `"boards"` array. Minimal entry:
   "url": "https://shopify.wd3.myworkdayjobs.com/en-CA/external" }
 ```
 
-The supported `type` values (and what their URLs look like) are listed in **`README.md`** —
+The supported `type` values are listed in **`README.md`** —
 28 systems including `workday`, `greenhouse`, `lever`, `ashby`, `icims`, `oracle`, `taleo`, `jobvite`, etc.
 
 Most boards need only `name`, `type`, `url`. A few need an override when the tool can't
@@ -380,8 +380,12 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
    For Greenhouse/Lever/Ashby-style boards that need an API double-check, add a confirmer
    in `probe/confirm.py`.
 
-4. **Run the tests** (`python3 -m unittest discover -s tests`). One test checks that every
-   type probe can detect has a registered adapter, so it'll catch a half-finished addition.
+4. **List it in `README.md`**: add the system's name and `type` to the supported-platforms
+   table.
+
+5. **Run the tests** (`python3 -m unittest discover -s tests`). One test checks that every
+   type probe can detect has a registered adapter, and another that the README table lists
+   every registered type, so they'll catch a half-finished addition.
 
 ---
 
@@ -411,7 +415,7 @@ probe/              The probe tool, split into focused pieces:
 tests/              Automated tests, offline (run with unittest).
 .githooks/          The pre-commit hook that runs the tests (enable: see §2).
 .github/workflows/  GitHub Actions: runs the tests on every push and pull request.
-README.md           Reference: the full table of supported systems + per-system notes.
+README.md           Front page: what it is, the supported `type` values, a quickstart.
 CLAUDE.md           Notes for the AI assistant working on this repo.
 GUIDE.md            This file.
 ```
