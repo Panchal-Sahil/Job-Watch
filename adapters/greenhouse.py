@@ -27,6 +27,8 @@ def _offices_location(api, job_id):
         detail = r.json()
     except ValueError:
         return ""
+    if not isinstance(detail, dict):
+        return ""
     names = ((o or {}).get("name") or "" for o in (detail.get("offices") or []))
     return "; ".join(n.strip() for n in names if n.strip())
 

@@ -157,6 +157,7 @@ class TestGreenhouse(AdapterTestCase):
         jobs, _ = self.run_adapter(
             greenhouse, greenhouse.fetch_greenhouse,
             {"name": "Acme", "url": "https://job-boards.greenhouse.io/acme"},
+            # Job 1's blank location sends the adapter to its detail for offices.
             [("GET", "boards-api.greenhouse.io/v1/boards/acme/jobs/1",
               jresp(payload={"id": 1, "offices": []})),
              ("GET", "boards-api.greenhouse.io/v1/boards/acme/jobs", jresp(payload=payload))])
@@ -210,8 +211,8 @@ class TestGreenhouse(AdapterTestCase):
                             self._posting(11, "  Remote  ")]}
         jobs, fake = self.run_adapter(
             greenhouse, greenhouse.fetch_greenhouse, self.BOARD,
-            [("GET", f"{self.LIST}/", jresp(status=500)),
-             ("GET", self.LIST, jresp(payload=payload))])
+            [("GET", f"{self.LIST}", lambda url, **kw: jresp(payload=payload)
+              if url.endswith("/jobs") else jresp(status=500))])
         self.assert_contract(jobs)
         self.assertEqual([j["location"] for j in jobs], ["Toronto, ON", "Remote"])
         self.assertEqual(self._detail_calls(fake), [])
@@ -234,19 +235,22 @@ class TestGreenhouse(AdapterTestCase):
         def refused(url, **kw):
             raise ConnectionError("connection refused")
         payload = {"jobs": [self._posting(30, None), self._posting(31, None),
-                            self._posting(32, None), self._posting(33, "Toronto, ON")]}
+                            self._posting(32, None), self._posting(33, None),
+                            self._posting(34, "Toronto, ON")]}
         jobs, fake = self.run_adapter(
             greenhouse, greenhouse.fetch_greenhouse, self.BOARD,
             [("GET", f"{self.LIST}/30",
               jresp(status=500, payload={"offices": [{"name": "Not trusted"}]})),
              ("GET", f"{self.LIST}/31", refused),
              ("GET", f"{self.LIST}/32", jresp(text="<html>not json</html>")),
+             ("GET", f"{self.LIST}/33", jresp(payload=[{"name": "Remote"}])),
              ("GET", self.LIST, jresp(payload=payload))])
         self.assert_contract(jobs)
         self.assertEqual([j["id"] for j in jobs],
-                         ["gh:later:30", "gh:later:31", "gh:later:32", "gh:later:33"])
-        self.assertEqual([j["location"] for j in jobs], ["", "", "", "Toronto, ON"])
-        self.assertEqual(len(self._detail_calls(fake)), 3)
+                         ["gh:later:30", "gh:later:31", "gh:later:32", "gh:later:33",
+                          "gh:later:34"])
+        self.assertEqual([j["location"] for j in jobs], ["", "", "", "", "Toronto, ON"])
+        self.assertEqual(len(self._detail_calls(fake)), 4)
 
 
 class TestLever(AdapterTestCase):
