@@ -230,6 +230,10 @@ The knobs:
   Canada and Canadian cities/provinces).
 - **`location_none`** — drop foreign postings (`united states`, `india`, …). Smart
   exception: a posting that *also* names Canada (e.g. "Remote (US | Canada)") is kept.
+- **`re:` in location lists** — works in `location_any`, `location_none` and
+  `location_rescue`. It's case-sensitive and sees the location exactly as the board
+  wrote it, so it can catch "City ST" locations that have no comma:
+  `"re:\\b(ON|BC|QC)\\s*$"` keeps "North York ON". (That is the JSON form, with each backslash doubled.)
 
 ### How to adjust it
 

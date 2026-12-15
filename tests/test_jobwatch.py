@@ -8,6 +8,7 @@ never stricter than the real filter — `test_prefilter_never_stricter_than_matc
 below is the property that pins it.
 """
 
+import json
 import os
 import sys
 import threading
@@ -142,6 +143,71 @@ class TestMatchesLocation(unittest.TestCase):
         self.assertTrue(
             jobwatch.matches(job("Software Intern", "London, Ontario, Canada"), filters))
         self.assertTrue(jobwatch.matches(job("Software Intern", "London, ON"), filters))
+
+
+class TestLocationRegexKeywords(unittest.TestCase):
+    """A `re:` location keyword is a raw, case-sensitive regex run against the
+    location as the adapter returned it. Some Workday tenants write "City ST" with
+    no comma, which the `, on` / `, ma` keywords can't see (#85)."""
+
+    PROVINCE = r"re:\b(ON|BC|QC)\s*$"
+
+    def test_location_any_regex_keyword(self):
+        filters = {**FILTERS, "location_any": ["toronto", self.PROVINCE]}
+        self.assertTrue(jobwatch.matches(job("Software Intern", "North York ON"), filters))
+
+    def test_location_regex_is_case_sensitive_on_original_case(self):
+        """The location is not lowercased for a `re:` keyword, and neither is the
+        pattern: an uppercase code matches, the same letters in lowercase don't."""
+        filters = {**FILTERS, "location_any": [self.PROVINCE]}
+        self.assertTrue(jobwatch.matches(job("Software Intern", "North York ON"), filters))
+        self.assertFalse(jobwatch.matches(job("Software Intern", "north york on"), filters))
+
+    def test_location_none_regex_keyword(self):
+        filters = {**FILTERS, "location_any": ["burlington"],
+                   "location_none": [r"re:\b(MA|NY)\s*$"]}
+        self.assertFalse(jobwatch.matches(job("Software Intern", "Burlington MA"), filters))
+        self.assertTrue(jobwatch.matches(job("Software Intern", "Burlington ON"), filters))
+
+    def test_location_rescue_regex_keyword(self):
+        """A `re:` rescue keyword undoes a location_none drop like a plain one does."""
+        filters = {**FILTERS, "location_any": ["london"],
+                   "location_none": ["london"], "location_rescue": [self.PROVINCE]}
+        self.assertTrue(jobwatch.matches(job("Software Intern", "London ON"), filters))
+        self.assertFalse(jobwatch.matches(job("Software Intern", "London"), filters))
+
+
+class TestShippedLocationPatterns(unittest.TestCase):
+    """The patterns in config.example.json catch the two Ryan ULC postings from
+    #85, read from the file so the test can't drift from what ships."""
+
+    @classmethod
+    def setUpClass(cls):
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            "config.example.json")
+        with open(path) as f:
+            cls.filters = json.load(f)["filters"]
+
+    def test_city_province_without_comma_matches(self):
+        """Ryan R0020807: "North York ON" named no listed city, and `, on` needs a comma."""
+        posting = job("Summer 2027 Intern, Software Engineering", "North York ON")
+        self.assertTrue(jobwatch.matches(posting, self.filters))
+
+    def test_city_state_without_comma_is_dropped(self):
+        """Ryan R0020810: "Burlington MA" passed on `burlington`, and `, ma` needs a comma.
+        The live config lists `burlington` for Burlington, ON; add it here too, or
+        location_any drops the posting before location_none is ever tested."""
+        filters = {**self.filters,
+                   "location_any": self.filters["location_any"] + ["burlington"]}
+        posting = job("Summer 2027 Intern, Application Development", "Burlington MA")
+        self.assertTrue(jobwatch.matches(job(posting["title"], "Burlington, ON"), filters))
+        self.assertFalse(jobwatch.matches(posting, filters))
+
+    def test_canada_country_code_is_not_a_us_state(self):
+        """"CA" ends many Canadian locations as a country code, so the US-state
+        pattern leaves California to the plain `california` keyword."""
+        posting = job("Summer 2027 Intern, Software Engineering", "Toronto, ON, CA")
+        self.assertTrue(jobwatch.matches(posting, self.filters))
 
 
 class TestPrefilterInvariant(unittest.TestCase):

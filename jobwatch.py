@@ -40,11 +40,13 @@ def _location_match(keyword, text):
     return re.search(pat, text, re.IGNORECASE) is not None
 
 
-def _keyword_match(keyword, text):
-    # re: prefix = raw case-sensitive regex; otherwise whole-word.
+def _keyword_match(keyword, text, plain=_word_match):
+    # re: prefix = raw case-sensitive regex against the text as given (so the
+    # location keeps its case: "North York ON" vs "north york on"); otherwise
+    # `plain` — whole-word for titles, _location_match for locations.
     if keyword.startswith("re:"):
         return re.search(keyword[3:], text) is not None
-    return _word_match(keyword, text)
+    return plain(keyword, text)
 
 
 def _title_matches(title, filters):
@@ -69,21 +71,22 @@ def _title_matches(title, filters):
 
 
 def matches(job, filters):
-    loc = job["location"].lower()
+    # Original case: plain keywords match case-insensitively, `re:` ones don't.
+    loc = job["location"]
 
     if not _title_matches(job["title"], filters):
         return False
 
     # location_none with location_rescue: drop foreign postings but rescue
     # ones also naming Canada ("Remote (United States | Canada)").
-    loc_none = [k.lower() for k in filters.get("location_none", [])]
-    if loc_none and any(_location_match(k, loc) for k in loc_none):
-        loc_rescue = [k.lower() for k in filters.get("location_rescue", [])]
-        if not any(_location_match(c, loc) for c in loc_rescue):
+    loc_none = filters.get("location_none", [])
+    if loc_none and any(_keyword_match(k, loc, _location_match) for k in loc_none):
+        loc_rescue = filters.get("location_rescue", [])
+        if not any(_keyword_match(c, loc, _location_match) for c in loc_rescue):
             return False
 
-    loc_any = [k.lower() for k in filters.get("location_any", [])]
-    if loc_any and not any(_location_match(k, loc) for k in loc_any):
+    loc_any = filters.get("location_any", [])
+    if loc_any and not any(_keyword_match(k, loc, _location_match) for k in loc_any):
         return False
 
     return True
