@@ -56,6 +56,19 @@ def polite_sleep(seconds):
         time.sleep(seconds * DELAY_SCALE)
 
 
+def fill_blank_locations(board, jobs, lookup):
+    """Last-resort location fallback, in place: each job whose location is blank
+    and whose title the advisory `board["title_ok"]` says could pass the filters
+    gets `lookup(job)`. That is one request per job, so a pause follows each.
+    Jobs that already have a location are left untouched. `lookup` returns ""
+    rather than raising when its source fails, so the fallback can't sink a board."""
+    title_ok = board.get("title_ok") or (lambda _t: True)
+    for job in jobs:
+        if not job["location"] and title_ok(job["title"]):
+            job["location"] = lookup(job)
+            polite_sleep(0.5)
+
+
 def _slug_from_url(url, fallback_field, board):
     """Last non-empty path segment, or board[fallback_field] if set."""
     if board.get(fallback_field):

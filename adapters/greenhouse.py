@@ -8,7 +8,8 @@ title the advisory `title_ok` says could pass the filters; their `offices[].name
 values are joined with "; ". A failed detail leaves the location blank.
 """
 
-from adapters.common import HEADERS, HTTP, TIMEOUT, _slug_from_url, pin_slug, polite_sleep
+from adapters.common import (HEADERS, HTTP, TIMEOUT, _slug_from_url, fill_blank_locations,
+                             pin_slug)
 
 # Config field a white-labelled board pins its real slug in.
 SLUG_FIELD = "token"
@@ -41,27 +42,21 @@ def fetch_greenhouse(board):
     api = f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs"
     resp = HTTP.get(api, headers=HEADERS, timeout=TIMEOUT)
     resp.raise_for_status()
-    found = []
-    for p in resp.json().get("jobs", []):
-        found.append((
-            {
-                "id": f"gh:{token}:{p.get('id')}",
-                "title": (p.get("title") or "").strip(),
-                "location": ((p.get("location") or {}).get("name") or "").strip(),
-                "posted": (p.get("updated_at") or "")[:10],
-                "url": p.get("absolute_url", board["url"]),
-                "company": company,
-            },
-            p.get("id"),
-        ))
-
-    # One request per job, so ask the advisory title_ok hint first.
-    title_ok = board.get("title_ok") or (lambda _t: True)
-    for job, job_id in found:
-        if not job["location"] and title_ok(job["title"]):
-            job["location"] = _offices_location(api, job_id)
-            polite_sleep(0.5)
-    return [job for job, _ in found]
+    jobs = [
+        {
+            "id": f"gh:{token}:{p.get('id')}",
+            "title": (p.get("title") or "").strip(),
+            "location": ((p.get("location") or {}).get("name") or "").strip(),
+            "posted": (p.get("updated_at") or "")[:10],
+            "url": p.get("absolute_url", board["url"]),
+            "company": company,
+        }
+        for p in resp.json().get("jobs", [])
+    ]
+    # The id ends in the posting's own id, which names its detail endpoint.
+    fill_blank_locations(board, jobs,
+                         lambda job: _offices_location(api, job["id"].rsplit(":", 1)[1]))
+    return jobs
 
 
 def probe_entry(url, page_html, slug, on_ats):

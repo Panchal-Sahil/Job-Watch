@@ -15,7 +15,8 @@ import re
 from datetime import datetime
 from urllib.parse import parse_qsl, urlparse
 
-from adapters.common import BROWSER_UA, new_session, polite_sleep, TIMEOUT, name_from_slug
+from adapters.common import (BROWSER_UA, new_session, fill_blank_locations,
+                             TIMEOUT, name_from_slug)
 
 _HOME_PAGE_SIZE = 100  # sent as `limit`; server default is 10
 
@@ -212,12 +213,8 @@ def fetch_icims(board):
         jobs.extend(_parse_cards(r.text, namespace, company))
 
     # Some tenants leave the location off the card entirely; only the job page has
-    # it. One request per job, so ask the advisory title_ok hint first.
-    title_ok = board.get("title_ok") or (lambda _t: True)
-    for job in jobs:
-        if not job["location"] and title_ok(job["title"]):
-            job["location"] = _job_page_location(sess, job["url"])
-            polite_sleep(0.5)
+    # it.
+    fill_blank_locations(board, jobs, lambda job: _job_page_location(sess, job["url"]))
     return jobs
 
 
