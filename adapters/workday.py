@@ -112,7 +112,7 @@ def _resolve_locations(host, tenant, site, ext):
         return ""
 
 
-def _job_key(ext, bullets, fallback):
+def _job_key(ext, bullets, title_location):
     """The posting's dedup key: the bullet holding its requisition id.
 
     `bulletFields` order varies by tenant — the req id may come after a location
@@ -121,10 +121,14 @@ def _job_key(ext, bullets, fallback):
     (`_R00344639-1`). Match on the tail alone: a bullet anywhere in the path could
     be a city, and stripping `-<digits>` from the tail would break `R-172665`.
     Falls back to the first bullet, and to the whole path when there are none.
-    A posting with neither (no path seen live yet; preventive) keys on
-    `fallback`, its listed title and location, so such postings stay distinct."""
+
+    A posting without a path (none seen live yet; preventive) can't name its
+    req-id bullet, so it keys on all its bullets, lest a city listed first give
+    every posting there one id; with no bullets either, on `title_location`."""
+    if not ext:
+        return "|".join(bullets) if bullets else title_location
     if not bullets:
-        return ext or fallback
+        return ext
     tail = ext.removesuffix("/apply").rsplit("/", 1)[-1].rsplit("_", 1)[-1]
     for b in bullets:
         key = b.strip()

@@ -887,6 +887,23 @@ class TestWorkday(AdapterTestCase):
         self.assertEqual(jobs[1]["url"],
                          "https://acme.wd5.myworkdayjobs.com/External_Careers/job/1")
 
+    def test_null_external_path_location_first_bullets_stay_distinct(self):
+        """Without a path nothing names the req-id bullet, and Parsons lists the
+        city first: keying on the first bullet would give every posting in that
+        city one id. Key on all the bullets instead."""
+        postings = [self._job(0), self._job(1)]
+        for p, req in zip(postings, ("R188489", "R188490")):
+            p["externalPath"] = None
+            p["bulletFields"] = ["SA - Riyadh", req]
+        jobs, _ = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            [("POST", "/wday/cxs/acme/External_Careers/jobs",
+              jresp(payload={"total": 2, "jobPostings": postings}))])
+        self.assert_contract(jobs)
+        self.assertEqual([j["id"] for j in jobs],
+                         ["acme:SA - Riyadh|R188489", "acme:SA - Riyadh|R188490"])
+
     def test_pathless_bulletless_postings_key_on_title_and_location(self):
         """With neither a path nor bullets the key used to be "None" or "", one id
         for every such posting, so seen.json hid all but the first. Key them on
@@ -896,7 +913,7 @@ class TestWorkday(AdapterTestCase):
         del postings[1]["externalPath"]
         for p in postings:
             del p["bulletFields"]
-        jobs, fake = self.run_adapter(
+        jobs, _ = self.run_adapter(
             workday, workday.fetch_workday,
             {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
             [("POST", "/wday/cxs/acme/External_Careers/jobs",
