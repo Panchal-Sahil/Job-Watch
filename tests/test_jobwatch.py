@@ -103,7 +103,7 @@ class TestMatchesLocation(unittest.TestCase):
 
     def test_blank_location_is_kept_when_the_title_passes(self):
         """No board data names a place, so location_any can't place it — show it (#88)."""
-        for loc in ("", "   "):
+        for loc in ("", "   ", None):
             with self.subTest(location=loc):
                 self.assertTrue(jobwatch.matches(job("Software Intern", loc), FILTERS))
 
@@ -514,7 +514,7 @@ class TestReportLines(unittest.TestCase):
         self.assertIn("    https://x/a:1", lines)
 
     def test_blank_location_reads_location_unknown(self):
-        for loc in ("", "   "):
+        for loc in ("", "   ", None):
             with self.subTest(location=loc):
                 res = jobwatch.RunResult(new_jobs=[posting("a:1", location=loc)],
                                          failed=[], seen=set())

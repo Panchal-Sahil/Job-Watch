@@ -71,8 +71,9 @@ def _title_matches(title, filters):
 
 
 def _location_blank(location):
-    """Blank or whitespace-only: the job has no location to filter or print."""
-    return not location.strip()
+    """Blank, whitespace-only or missing (an adapter's null): the job has no
+    location to filter or print."""
+    return not (location or "").strip()
 
 
 def matches(job, filters):

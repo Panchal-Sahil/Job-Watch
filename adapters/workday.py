@@ -339,8 +339,8 @@ def fetch_workday(board):
             # Key on the listed location: a detail lookup must not move the id.
             key = _job_key(ext, p.get("bulletFields"), f"{title}|{location}")
             # Some tenants' list view omits locationsText entirely (Accenture,
-            # Thomson Reuters, Parsons): a blank can never pass the location
-            # filter, so resolve it whatever the multi-location knob says.
+            # Thomson Reuters, Parsons): a blank can only show as "[location
+            # unknown]", so resolve it whatever the multi-location knob says.
             needs_detail = not location or (board.get("resolve_multi_location")
                                             and _MULTI_LOC_RE.match(location))
             if ext and needs_detail and title_ok(title):
