@@ -1002,6 +1002,61 @@ class TestWorkday(AdapterTestCase):
         self.assert_contract(jobs)
         self.assertEqual(jobs[0]["location"], "")
 
+    _NORTH_YORK = {"descriptor": "North York",
+                   "country": {"descriptor": "Canada", "alpha2Code": "CA"}}
+
+    def _blank_detail(self, info):
+        """Run the blank-list-location board with `info` as the detail's posting
+        info (on top of a blank `location` and null `additionalLocations`)."""
+        jobs, _ = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+            self._blank_loc_rules(jresp(payload={"jobPostingInfo": {
+                "location": "", "additionalLocations": None, **info}})))
+        self.assert_contract(jobs)
+        return jobs[0]
+
+    def test_blank_detail_location_falls_back_to_requisition_location(self):
+        """Ryan R0020806: no `locationsText`, and the detail's `location` is "" with
+        null `additionalLocations`; only `jobRequisitionLocation` names the office.
+        The blank location made `matches()` drop the posting."""
+        job = self._blank_detail({"jobRequisitionLocation": self._NORTH_YORK})
+        self.assertEqual(job["location"], "North York, Canada")
+        # The id is keyed on the listed location, before the lookup.
+        self.assertEqual(job["id"], self._blank_detail({})["id"])
+
+    def test_requisition_location_without_country_gives_the_descriptor(self):
+        for req in ({"descriptor": "North York", "country": None},
+                    {"descriptor": "North York"}):
+            with self.subTest(req=req):
+                job = self._blank_detail({"jobRequisitionLocation": req})
+                self.assertEqual(job["location"], "North York")
+
+    def test_no_requisition_location_stays_blank(self):
+        for info in ({"jobRequisitionLocation": None}, {}):
+            with self.subTest(info=info):
+                self.assertEqual(self._blank_detail(info)["location"], "")
+
+    def test_detail_location_wins_over_requisition_location(self):
+        job = self._blank_detail({"location": "Toronto",
+                                  "jobRequisitionLocation": self._NORTH_YORK})
+        self.assertEqual(job["location"], "Toronto")
+
+    def test_requisition_location_skipped_for_a_listed_placeholder(self):
+        """The fallback is for a blank list location only: a posting listed as
+        "3 Locations" already has a value, so it comes out unchanged."""
+        list_payload = {"total": 1, "jobPostings": [self._job(0, loc="3 Locations")]}
+        detail_payload = {"jobPostingInfo": {
+            "location": "", "additionalLocations": None,
+            "jobRequisitionLocation": self._NORTH_YORK}}
+        jobs, _ = self.run_adapter(
+            workday, workday.fetch_workday,
+            {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers",
+             "resolve_multi_location": True},
+            [("POST", "/wday/cxs/acme/External_Careers/jobs", jresp(payload=list_payload)),
+             ("GET", "/wday/cxs/acme/External_Careers/job/0", jresp(payload=detail_payload))])
+        self.assertEqual(jobs[0]["location"], "3 Locations")
+
     def test_myworkdaysite_tenant_derivation(self):
         payload = {"total": 1, "jobPostings": [self._job(0)]}
         jobs, _ = self.run_adapter(

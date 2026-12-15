@@ -20,7 +20,10 @@ location entirely (some tenants never fill it). Either way the adapter reads the
 real locations from that job's detail endpoint, one request per job, and only for
 titles the advisory `title_ok` says could pass the filters. Within that gate, a
 blank location is looked up whatever `resolve_multi_location` says (a blank can
-never pass a location filter); "N Locations" only when it is set.
+never pass a location filter); "N Locations" only when it is set. If the list
+view had no location and the detail's `location` and `additionalLocations` are
+blank too (Ryan), the last resort is the detail's `jobRequisitionLocation`, read
+as "<descriptor>, <country>".
 """
 
 import re
@@ -118,8 +121,11 @@ def _post_page(endpoint, offset, facets=None):
     return _request(lambda: HTTP.post(endpoint, headers=HEADERS, json=body, timeout=TIMEOUT))
 
 
-def _resolve_locations(host, tenant, site, ext):
-    """Fetch a job's detail endpoint; return real locations or "" on failure."""
+def _resolve_locations(host, tenant, site, ext, last_resort=False):
+    """Fetch a job's detail endpoint; return real locations or "" on failure.
+    With `last_resort` (the list view gave no location at all), a detail whose
+    `location` and `additionalLocations` are blank falls back to
+    `jobRequisitionLocation`."""
     try:
         detail = f"https://{host}/wday/cxs/{tenant}/{site}{ext}"
         resp = _request(lambda: HTTP.get(detail, headers=HEADERS, timeout=TIMEOUT))
@@ -130,9 +136,19 @@ def _resolve_locations(host, tenant, site, ext):
         locs = [(info.get("location") or "").strip()] + [
             (loc or "").strip() for loc in info.get("additionalLocations") or []
         ]
-        return ", ".join(loc for loc in locs if loc)
+        resolved = ", ".join(loc for loc in locs if loc)
+        return resolved or (_requisition_location(info) if last_resort else "")
     except Exception:
         return ""
+
+
+def _requisition_location(info):
+    """Last resort for a detail whose `location` and `additionalLocations` are
+    blank (Ryan): `jobRequisitionLocation` as "<descriptor>, <country>"."""
+    req = info.get("jobRequisitionLocation") or {}
+    country = req.get("country") or {}
+    parts = [(req.get("descriptor") or "").strip(), (country.get("descriptor") or "").strip()]
+    return ", ".join(p for p in parts if p)
 
 
 def _job_key(ext, bullets, title_location):
@@ -328,7 +344,8 @@ def fetch_workday(board):
             needs_detail = not location or (board.get("resolve_multi_location")
                                             and _MULTI_LOC_RE.match(location))
             if ext and needs_detail and title_ok(title):
-                resolved = _resolve_locations(host, tenant, site, ext)
+                resolved = _resolve_locations(host, tenant, site, ext,
+                                              last_resort=not location)
                 if resolved:
                     location = resolved
                 polite_sleep(0.5)
