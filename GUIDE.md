@@ -206,7 +206,7 @@ figure something out from the URL alone — common ones:
 | `"cid"` / `"ccId"` / `"lang"` | ADP board whose `url` is a company page that links to ADP. Copy the values from the ADP link's query string. Give every ADP board a `"name"`: all ADP boards share one host, so jobwatch can't take a name from it |
 | `"domain": "company.com"` | Eightfold board where jobwatch can't read the API domain off the page |
 | Filter params in the `url` | SuccessFactors and Avature apply the board URL's query string on the server. Set the company's Canada or student filters on its site, then paste that URL |
-| `"resolve_multi_location": true` (top level of `config.json`, not on a board) | Workday postings show "3 Locations" instead of places. jobwatch then opens each such job's page for the real list, but only for titles that could pass your filters. It looks up blank Workday locations with or without this setting |
+| `"resolve_multi_location": true` (top level of `config.json`) | Workday postings show "3 Locations" instead of places. jobwatch then opens each such job's page for the real list, but only for titles that could pass your filters. It looks up blank Workday locations with or without this setting |
 
 When in doubt, let `probe.py --add` build the entry — it fills in the right overrides.
 
