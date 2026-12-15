@@ -20,7 +20,7 @@ location entirely (some tenants never fill it). Either way the adapter reads the
 real locations from that job's detail endpoint, one request per job, and only for
 titles the advisory `title_ok` says could pass the filters. Within that gate, a
 blank location is looked up whatever `resolve_multi_location` says (a blank can
-never pass a location filter); "N Locations" only when it is set. If the list
+only be shown as "[location unknown]"); "N Locations" only when it is set. If the list
 view had no location and the detail's `location` and `additionalLocations` are
 blank too (Ryan), the last resort is the detail's `jobRequisitionLocation`, read
 as "<descriptor>, <country>".
@@ -339,8 +339,8 @@ def fetch_workday(board):
             # Key on the listed location: a detail lookup must not move the id.
             key = _job_key(ext, p.get("bulletFields"), f"{title}|{location}")
             # Some tenants' list view omits locationsText entirely (Accenture,
-            # Thomson Reuters, Parsons): a blank can never pass the location
-            # filter, so resolve it whatever the multi-location knob says.
+            # Thomson Reuters, Parsons): a blank can only show as "[location
+            # unknown]", so resolve it whatever the multi-location knob says.
             needs_detail = not location or (board.get("resolve_multi_location")
                                             and _MULTI_LOC_RE.match(location))
             if ext and needs_detail and title_ok(title):
