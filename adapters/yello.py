@@ -91,6 +91,8 @@ def fetch_yello(board):
     jobs, with_page, rows = [], [], []
     unreadable, limit, stopped_at = 0, False, None
     for page in range(1, _PAGE_CAP + 1):
+        if page > 1:
+            polite_sleep(1)
         resp = HTTP.get(
             search_url,
             params={"query": "", "filters": "[]", "page_number": page},
@@ -123,7 +125,6 @@ def fetch_yello(board):
         if count == 0:
             stopped_at = page  # more said to remain, but none came
             break
-        polite_sleep(1)
     else:
         limit = True  # the cap stopped it with more left
 

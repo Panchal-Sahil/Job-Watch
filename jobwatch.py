@@ -146,13 +146,18 @@ def _shortfall(reports):
     if not any(r.short or r.unreadable for r in reports):
         return None
     totals = [r.total for r in reports]
-    early = next((r for r in reports if r.stopped_at is not None), Shortfall(read=0))
+    early = _early_stop(reports)
     return Shortfall(read=sum(r.read for r in reports),
                      total=None if None in totals else sum(totals),
                      estimate=any(r.estimate for r in reports),
                      unreadable=sum(r.unreadable for r in reports),
                      limit=any(r.limit for r in reports),
-                     stopped_at=early.stopped_at, pages=early.pages)
+                     stopped_at=early and early.stopped_at, pages=early and early.pages)
+
+
+def _early_stop(reports):
+    """The first report whose pages ran out early, or None."""
+    return next((r for r in reports if r.stopped_at is not None), None)
 
 
 def _nothing_read(reports):
@@ -161,7 +166,7 @@ def _nothing_read(reports):
     declared = sum(r.total or 0 for r in reports)
     if declared:
         return f"declares {declared:,} postings but returned none"
-    early = next((r for r in reports if r.stopped_at is not None), None)
+    early = _early_stop(reports)
     if early and early.pages:
         return f"declares {early.pages:,} pages but returned no postings"
     if early:

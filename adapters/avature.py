@@ -18,10 +18,11 @@ server-side. There is no keyword search: `query` is ignored. A first page with n
 jobs that isn't a job listing at all (a login or application portal) raises,
 so the board shows as failed instead of silently empty.
 
-The read is reported (common.report_read), counting postings by job id. The portal
-declares no job total, so the report only says whether the page limit (_PAGE_CAP)
-stopped the read with a Next link left, and how many results had no title link to
-read a job from.
+The read is reported (common.report_read), counting postings by the portal's own job
+number (its id field, or the end of its link): unlike Workday's, no two share one.
+The portal declares no job total, so the report only says whether the page limit
+(_PAGE_CAP) stopped the read with a Next link left, and how many results had no
+title link to read a job from.
 """
 
 import re

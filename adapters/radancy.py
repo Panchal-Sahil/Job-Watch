@@ -61,9 +61,9 @@ def fetch_radancy(board):
     # Resolve the page count up front, from what page 1 declares.
     page, text = 1, get_page(1)
     declared = _TOTAL_PAGES_RE.search(text)
-    limit = int(declared.group(1)) if declared else FALLBACK_PAGES
+    last_page = int(declared.group(1)) if declared else FALLBACK_PAGES
     jobs, seen_keys, unreadable_keys = [], set(), set()
-    stopped_at = None
+    stopped_at, at_limit = None, False
     while True:
         new = 0
         matches = list(anchor_re.finditer(text))
@@ -102,10 +102,11 @@ def fetch_radancy(board):
             ))
         # No fresh items guards against a wrong count or jobs vanishing mid-run.
         if new == 0:
-            if declared and page < limit:
+            if declared and page < last_page:
                 stopped_at = page
             break
-        if page >= limit:
+        if page >= last_page:
+            at_limit = not declared  # a declared count is the end, not a limit
             break
         page += 1
         polite_sleep(0.3)
@@ -113,6 +114,6 @@ def fetch_radancy(board):
 
     unreadable = len(unreadable_keys - seen_keys)
     report_read(board, read=len(seen_keys) + unreadable, total=None, unreadable=unreadable,
-                limit=not declared and page >= limit and new > 0,
-                stopped_at=stopped_at, pages=limit if stopped_at else None)
+                limit=at_limit, stopped_at=stopped_at,
+                pages=last_page if stopped_at is not None else None)
     return jobs
