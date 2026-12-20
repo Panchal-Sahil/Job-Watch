@@ -3,6 +3,7 @@
 from urllib.parse import urlparse
 
 from adapters.common import BROWSER_UA, HTTP, TIMEOUT
+from adapters.record import drop_nulls, make_job
 
 
 def fetch_rippling(board):
@@ -16,13 +17,12 @@ def fetch_rippling(board):
                      timeout=TIMEOUT)
     r.raise_for_status()
     jobs = []
-    for p in r.json():
-        jobs.append({
-            "id": f"rippling:{slug}:{p.get('uuid')}",
-            "title": (p.get("name") or "").strip(),
-            "location": (p.get("workLocation") or {}).get("label", ""),
-            "posted": "",
-            "url": p.get("url", board["url"]),
-            "company": company,
-        })
+    for p in drop_nulls(r.json()):
+        jobs.append(make_job(
+            board, f"rippling:{slug}", p.get("uuid"),
+            title=p.get("name"),
+            location=p.get("workLocation", {}).get("label"),
+            url=p.get("url"),
+            company=company,
+        ))
     return jobs

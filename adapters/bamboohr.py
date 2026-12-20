@@ -9,15 +9,15 @@ lists for the role, with a "(Remote)" suffix (e.g. "Toronto, Ontario, Canada
 from urllib.parse import urlparse
 
 from adapters.common import BROWSER_UA, HTTP, TIMEOUT
+from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 
 def _ats_location(p):
     """Fallback for postings with no office `location`: BambooHR puts the
     region of a remote posting (locationType "1") in `atsLocation` instead."""
-    ats = p.get("atsLocation") or {}
-    parts = (ats.get("city"), ats.get("state") or ats.get("province"),
-             ats.get("country"))
-    location = ", ".join(x for x in parts if x)
+    ats = p.get("atsLocation", {})
+    location = join_places(", ", (ats.get("city"), ats.get("state") or ats.get("province"),
+                                  ats.get("country")))
     if location and (p.get("isRemote") or p.get("locationType") == "1"):
         location += " (Remote)"
     return location
@@ -34,18 +34,16 @@ def fetch_bamboohr(board):
                      timeout=TIMEOUT)
     r.raise_for_status()
     jobs = []
-    for p in r.json().get("result", []):
-        loc = p.get("location") or {}
-        location = ", ".join(x for x in (loc.get("city"), loc.get("state")) if x)
-        if not location:
-            location = _ats_location(p)
+    for p in drop_nulls(r.json())["result"]:
+        office = p.get("location", {})
+        location = (join_places(", ", (office.get("city"), office.get("state")))
+                    or _ats_location(p) or ("Remote" if p.get("isRemote") else ""))
         jid = p.get("id")
-        jobs.append({
-            "id": f"bamboo:{sub}:{jid}",
-            "title": (p.get("jobOpeningName") or "").strip(),
-            "location": location or ("Remote" if p.get("isRemote") else ""),
-            "posted": "",
-            "url": f"https://{host}/careers/{jid}",
-            "company": company,
-        })
+        jobs.append(make_job(
+            board, f"bamboo:{sub}", jid,
+            title=p.get("jobOpeningName"),
+            location=location,
+            url=f"https://{host}/careers/{jid}" if not is_blank(jid) else "",
+            company=company,
+        ))
     return jobs

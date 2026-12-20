@@ -142,15 +142,164 @@ def _adp():
         rows=("jobRequisitions",), serve=adp_rules)
 
 
+def _serving(method, needle):
+    """A `serve` for a site that answers one URL with the whole payload."""
+    return lambda payload: [(method, needle, fakehttp.jresp(payload=payload))]
+
+
+def _ashby():
+    def posting(n, title, place, second):
+        return {"id": f"a{n}", "title": title, "location": place,
+                "secondaryLocations": [{"location": second}, {"location": "Remote (Canada)"}],
+                "publishedDate": "2026-12-01T09:00:00Z", "updatedDate": "2026-12-05T09:00:00Z",
+                "jobUrl": f"https://jobs.ashbyhq.com/acme/a{n}"}
+
+    return Sample(
+        board={"name": "Acme", "type": "ashby", "url": "https://jobs.ashbyhq.com/acme"},
+        payload={"jobs": [posting(1, "Dev Intern", "Vancouver", "Toronto"),
+                          posting(2, "QA Intern", "Ottawa", "Montréal")]},
+        rows=("jobs",), serve=_serving("GET", "api.ashbyhq.com"))
+
+
+def _bamboohr():
+    def posting(n, title, city):
+        return {"id": f"{n}", "jobOpeningName": title,
+                "location": {"city": city, "state": "Ontario"},
+                "atsLocation": {"country": "Canada", "state": "Ontario", "province": "Ontario",
+                                "city": city},
+                "isRemote": True, "locationType": "1"}
+
+    return Sample(
+        board={"name": "Acme", "type": "bamboohr", "url": "https://acme.bamboohr.com/careers"},
+        payload={"result": [posting(1, "Dev Intern", "Toronto"),
+                            posting(2, "QA Intern", "Ottawa")]},
+        rows=("result",), serve=_serving("GET", "acme.bamboohr.com/careers/list"))
+
+
+def _gem():
+    def posting(n, title, place):
+        return {"id": f"int-{n}", "extId": f"ext-{n}", "title": title,
+                "locations": [{"name": place}, {"name": "Remote"}]}
+
+    return Sample(
+        board={"name": "Acme", "type": "gem", "url": "https://jobs.gem.com/acme"},
+        payload=[{"data": {
+            "oatsExternalJobPostings": {"jobPostings": [posting(1, "Dev Intern", "Toronto"),
+                                                        posting(2, "QA Intern", "Ottawa")]},
+            "jobBoardExternal": {"teamDisplayName": "Acme Corp"}}}],
+        rows=(0, "data", "oatsExternalJobPostings", "jobPostings"),
+        serve=_serving("POST", "jobs.gem.com/api/public/graphql/batch"))
+
+
+def greenhouse_rules(payload):
+    """Serve `payload["list"]` as the board and `payload["detail"]` as every posting's
+    own detail, whose URL is the board's plus the posting's id."""
+    return [("GET", "/v1/boards/acme/jobs/", fakehttp.jresp(payload=payload["detail"])),
+            ("GET", "/v1/boards/acme/jobs", fakehttp.jresp(payload=payload["list"]))]
+
+
+def _greenhouse():
+    def posting(n, title, place):
+        return {"id": n, "title": title, "location": {"name": place},
+                "updated_at": "2026-12-01T09:00:00Z",
+                "absolute_url": f"https://job-boards.greenhouse.io/acme/jobs/{n}"}
+
+    return Sample(
+        board={"name": "Acme", "type": "greenhouse",
+               "url": "https://job-boards.greenhouse.io/acme"},
+        # The last posting has a blank location, so its detail is always read.
+        payload={"list": {"jobs": [posting(1, "Dev Intern", "Toronto"),
+                                   posting(2, "QA Intern", "Ottawa"),
+                                   posting(3, "Data Intern", "")]},
+                 "detail": {"offices": [{"name": "Boston"}, {"name": "New York"}]}},
+        rows=("list", "jobs"), serve=greenhouse_rules)
+
+
+def _lever():
+    def posting(n, title, place):
+        return {"id": f"l{n}", "text": title, "createdAt": 1764579600000,
+                "categories": {"location": place, "allLocations": [place, "Remote", "London"]},
+                "hostedUrl": f"https://jobs.lever.co/acme/l{n}"}
+
+    return Sample(
+        board={"name": "Acme", "type": "lever", "url": "https://jobs.lever.co/acme"},
+        payload=[posting(1, "Dev Intern", "Toronto"), posting(2, "QA Intern", "Ottawa")],
+        rows=(), serve=_serving("GET", "api.lever.co/v0/postings/acme"))
+
+
+def _pinpoint():
+    def posting(n, title, city):
+        return {"id": f"{n}", "title": title, "workplace_type": "remote",
+                "url": f"https://acme.pinpointhq.com/en/postings/p{n}",
+                "path": f"/en/postings/p{n}",
+                "location": {"city": city, "province": "Ontario", "name": "Canada - Hybrid"}}
+
+    return Sample(
+        board={"name": "Acme", "type": "pinpoint", "url": "https://acme.pinpointhq.com/"},
+        payload={"data": [posting(1, "Dev Intern", "Toronto"),
+                          posting(2, "QA Intern", "Ottawa")]},
+        rows=("data",), serve=_serving("GET", "acme.pinpointhq.com/postings.json"))
+
+
+def _recruitee():
+    def offer(n, title, city):
+        return {"id": n, "slug": f"offer-{n}", "title": title,
+                "locations": [{"city": city, "state": "Ontario", "country": "Canada"},
+                              {"city": "Montréal", "state": "Quebec", "country": "Canada"}],
+                "location": f"{city}, Ontario, Canada",
+                "city": city, "state_name": "Ontario", "country": "Canada", "remote": True,
+                "published_at": "2026-12-11 14:02:43 UTC",
+                "created_at": "2026-12-08 19:33:16 UTC",
+                "careers_url": f"https://acme.recruitee.com/o/offer-{n}",
+                "company_name": "Acme Corp"}
+
+    return Sample(
+        board={"type": "recruitee", "url": "https://acme.recruitee.com/"},
+        payload={"offers": [offer(1, "Dev Intern", "Toronto"), offer(2, "QA Intern", "Ottawa")]},
+        rows=("offers",), serve=_serving("GET", "acme.recruitee.com/api/offers/"))
+
+
+def _rippling():
+    def posting(n, title, place):
+        return {"uuid": f"r{n}", "name": title, "workLocation": {"label": place},
+                "url": f"https://ats.rippling.com/acme/jobs/r{n}"}
+
+    return Sample(
+        board={"name": "Acme", "type": "rippling", "url": "https://ats.rippling.com/acme/jobs"},
+        payload=[posting(1, "Dev Intern", "Toronto"), posting(2, "QA Intern", "Ottawa")],
+        rows=(), serve=_serving("GET", "api.rippling.com/platform/api/ats/v1/board/acme/jobs"))
+
+
+def _workable():
+    def posting(n, title, city):
+        return {"shortcode": f"W{n}", "title": title, "city": city, "state": "Ontario",
+                "country": "Canada", "published_on": "2026-12-01",
+                "url": f"https://apply.workable.com/j/W{n}",
+                "shortlink": f"https://apply.workable.com/j/W{n}"}
+
+    return Sample(
+        board={"type": "workable", "url": "https://apply.workable.com/acme"},
+        payload={"name": "Acme Corp", "jobs": [posting(1, "Dev Intern", "Toronto"),
+                                               posting(2, "QA Intern", "Ottawa")]},
+        rows=("jobs",), serve=_serving("GET", "api/v1/widget/accounts/acme"))
+
+
 SAMPLES = {
     "adp": _adp(),
+    "ashby": _ashby(),
+    "bamboohr": _bamboohr(),
+    "gem": _gem(),
+    "greenhouse": _greenhouse(),
+    "lever": _lever(),
+    "pinpoint": _pinpoint(),
+    "recruitee": _recruitee(),
+    "rippling": _rippling(),
+    "workable": _workable(),
 }
 
 # Types not on adapters/record.py yet. Moving one means deleting its line here and
 # giving it a sample above; a new adapter starts with a sample and never goes here.
 NOT_MOVED = {
-    "ashby", "bamboohr", "gem", "greenhouse", "lever", "pinpoint", "recruitee",
-    "rippling", "workable",                                                   # #101
     "jazzhr", "jobvite", "avature", "radancy", "teamtailor", "yello", "zohorecruit",  # #102
     "dayforce", "oracle", "ripplematch", "smartrecruiters", "ukg",            # #103
     "eightfold", "icims", "phenom",                                           # #104

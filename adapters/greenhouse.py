@@ -5,11 +5,13 @@ The plain board list (`/v1/boards/<token>/jobs`) names each job's location in
 only in the per-job detail (`/v1/boards/<token>/jobs/<id>`, or the much heavier
 list with `?content=true`), so the detail is fetched for blank-location jobs whose
 title the advisory `title_ok` says could pass the filters; their `offices[].name`
-values are joined with "; ". A failed detail leaves the location blank.
+values are joined with "; ". A failed detail leaves the location blank, and a posting
+with no id has no detail to ask for.
 """
 
 from adapters.common import (HEADERS, HTTP, TIMEOUT, _slug_from_url, fill_blank_locations,
                              pin_slug)
+from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 # Config field a white-labelled board pins its real slug in.
 SLUG_FIELD = "token"
@@ -25,13 +27,12 @@ def _offices_location(api, job_id):
     if not r.ok:
         return ""
     try:
-        detail = r.json()
+        detail = drop_nulls(r.json())
     except ValueError:
         return ""
     if not isinstance(detail, dict):
         return ""
-    names = ((o or {}).get("name") or "" for o in (detail.get("offices") or []))
-    return "; ".join(n.strip() for n in names if n.strip())
+    return join_places("; ", (o.get("name") for o in detail.get("offices", [])))
 
 
 def fetch_greenhouse(board):
@@ -42,19 +43,21 @@ def fetch_greenhouse(board):
     api = f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs"
     resp = HTTP.get(api, headers=HEADERS, timeout=TIMEOUT)
     resp.raise_for_status()
-    jobs = [
-        {
-            "id": f"gh:{token}:{p.get('id')}",
-            "title": (p.get("title") or "").strip(),
-            "location": ((p.get("location") or {}).get("name") or "").strip(),
-            "posted": (p.get("updated_at") or "")[:10],
-            "url": p.get("absolute_url", board["url"]),
-            "company": company,
-        }
-        for p in resp.json().get("jobs", [])
-    ]
-    # The id ends in the posting's own id, which names its detail endpoint.
-    fill_blank_locations(board, jobs,
+    jobs, with_id = [], []
+    for p in drop_nulls(resp.json())["jobs"]:
+        job = make_job(
+            board, f"gh:{token}", p.get("id"),
+            title=p.get("title"),
+            location=p.get("location", {}).get("name"),
+            posted=p.get("updated_at", "")[:10],
+            url=p.get("absolute_url"),
+            company=company,
+        )
+        jobs.append(job)
+        if not is_blank(p.get("id")):
+            with_id.append(job)
+    # These ids end in the posting's own id, which names its detail endpoint.
+    fill_blank_locations(board, with_id,
                          lambda job: _offices_location(api, job["id"].rsplit(":", 1)[1]))
     return jobs
 
