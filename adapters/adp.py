@@ -19,12 +19,13 @@ import html
 import re
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from adapters.common import BROWSER_UA, HTTP, TIMEOUT, polite_sleep
+from adapters.common import BROWSER_UA, HTTP, TIMEOUT, declared_total, polite_sleep
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 _BASE = "https://workforcenow.adp.com/mascsr/default"
 _API = f"{_BASE}/careercenter/public/events/staffing/v1/job-requisitions"
 _JOB_PAGE = f"{_BASE}/mdf/recruitment/recruitment.html"
+_PAGE_SIZE = 20
 _PAGE_CAP = 100  # 2,000 postings — far past any real board; guards a looping server
 
 _HEADERS = {"User-Agent": BROWSER_UA, "Accept": "application/json"}
@@ -69,20 +70,21 @@ def fetch_adp(board):
     if cc_id:
         base_q["ccId"] = cc_id
 
-    reqs, skip = [], 1
+    reqs, skip, total = [], 1, None
     for _ in range(_PAGE_CAP):
         # Built by hand: requests would encode `$top` as `%24top`.
-        url = f"{_API}?{urlencode(base_q)}&$top=20&$skip={skip}"
+        url = f"{_API}?{urlencode(base_q)}&$top={_PAGE_SIZE}&$skip={skip}"
         r = HTTP.get(url, headers=_HEADERS, timeout=TIMEOUT)
         r.raise_for_status()
-        data = drop_nulls(r.json())
-        page = data.get("jobRequisitions") or []
-        reqs.extend(page)
-        total = (data.get("meta") or {}).get("totalNumber") or 0
-        # A dropped empty row leaves this short, so the next page re-reads a row
-        # (same id, so it shows once). Assuming full pages could skip one instead.
-        skip += len(page)
-        if not page or skip > total:
+        data = r.json()
+        received = len(data["jobRequisitions"])
+        reqs.extend(drop_nulls(data)["jobRequisitions"])
+        # The latest total: postings can be added during the read. A page without one
+        # keeps the total before it.
+        declared = (data.get("meta") or {}).get("totalNumber")
+        total = declared_total(declared or total, received, _PAGE_SIZE)
+        skip += received
+        if not received or skip > total:
             break
         polite_sleep(0.5)
 

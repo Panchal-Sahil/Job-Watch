@@ -157,7 +157,7 @@ class TestPostingsWithoutAnId(unittest.TestCase):
 class TestMissingJobList(unittest.TestCase):
     def test_fails_the_board(self):
         """A response with no job list is a real failure, not a board with no jobs."""
-        for kind in ("ashby", "bamboohr", "dayforce", "gem", "greenhouse", "oracle",
+        for kind in ("adp", "ashby", "bamboohr", "dayforce", "gem", "greenhouse", "oracle",
                      "ripplematch", "smartrecruiters", "ukg", "workable", "zohorecruit"):
             sample = SAMPLES[kind]
             payload = copy.deepcopy(sample.payload)
@@ -179,7 +179,8 @@ class TestPagingPastEmptyRows(unittest.TestCase):
     """An empty row is dropped, but it was still one of the rows on its page."""
 
     # Each type's page size, and the path to the total its site declares.
-    PAGED = {"dayforce": (25, ("search", "maxCount")),
+    PAGED = {"adp": (20, ("meta", "totalNumber")),
+             "dayforce": (25, ("search", "maxCount")),
              "oracle": (200, ("items", 0, "TotalJobsCount")),
              "smartrecruiters": (100, ("totalFound",)),
              "ukg": (100, ("totalCount",))}
@@ -501,6 +502,28 @@ class TestADPRecords(unittest.TestCase):
                 self.assertIsNone(result.error)
                 self.assertEqual({j["id"] for j in result.jobs},
                                  {f"adp:c1:i{i}" for i in range(45) if i != 3})
+
+    def test_page_of_empty_rows_in_the_middle_does_not_end_the_board(self):
+        for empty in (None, "", [], False):
+            with self.subTest(value=empty):
+                reqs = [self._req(f"Job {i}", item=f"i{i}") for i in range(25)]
+                reqs[20:20] = [empty] * 20
+                result = self._fetch(reqs)
+                self.assertIsNone(result.error)
+                self.assertEqual([j["id"] for j in result.jobs],
+                                 [f"adp:c1:i{i}" for i in range(25)])
+
+    def test_reads_up_to_the_latest_total_declared(self):
+        reqs = [self._req(f"Job {i}", item=f"i{i}") for i in range(45)]
+        for totals in ([45, None, None], [40, 45, 45]):
+            with self.subTest(totals=totals):
+                def page(url, **kw):
+                    start = int(url.rsplit("$skip=", 1)[1]) - 1
+                    return jresp(payload={"jobRequisitions": reqs[start:start + 20],
+                                          "meta": {"totalNumber": totals[start // 20]}})
+                result = fetch_offline(self.BOARD, [("GET", "job-requisitions", page)])
+                self.assertIsNone(result.error)
+                self.assertEqual(len(result.jobs), 45)
 
     def test_list_holding_only_an_empty_entry_is_an_empty_list(self):
         for empty in ("", [], False):
