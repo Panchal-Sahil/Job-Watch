@@ -14,9 +14,9 @@ asks for, and its `$skip` is 1-based (`$skip=0` silently drops a row).
 The shared host can't supply a company name, so give each board a `"name"`:
 without one, `company` is blank.
 
-The read is reported (common.report_read) against the latest `meta.totalNumber`,
-counting distinct `itemID`s: a posting added mid-read pushes a row onto the next
-page twice. A row that isn't a posting object counts as received but unreadable.
+The read is reported (common.report_read) against the latest `meta.totalNumber`
+from a page with postings, counting distinct `itemID`s: a posting added mid-read
+pushes a row onto the next page twice. A row that isn't a posting object counts as received but unreadable.
 `_PAGE_CAP` guards against a server that never stops; hitting it with pages left is
 reported, not silent.
 """
@@ -26,7 +26,7 @@ import re
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from adapters.common import (BROWSER_UA, HTTP, TIMEOUT, declared_total,
-                             distinct_postings, polite_sleep, report_read)
+                             distinct_postings, latest_total, polite_sleep, report_read)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 _BASE = "https://workforcenow.adp.com/mascsr/default"
@@ -77,7 +77,7 @@ def fetch_adp(board):
     if cc_id:
         base_q["ccId"] = cc_id
 
-    reqs, unreadable, skip, total, declared, limit = [], 0, 1, None, None, False
+    reqs, unreadable, skip, declared, limit = [], 0, 1, None, False
     for _ in range(_PAGE_CAP):
         # Built by hand: requests would encode `$top` as `%24top`.
         url = f"{_API}?{urlencode(base_q)}&$top={_PAGE_SIZE}&$skip={skip}"
@@ -88,10 +88,10 @@ def fetch_adp(board):
         rows = [req for req in drop_nulls(data)["jobRequisitions"] if isinstance(req, dict)]
         unreadable += received - len(rows)
         reqs.extend(rows)
-        # The latest total: postings can be added during the read. A page without one
-        # keeps the total before it.
-        declared = (data.get("meta") or {}).get("totalNumber") or declared
-        total = declared_total(declared or total, received, _PAGE_SIZE)
+        # The latest total: postings can be added during the read.
+        meta = data.get("meta") or {}
+        declared = latest_total(declared, meta.get("totalNumber"), received)
+        total = declared_total(declared, received, _PAGE_SIZE)
         skip += received
         if not received or skip > total:
             break
@@ -99,7 +99,7 @@ def fetch_adp(board):
     else:
         limit = True  # the cap stopped it with pages left
 
-    report_read(board, read=distinct_postings(reqs, "itemID") + unreadable, total=declared or None,
+    report_read(board, read=distinct_postings(reqs, "itemID") + unreadable, total=declared,
                 unreadable=unreadable, limit=limit)
 
     jobs = []

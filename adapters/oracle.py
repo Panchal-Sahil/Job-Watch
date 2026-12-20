@@ -144,13 +144,12 @@ def fetch_oracle(board):
             if not real or real == host:
                 raise
             host = real
-    first = _read_page(data)
-    received, _, value = first
-    total = declared_total(value, received, _PAGE_LIMIT)
+    pages = [_read_page(data)]  # (rows as sent, readable postings, total) per page
+    first_received, _, first_total = pages[0]
+    total = declared_total(first_total, first_received, _PAGE_LIMIT)
 
     # Total is known — fan remaining pages out in parallel, kept in offset order.
-    pages = [first]
-    if received:
+    if first_received:
         pages.extend(_pool().map(lambda off: _fetch_page(host, site, off),
                                  range(_PAGE_LIMIT, total, _PAGE_LIMIT)))
 

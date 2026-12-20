@@ -57,11 +57,11 @@ def fetch_smartrecruiters(board):
 
     company = board.get("name", company_id)
     jobs, rows, unreadable = [], [], 0
-    offset, limit, declared = 0, 100, None
+    offset, page_size, declared = 0, 100, None
     while True:
         api = f"https://api.smartrecruiters.com/v1/companies/{company_id}/postings"
         r = HTTP.get(api, headers={"User-Agent": BROWSER_UA},
-                         params={"limit": limit, "offset": offset}, timeout=TIMEOUT)
+                         params={"limit": page_size, "offset": offset}, timeout=TIMEOUT)
         r.raise_for_status()
         data = r.json()
         received = len(data["content"])
@@ -92,8 +92,8 @@ def fetch_smartrecruiters(board):
                 company=company,
             ))
         declared = latest_total(declared, data.get("totalFound"), received)
-        total = declared_total(declared, received, limit)
-        offset += limit
+        total = declared_total(declared, received, page_size)
+        offset += page_size
         if not received or offset >= total:
             break
         polite_sleep(0.3)
