@@ -1,12 +1,20 @@
 """RippleMatch public job-board adapter. The `company` filter is the company's
 display name, not the URL slug; without it the API returns millions of rows.
+
+The read is reported (common.report_read), counting postings by `id` before those of
+other companies are dropped (the name search leaks them; dropping them is no gap). A
+row that isn't a posting object counts as received but unreadable. Since 2026-12 the
+API no longer sends `total_items`, so `PAGE_CAP` stopping the read with `has_next`
+still set is usually the only sign of a short board; a total is still compared, and
+still guarded by `MAX_TOTAL`, when one comes.
 """
 
 import html
 import re
 from urllib.parse import urlparse
 
-from adapters.common import BROWSER_UA, HTTP, TIMEOUT, name_from_slug
+from adapters.common import (BROWSER_UA, HTTP, TIMEOUT, distinct_postings, latest_total,
+                             name_from_slug, report_read)
 from adapters.record import drop_nulls, join_places, make_job
 
 API = "https://app.ripplematch.com/api/public/jobs/unified"
@@ -26,13 +34,16 @@ def fetch_ripplematch(board):
     want = company.strip().lower()
     headers = {"User-Agent": BROWSER_UA, "Accept": "application/json"}
 
-    jobs, page = [], 1
+    jobs, rows, unreadable, page, declared, limit = [], [], 0, 1, None, False
     while page <= PAGE_CAP:
         r = HTTP.get(API, params={"company": company, "page": page},
                          headers=headers, timeout=TIMEOUT)
         r.raise_for_status()
-        data = drop_nulls(r.json())
+        sent = r.json()
+        received = len(sent["jobs"])
+        data = drop_nulls(sent)
         pag = data.get("pagination") or {}
+        declared = latest_total(declared, pag.get("total_items"), received)
 
         total = pag.get("total_items") or 0
         if total > MAX_TOTAL:
@@ -40,7 +51,10 @@ def fetch_ripplematch(board):
                 f"ripplematch company filter '{company}' matched {total} jobs — "
                 "the filter isn't narrowing (refusing to page the whole board)")
 
-        for p in data["jobs"]:
+        postings = [p for p in data["jobs"] if isinstance(p, dict)]
+        unreadable += received - len(postings)
+        rows += postings
+        for p in postings:
             # Server filter is a name search — substring can leak other companies.
             cn = (p.get("companyName") or "").strip().lower()
             if want not in cn and cn not in want:
@@ -57,6 +71,11 @@ def fetch_ripplematch(board):
         if not pag.get("has_next"):
             break
         page += 1
+    else:
+        limit = True  # the cap stopped it with pages left
+
+    report_read(board, read=distinct_postings(rows, "id") + unreadable, total=declared,
+                unreadable=unreadable, limit=limit)
     return jobs
 
 

@@ -1,12 +1,16 @@
 """Dayforce (Ceridian) ATS adapter. Requires a CSRF token:
 GET landing page (cookies) -> GET /api/auth/csrf -> POST search with X-CSRF-TOKEN.
+
+The read is reported (common.report_read) against the latest `maxCount` from a page
+with postings. Postings are counted by their `jobPostingId`; a row that isn't a
+posting object counts as received but unreadable.
 """
 
 import re
 from urllib.parse import urlparse
 
-from adapters.common import (BROWSER_UA, TIMEOUT, declared_total, name_from_slug,
-                             new_session)
+from adapters.common import (BROWSER_UA, TIMEOUT, declared_total, distinct_postings,
+                             latest_total, name_from_slug, new_session, report_read)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 PAGE_SIZE = 25
@@ -53,7 +57,7 @@ def fetch_dayforce(board):
         "X-CSRF-TOKEN": token,
     }
 
-    jobs, start, total = [], 0, None
+    jobs, rows, unreadable, start, declared = [], [], 0, 0, None
     while True:
         body = {
             "clientNamespace": namespace,
@@ -67,7 +71,10 @@ def fetch_dayforce(board):
         r.raise_for_status()
         data = r.json()
         received = len(data["jobPostings"])
-        for p in drop_nulls(data)["jobPostings"]:
+        postings = [p for p in drop_nulls(data)["jobPostings"] if isinstance(p, dict)]
+        unreadable += received - len(postings)
+        rows += postings
+        for p in postings:
             jid = p.get("jobPostingId")
             jobs.append(make_job(
                 board, f"dayforce:{namespace}", jid,
@@ -78,9 +85,13 @@ def fetch_dayforce(board):
                 company=company,
             ))
         start = (data.get("offset") or start) + (data.get("count") or received)
-        total = declared_total(data.get("maxCount") or total, received, PAGE_SIZE)
+        declared = latest_total(declared, data.get("maxCount"), received)
+        total = declared_total(declared, received, PAGE_SIZE)
         if not received or start >= total:
             break
+
+    report_read(board, read=distinct_postings(rows, "jobPostingId") + unreadable,
+                total=declared, unreadable=unreadable)
     return jobs
 
 

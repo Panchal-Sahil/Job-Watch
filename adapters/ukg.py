@@ -1,8 +1,14 @@
-"""UKG Pro Recruiting (UltiPro) ATS adapter."""
+"""UKG Pro Recruiting (UltiPro) ATS adapter.
+
+The read is reported (common.report_read) against the latest `totalCount` from a page
+with postings: a page past the end declares 0. Postings are counted by their `Id`; a
+row that isn't a posting object counts as received but unreadable.
+"""
 
 from urllib.parse import urlparse
 
-from adapters.common import BROWSER_UA, HTTP, declared_total, polite_sleep, TIMEOUT
+from adapters.common import (BROWSER_UA, HTTP, TIMEOUT, declared_total, distinct_postings,
+                             latest_total, polite_sleep, report_read)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 _PAGE_SIZE = 100
@@ -32,7 +38,7 @@ def fetch_ukg(board):
     headers = {"User-Agent": BROWSER_UA, "Accept": "application/json",
                "Content-Type": "application/json"}
 
-    jobs, skip, total = [], 0, None
+    jobs, rows, unreadable, skip, declared = [], [], 0, 0, None
     while True:
         body = {"opportunitySearch": {"Top": _PAGE_SIZE, "Skip": skip, "QueryString": "",
                                       "OrderBy": [], "Filters": []}}
@@ -40,7 +46,10 @@ def fetch_ukg(board):
         r.raise_for_status()
         data = r.json()
         received = len(data["opportunities"])
-        for p in drop_nulls(data)["opportunities"]:
+        postings = [p for p in drop_nulls(data)["opportunities"] if isinstance(p, dict)]
+        unreadable += received - len(postings)
+        rows += postings
+        for p in postings:
             jid = p.get("Id")
             jobs.append(make_job(
                 board, f"ukg:{tenant}", jid,
@@ -51,10 +60,13 @@ def fetch_ukg(board):
                      f"?opportunityId={jid}" if not is_blank(jid) else ""),
                 company=company,
             ))
-        if total is None:
-            total = declared_total(data.get("totalCount"), received, _PAGE_SIZE)
+        declared = latest_total(declared, data.get("totalCount"), received)
+        total = declared_total(declared, received, _PAGE_SIZE)
         skip += _PAGE_SIZE
         if not received or skip >= total:
             break
         polite_sleep(0.3)
+
+    report_read(board, read=distinct_postings(rows, "Id") + unreadable, total=declared,
+                unreadable=unreadable)
     return jobs

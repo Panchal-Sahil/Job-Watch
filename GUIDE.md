@@ -419,7 +419,8 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
 
    A paged adapter also reports how much of the board it read with `report_read`
    (`adapters/common.py`): distinct postings received, the site's latest total, rows it
-   couldn't read, and whether a page limit stopped it. That's what puts a board in the
+   couldn't read, and whether a page limit stopped it (`distinct_postings` and
+   `latest_total` there do the counting). That's what puts a board in the
    "came back incomplete" block instead of passing a partial read off as the whole board.
 
    `adapters/adp.py` is the example to copy. Shared helpers (`HTTP`, `HEADERS`,

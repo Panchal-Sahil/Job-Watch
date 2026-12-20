@@ -83,6 +83,24 @@ def declared_total(value, received, page_size):
     return received
 
 
+def latest_total(previous, value, received):
+    """The latest total a site declared, given the one before (`previous`) and this
+    page's `value` and row count. A page without a total keeps the one before, and so
+    does a page without rows: one past the end can declare 0. The first total stands
+    even on an empty page, so a board that declares postings but returns none fails."""
+    if is_blank(value) or (not received and previous is not None):
+        return previous
+    return value
+
+
+def distinct_postings(rows, key):
+    """How many postings `rows` holds, as the site identifies them: by `row[key]`. A
+    row read twice (postings shift between pages) counts once; a row without one
+    counts alone."""
+    ids = [str(r[key]) for r in rows if not is_blank(r.get(key))]
+    return len(set(ids)) + len(rows) - len(ids)
+
+
 def report_read(board, *, read, total, estimate=False, unreadable=0, limit=False):
     """Tell the board fetch function how much of the board was read; nothing happens when
     the adapter is called without one. A paged adapter calls this once it has stopped:

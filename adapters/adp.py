@@ -25,8 +25,8 @@ import html
 import re
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from adapters.common import (BROWSER_UA, HTTP, TIMEOUT, declared_total, polite_sleep,
-                             report_read)
+from adapters.common import (BROWSER_UA, HTTP, TIMEOUT, declared_total,
+                             distinct_postings, polite_sleep, report_read)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 _BASE = "https://workforcenow.adp.com/mascsr/default"
@@ -70,13 +70,6 @@ def _location(req):
     return join_places(" ; ", dict.fromkeys(names))
 
 
-def _distinct(reqs):
-    """How many postings `reqs` holds, as ADP identifies them: by `itemID`. A row read
-    twice (postings shift between pages) counts once; a row without one counts alone."""
-    items = [str(r["itemID"]) for r in reqs if not is_blank(r.get("itemID"))]
-    return len(set(items)) + len(reqs) - len(items)
-
-
 def fetch_adp(board):
     cid, cc_id, lang = _board_params(board)
     company = board.get("name", "")
@@ -106,7 +99,7 @@ def fetch_adp(board):
     else:
         limit = True  # the cap stopped it with pages left
 
-    report_read(board, read=_distinct(reqs) + unreadable, total=declared or None,
+    report_read(board, read=distinct_postings(reqs, "itemID") + unreadable, total=declared or None,
                 unreadable=unreadable, limit=limit)
 
     jobs = []
