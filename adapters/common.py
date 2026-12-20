@@ -115,7 +115,8 @@ def report_read(board, *, read, total, estimate=False, unreadable=0, limit=False
         Workday's 2,000-posting cap does).
       - `stopped_at`: the page that came back with no new postings before the end the
         site declared (a page count, or a flag saying more remain), or None when paging
-        reached that end. Use it when the site declares no total to compare against.
+        reached that end. It shows a read stopped short even when the site declares
+        no total to compare against.
       - `pages`: the page count the site declared, when `stopped_at` is set and it
         declared one.
 
