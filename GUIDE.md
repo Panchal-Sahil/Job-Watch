@@ -386,7 +386,9 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
    with `x.get(key) or {}` rather than `x.get(key, {})`, because some sites send `""`,
    `[]` or `false` for an empty object. For HTML, make sure each pattern still matches an
    empty field and can't run on into the next posting. Join the parts of a location with
-   `join_places`.
+   `join_places`. Read the job list itself with `data["jobs"]`, so a response without one
+   fails the board. When paging, count a page's rows before `drop_nulls`, and read the
+   site's total with `declared_total` (`adapters/common.py`).
    Together these keep one odd posting from costing you the whole board.
 
    `adapters/adp.py` is the example to copy. Shared helpers (`HTTP`, `HEADERS`,

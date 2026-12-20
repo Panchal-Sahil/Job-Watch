@@ -5,9 +5,17 @@ GET landing page (cookies) -> GET /api/auth/csrf -> POST search with X-CSRF-TOKE
 import re
 from urllib.parse import urlparse
 
-from adapters.common import BROWSER_UA, new_session, TIMEOUT, name_from_slug
+from adapters.common import (BROWSER_UA, TIMEOUT, declared_total, name_from_slug,
+                             new_session)
+from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 PAGE_SIZE = 25
+
+
+def _location(loc):
+    """'City, State', or the full address for a place listed without either."""
+    return (join_places(", ", (loc.get("cityName"), loc.get("stateCode")))
+            or loc.get("formattedAddress"))
 
 
 def fetch_dayforce(board):
@@ -29,23 +37,23 @@ def fetch_dayforce(board):
 
     sess = new_session()
     sess.headers["User-Agent"] = BROWSER_UA
-    referer = f"https://{host}/{locale}/{namespace}/{job_board_code}"
+    board_page = f"https://{host}/{locale}/{namespace}/{job_board_code}"
 
-    sess.get(referer, timeout=TIMEOUT).raise_for_status()  # prime cookies
+    sess.get(board_page, timeout=TIMEOUT).raise_for_status()  # prime cookies
     csrf = sess.get(f"https://{host}/api/auth/csrf", timeout=TIMEOUT)
     csrf.raise_for_status()
-    token = csrf.json().get("csrfToken", "")
+    token = drop_nulls(csrf.json()).get("csrfToken") or ""
 
     api = f"https://{host}/api/geo/{namespace}/jobposting/search"
     headers = {
         "Accept": "application/json",
         "Content-Type": "application/json",
         "Origin": f"https://{host}",
-        "Referer": referer,
+        "Referer": board_page,
         "X-CSRF-TOKEN": token,
     }
 
-    jobs, start = [], 0
+    jobs, start, total = [], 0, None
     while True:
         body = {
             "clientNamespace": namespace,
@@ -58,24 +66,20 @@ def fetch_dayforce(board):
         r = sess.post(api, headers=headers, json=body, timeout=TIMEOUT)
         r.raise_for_status()
         data = r.json()
-        postings = data.get("jobPostings", [])
-        for p in postings:
+        received = len(data["jobPostings"])
+        for p in drop_nulls(data)["jobPostings"]:
             jid = p.get("jobPostingId")
-            locs = "; ".join(
-                ", ".join(x for x in (loc.get("cityName"), loc.get("stateCode")) if x)
-                or loc.get("formattedAddress", "")
-                for loc in (p.get("postingLocations") or [])
-            )
-            jobs.append({
-                "id": f"dayforce:{namespace}:{jid}",
-                "title": (p.get("jobTitle") or "").strip(),
-                "location": locs,
-                "posted": (p.get("postingStartTimestampUTC") or "")[:10],
-                "url": f"https://{host}/{locale}/{namespace}/{job_board_code}/jobs/{jid}",
-                "company": company,
-            })
-        start = data.get("offset", start) + data.get("count", len(postings))
-        if not postings or start >= data.get("maxCount", 0):
+            jobs.append(make_job(
+                board, f"dayforce:{namespace}", jid,
+                title=p.get("jobTitle"),
+                location=join_places("; ", map(_location, p.get("postingLocations") or [])),
+                posted=(p.get("postingStartTimestampUTC") or "")[:10],
+                url=f"{board_page}/jobs/{jid}" if not is_blank(jid) else "",
+                company=company,
+            ))
+        start = (data.get("offset") or start) + (data.get("count") or received)
+        total = declared_total(data.get("maxCount") or total, received, PAGE_SIZE)
+        if not received or start >= total:
             break
     return jobs
 

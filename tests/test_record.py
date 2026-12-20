@@ -124,10 +124,11 @@ class TestPostingsWithoutAnId(unittest.TestCase):
                  "recruitee": ["id"], "rippling": ["uuid"], "workable": ["shortcode"],
                  "avature": ["id", "link"], "jazzhr": ["slug"], "jobvite": ["id"],
                  "radancy": ["id"], "teamtailor": ["guid", "link"], "yello": ["req_id"],
-                 "zohorecruit": ["id"]}
+                 "zohorecruit": ["id"], "dayforce": ["jobPostingId"], "oracle": ["Id"],
+                 "ripplematch": ["id"], "smartrecruiters": ["id"], "ukg": ["Id"]}
     # Avature and Teamtailor are here because the link is also where they look for an id.
-    NO_LINK_WITHOUT_THE_ID = {"avature", "bamboohr", "gem", "jazzhr", "jobvite", "teamtailor",
-                              "zohorecruit"}
+    NO_LINK_WITHOUT_THE_ID = {"avature", "bamboohr", "dayforce", "gem", "jazzhr", "jobvite",
+                              "oracle", "smartrecruiters", "teamtailor", "ukg", "zohorecruit"}
 
     def test_each_is_shown_with_a_link_that_works(self):
         for kind, fields in self.ID_FIELDS.items():
@@ -156,7 +157,8 @@ class TestPostingsWithoutAnId(unittest.TestCase):
 class TestMissingJobList(unittest.TestCase):
     def test_fails_the_board(self):
         """A response with no job list is a real failure, not a board with no jobs."""
-        for kind in ("ashby", "bamboohr", "gem", "greenhouse", "workable", "zohorecruit"):
+        for kind in ("ashby", "bamboohr", "dayforce", "gem", "greenhouse", "oracle",
+                     "ripplematch", "smartrecruiters", "ukg", "workable", "zohorecruit"):
             sample = SAMPLES[kind]
             payload = copy.deepcopy(sample.payload)
             parent = payload
@@ -173,6 +175,47 @@ class TestMissingJobList(unittest.TestCase):
                     ("GET", "/search", jresp(payload=payload))]).error)
 
 
+class TestPagingPastEmptyRows(unittest.TestCase):
+    """An empty row is dropped, but it was still one of the rows on its page."""
+
+    # Each type's page size, and the path to the total its site declares.
+    PAGED = {"dayforce": (25, ("search", "maxCount")),
+             "oracle": (200, ("items", 0, "TotalJobsCount")),
+             "smartrecruiters": (100, ("totalFound",)),
+             "ukg": (100, ("totalCount",))}
+
+    def _fetch(self, kind, rows, total):
+        """The board with `rows` ahead of the sample's own postings."""
+        sample = SAMPLES[kind]
+        payload = copy.deepcopy(sample.payload)
+        sample.rows_in(payload)[:0] = rows
+        *steps, last = self.PAGED[kind][1]
+        holder = payload
+        for step in steps:
+            holder = holder[step]
+        holder[last] = total
+        for field in ("offset", "count"):  # Dayforce's, which describe a single page
+            holder.pop(field, None)
+        return fetch_offline(sample.board, sample.serve(payload))
+
+    def test_page_of_empty_rows_does_not_end_the_board(self):
+        for kind, (size, _) in self.PAGED.items():
+            for empty in (None, "", [], False):
+                with self.subTest(type=kind, empty=empty):
+                    result = self._fetch(kind, [empty] * size, size + 2)
+                    self.assertIsNone(result.error)
+                    self.assertEqual([j["title"] for j in result.jobs], ["Dev Intern", "QA Intern"])
+
+    def test_full_page_with_no_total_fails_the_board(self):
+        """There may be more pages, and stopping would lose them without a word. (A short
+        page with no total is the whole board: the fault test covers that.)"""
+        for kind, (size, _) in self.PAGED.items():
+            for total in (None, "", [], False):
+                with self.subTest(type=kind, total=total):
+                    result = self._fetch(kind, [None] * size, total)
+                    self.assertIn("no total", str(result.error))
+
+
 class TestAshbyRecords(unittest.TestCase):
     def test_blank_main_location_leaves_no_separator(self):
         board = SAMPLES["ashby"].board
@@ -181,6 +224,38 @@ class TestAshbyRecords(unittest.TestCase):
                 {"id": "a1", "title": "Dev Intern", "location": blank,
                  "secondaryLocations": [{"location": "Toronto"}]}]}))]).jobs
             self.assertEqual(job["location"], "Toronto")
+
+
+class TestOracleRecords(unittest.TestCase):
+    def test_blank_main_location_leaves_no_separator(self):
+        sample = SAMPLES["oracle"]
+        for blank in ("", None):
+            with self.subTest(main=blank):
+                payload = {"items": [{"TotalJobsCount": 1, "requisitionList": [
+                    {"Id": "1", "Title": "Dev Intern", "PrimaryLocation": blank,
+                     "secondaryLocations": [{"Name": "Toronto"}]}]}]}
+                [job] = fetch_offline(sample.board, sample.serve(payload)).jobs
+                self.assertEqual(job["location"], "Toronto")
+
+
+class TestDayforceRecords(unittest.TestCase):
+    def test_empty_place_leaves_no_separator(self):
+        sample = SAMPLES["dayforce"]
+        payload = copy.deepcopy(sample.payload)
+        payload["search"]["jobPostings"][0]["postingLocations"] = [
+            {"cityName": ""}, {"cityName": "Toronto"}, {}]
+        jobs = fetch_offline(sample.board, sample.serve(payload)).jobs
+        self.assertEqual(jobs[0]["location"], "Toronto")
+
+
+class TestUKGRecords(unittest.TestCase):
+    def test_whitespace_only_description_falls_back_to_the_name(self):
+        sample = SAMPLES["ukg"]
+        payload = copy.deepcopy(sample.payload)
+        payload["opportunities"][0]["Locations"] = [
+            {"LocalizedDescription": " ", "LocalizedName": "Toronto"}]
+        jobs = fetch_offline(sample.board, sample.serve(payload)).jobs
+        self.assertEqual(jobs[0]["location"], "Toronto")
 
 
 class TestGreenhouseRecords(unittest.TestCase):

@@ -71,6 +71,18 @@ def fill_blank_locations(board, jobs, lookup):
             polite_sleep(0.5)
 
 
+def declared_total(value, received, page_size):
+    """The total to page up to: `value`, as the site declared it. Without one, a page that
+    isn't full is the whole board. A full page could be followed by more, which would be
+    lost without a word, so that fails the board. `received` is how many rows the page
+    had as sent, before drop_nulls takes the empty ones out."""
+    if not is_blank(value):
+        return value
+    if received >= page_size:
+        raise ValueError("a full page of postings but no total: can't tell if there are more")
+    return received
+
+
 def _slug_from_url(url, fallback_field, board):
     """Last non-empty path segment, or board[fallback_field] if set."""
     if board.get(fallback_field):

@@ -16,7 +16,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
-from adapters.common import BROWSER_UA, HTTP, polite_sleep, TIMEOUT
+from adapters.common import BROWSER_UA, HTTP, declared_total, polite_sleep, TIMEOUT
+from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 # Vanity domains proxy the UI but not /hcmRestApi; the real API host is on
 # *.oraclecloud.com, embedded in the page HTML.
@@ -64,29 +65,31 @@ def _get_page(host, site, offset):
     return r
 
 
+def _search_result(data):
+    """The one item a page of decoded JSON holds: the postings and their total."""
+    return (data.get("items") or [{}])[0] or {}
+
+
 def _fetch_page(host, site, offset):
     """One later page from the pool — host is already settled by page 0."""
     polite_sleep(0.3)
-    item = (_get_page(host, site, offset).json().get("items") or [{}])[0]
-    return item.get("requisitionList", [])
+    return drop_nulls(_search_result(_get_page(host, site, offset).json()))["requisitionList"]
 
 
-def _parse_reqs(reqs, host, site, company):
+def _parse_reqs(reqs, board, host, site, company):
     jobs = []
     for p in reqs:
         jid = p.get("Id")
-        locs = [p.get("PrimaryLocation") or ""]
-        for sl in p.get("secondaryLocations") or []:
-            if sl.get("Name"):
-                locs.append(sl["Name"])
-        jobs.append({
-            "id": f"oracle:{host}:{jid}",
-            "title": (p.get("Title") or "").strip(),
-            "location": " ; ".join(locs).strip(),
-            "posted": (p.get("PostedDate") or "")[:10],
-            "url": f"https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{jid}",
-            "company": company,
-        })
+        secondary = (sl.get("Name") for sl in p.get("secondaryLocations") or [])
+        jobs.append(make_job(
+            board, f"oracle:{host}", jid,
+            title=p.get("Title"),
+            location=join_places(" ; ", (p.get("PrimaryLocation"), *secondary)),
+            posted=(p.get("PostedDate") or "")[:10],
+            url=(f"https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{jid}"
+                 if not is_blank(jid) else ""),
+            company=company,
+        ))
     return jobs
 
 
@@ -125,16 +128,17 @@ def fetch_oracle(board):
             if not real or real == host:
                 raise
             host = real
-    item = (data.get("items") or [{}])[0]
-    pages = [item.get("requisitionList", [])]
-    total = item.get("TotalJobsCount", 0)
+    result = _search_result(data)
+    received = len(result["requisitionList"])
+    pages = [drop_nulls(result)["requisitionList"]]
+    total = declared_total(result.get("TotalJobsCount"), received, _PAGE_LIMIT)
 
     # Total is known — fan remaining pages out in parallel, kept in offset order.
-    if pages[0]:
+    if received:
         pages.extend(_pool().map(lambda off: _fetch_page(host, site, off),
                                  range(_PAGE_LIMIT, total, _PAGE_LIMIT)))
 
-    return [job for reqs in pages for job in _parse_reqs(reqs, host, site, company)]
+    return [job for reqs in pages for job in _parse_reqs(reqs, board, host, site, company)]
 
 
 def probe_entry(url, page_html, slug, on_ats):

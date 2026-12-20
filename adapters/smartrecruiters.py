@@ -3,7 +3,9 @@
 import re
 from urllib.parse import urlparse
 
-from adapters.common import BROWSER_UA, HTTP, polite_sleep, TIMEOUT, _slug_from_url
+from adapters.common import (BROWSER_UA, HTTP, TIMEOUT, _slug_from_url, declared_total,
+                             polite_sleep)
+from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 # Vanity pages embed the real company id in widget config or SR links.
 # Most-specific-first; job-link patterns require a job-id-shaped next segment.
@@ -57,10 +59,11 @@ def fetch_smartrecruiters(board):
                          params={"limit": limit, "offset": offset}, timeout=TIMEOUT)
         r.raise_for_status()
         data = r.json()
-        postings = data.get("content", [])
+        received = len(data["content"])
+        postings = drop_nulls(data)["content"]
 
         # Stale pinned id returns 200 + 0 jobs; re-resolve once before believing.
-        if not postings and offset == 0 and not on_ats and not tried_resolve:
+        if not received and offset == 0 and not on_ats and not tried_resolve:
             tried_resolve = True
             real = _resolve_vanity_company(board["url"])
             if real and real != company_id:
@@ -70,21 +73,21 @@ def fetch_smartrecruiters(board):
 
         for p in postings:
             loc = p.get("location") or {}
-            location = ", ".join(x for x in (loc.get("city"), loc.get("region"),
-                                             loc.get("country")) if x)
             jid = p.get("id")
-            jobs.append({
-                "id": f"smartrecruiters:{company_id}:{jid}",
-                "title": (p.get("name") or "").strip(),
-                "location": location,
-                "posted": (p.get("releasedDate") or "")[:10],
-                "url": f"https://jobs.smartrecruiters.com/{company_id}/{jid}",
-                "company": company,
-            })
+            jobs.append(make_job(
+                board, f"smartrecruiters:{company_id}", jid,
+                title=p.get("name"),
+                location=join_places(", ", (loc.get("city"), loc.get("region"),
+                                            loc.get("country"))),
+                posted=(p.get("releasedDate") or "")[:10],
+                url=(f"https://jobs.smartrecruiters.com/{company_id}/{jid}"
+                     if not is_blank(jid) else ""),
+                company=company,
+            ))
         if total is None:
-            total = data.get("totalFound", 0)
+            total = declared_total(data.get("totalFound"), received, limit)
         offset += limit
-        if not postings or offset >= total:
+        if not received or offset >= total:
             break
         polite_sleep(0.3)
     return jobs
