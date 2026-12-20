@@ -3246,16 +3246,268 @@ class TestADPShortfall(unittest.TestCase):
         self.assertEqual(len(result.jobs), 19)
         self.assertEqual(result.shortfall, jobwatch.Shortfall(read=21, total=23, unreadable=2))
 
-    def test_unreadable_rows_on_a_full_read_are_not_a_shortfall(self):
-        """Unreadable rows count as received, so every declared row arriving is a full read."""
+    def test_unreadable_rows_on_a_full_read_are_reported_but_not_short(self):
+        """Unreadable rows count as received, so every declared row arriving is a full
+        read, but the 2 lost jobs are still reported."""
         rows = [self._req(i) for i in range(19)] + ["not a posting", None]
         result = self._fetch({1: rows[:20], 21: rows[20:]}, total=21)
-        self.assertEqual((len(result.jobs), result.error, result.shortfall), (19, None, None))
+        self.assertEqual((len(result.jobs), result.error), (19, None))
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=21, total=21, unreadable=2))
+        self.assertFalse(result.shortfall.short)
 
     def test_declared_postings_all_unreadable_fails(self):
         result = self._fetch({1: ["not a posting", 7]}, total=2)
         self.assertEqual(result.jobs, [])
         self.assertEqual(result.error, "declares 2 postings but returned none")
+
+
+class PagedShortfallCases:
+    """The shortfall cases every paged JSON adapter shares (#109), run through
+    make_fetcher's fetch_board. A subclass says how its site pages: `BOARD`, `PAGE`
+    (rows per page), `row(n)`, `index(url, **kw)` (the 0-based page a request asks
+    for), `payload(rows, total)` (a page's response; a total of None leaves it out)
+    and `routes(page)` (the rules, given the page handler).
+
+    `pages` maps a page index to (rows, total), or to an HTTP status for a page that
+    errors. A page not listed is empty and declares 0, as SmartRecruiters, UKG and
+    Oracle do past the end."""
+
+    def _fetch(self, pages):
+        def page(url, **kw):
+            got = pages.get(self.index(url, **kw), ([], 0))
+            if isinstance(got, int):
+                return jresp(status=got)
+            return jresp(payload=self.payload(*got))
+        return faults.fetch_offline(self.BOARD, self.routes(page))
+
+    def rows(self, start, stop):
+        return [self.row(n) for n in range(start, stop)]
+
+    def test_empty_later_pages_keep_the_jobs_and_report_the_gap(self):
+        P = self.PAGE
+        for past_end in (0, P + 5):  # Dayforce keeps declaring the real total
+            with self.subTest(past_end=past_end):
+                result = self._fetch({0: (self.rows(0, P), P + 5), 1: ([], past_end)})
+                self.assertIsNone(result.error)
+                self.assertEqual(len(result.jobs), P)
+                self.assertEqual(result.shortfall, jobwatch.Shortfall(read=P, total=P + 5))
+
+    def test_full_read_reports_nothing(self):
+        P = self.PAGE
+        result = self._fetch({0: (self.rows(0, P), P + 1), 1: (self.rows(P, P + 1), P + 1)})
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (P + 1, None, None))
+
+    def test_a_posting_read_twice_counts_once(self):
+        """A posting added mid-read pushes the last row of page 0 onto page 1."""
+        P = self.PAGE
+        result = self._fetch({0: (self.rows(0, P), P + 4), 1: ([self.row(P - 1)], P + 4)})
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=P, total=P + 4))
+
+    def test_a_total_that_changes_is_compared_at_its_latest(self):
+        P = self.PAGE
+        grew = self._fetch({0: (self.rows(0, P), P + 1), 1: (self.rows(P, P + 1), P + 6)})
+        self.assertEqual(grew.shortfall, jobwatch.Shortfall(read=P + 1, total=P + 6))
+        shrank = self._fetch({0: (self.rows(0, P), P + 9), 1: (self.rows(P, P + 1), P + 1)})
+        self.assertEqual((len(shrank.jobs), shrank.shortfall), (P + 1, None))
+
+    def test_declared_postings_but_none_returned_fails(self):
+        result = self._fetch({0: ([], 12)})
+        self.assertEqual(result.jobs, [])
+        self.assertEqual(result.error, "declares 12 postings but returned none")
+
+    def test_empty_board_without_a_total_is_a_quiet_success(self):
+        result = self._fetch({0: ([], None)})
+        self.assertEqual((result.jobs, result.error, result.shortfall), ([], None, None))
+
+    def test_a_page_request_that_errors_fails(self):
+        P = self.PAGE
+        result = self._fetch({0: (self.rows(0, P), P + 1), 1: 500})
+        self.assertEqual((result.jobs, result.error), ([], "HTTP 500"))
+
+    def test_unreadable_rows_count_as_received_and_are_reported_apart(self):
+        """Of P + 1 rows received, 2 can't be read: a gap of 2 against P + 3, or none
+        against P + 1, and the 2 unreadable rows are reported either way."""
+        P = self.PAGE
+        first = self.rows(0, P - 2) + ["not a posting", None]
+        for total in (P + 3, P + 1):
+            with self.subTest(total=total):
+                result = self._fetch({0: (first, total), 1: (self.rows(P, P + 1), total)})
+                self.assertIsNone(result.error)
+                self.assertEqual(len(result.jobs), P - 1)
+                self.assertEqual(result.shortfall,
+                                 jobwatch.Shortfall(read=P + 1, total=total, unreadable=2))
+
+
+class TestSmartRecruitersShortfall(PagedShortfallCases, unittest.TestCase):
+    BOARD = {"name": "Acme", "type": "smartrecruiters",
+             "url": "https://careers.smartrecruiters.com/Acme"}
+    PAGE = 100
+
+    @staticmethod
+    def row(n):
+        return {"id": f"p{n}", "name": f"Job {n}"}
+
+    @staticmethod
+    def index(url, params, **kw):
+        return params["offset"] // 100
+
+    @staticmethod
+    def payload(rows, total):
+        return {"content": rows, **({} if total is None else {"totalFound": total})}
+
+    @staticmethod
+    def routes(page):
+        return [("GET", "api.smartrecruiters.com/v1/companies/Acme/postings", page)]
+
+
+class TestUKGShortfall(PagedShortfallCases, unittest.TestCase):
+    BOARD = {"name": "Acme", "type": "ukg",
+             "url": "https://recruiting.ultipro.ca/ACME1000/JobBoard/abc-guid/"}
+    PAGE = 100
+
+    @staticmethod
+    def row(n):
+        return {"Id": f"guid-{n}", "Title": f"Job {n}"}
+
+    @staticmethod
+    def index(url, json, **kw):
+        return json["opportunitySearch"]["Skip"] // 100
+
+    @staticmethod
+    def payload(rows, total):
+        return {"opportunities": rows, **({} if total is None else {"totalCount": total})}
+
+    @staticmethod
+    def routes(page):
+        return [("POST", "JobBoardView/LoadSearchResults", page)]
+
+
+class TestOracleShortfall(PagedShortfallCases, unittest.TestCase):
+    """Oracle reads page 0 first, then fans the pages its total calls for across its
+    pool; the latest total is the one on the last page that had postings."""
+    BOARD = {"name": "Acme", "type": "oracle",
+             "url": "https://acme.fa.ca2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1"}
+    PAGE = 200
+
+    @staticmethod
+    def row(n):
+        return {"Id": f"{n}", "Title": f"Job {n}"}
+
+    @staticmethod
+    def index(url, params, **kw):
+        return int(params["finder"].rsplit("offset=", 1)[1]) // 200
+
+    @staticmethod
+    def payload(rows, total):
+        return {"items": [{"requisitionList": rows,
+                           **({} if total is None else {"TotalJobsCount": total})}]}
+
+    @staticmethod
+    def routes(page):
+        return [("GET", "acme.fa.ca2.oraclecloud.com/hcmRestApi", page)]
+
+
+class TestDayforceShortfall(PagedShortfallCases, unittest.TestCase):
+    BOARD = {"name": "Acme", "type": "dayforce",
+             "url": "https://jobs.dayforcehcm.com/en-CA/acme/CANDIDATEPORTAL"}
+    PAGE = 25
+
+    @staticmethod
+    def row(n):
+        return {"jobPostingId": n, "jobTitle": f"Job {n}"}
+
+    @staticmethod
+    def index(url, json, **kw):
+        """Dayforce pages on by rows received, so a start off a page boundary (after a
+        short page) asks for rows no page holds."""
+        return json["paginationStart"] / 25
+
+    @staticmethod
+    def payload(rows, total):
+        return {"jobPostings": rows, **({} if total is None else {"maxCount": total})}
+
+    @staticmethod
+    def routes(page):
+        return [("GET", "/api/auth/csrf", jresp(payload={"csrfToken": "t"})),
+                ("POST", "/api/geo/acme/jobposting/search", page),
+                ("GET", "jobs.dayforcehcm.com", jresp(text="<html>landing</html>"))]
+
+
+class TestRippleMatchShortfall(unittest.TestCase):
+    """RippleMatch pages until `has_next` is false, up to PAGE_CAP pages. Its live API
+    no longer declares `total_items` (2026-12-19), so the page limit may be the only
+    sign a board is short; a declared total is still compared when one comes."""
+
+    BOARD = {"name": "Acme", "type": "ripplematch", "company": "Acme Corp",
+             "url": "https://app.ripplematch.com/v2/public/company/acme"}
+
+    @staticmethod
+    def _row(n, company="Acme Corp"):
+        return {"id": f"rm{n}", "companyName": company, "roleName": f"Job {n}"}
+
+    def _fetch(self, pages):
+        """`pages`: {1-based page: (rows, has_next, total_items or None)}, or an HTTP
+        status for a page that errors. A page not listed is empty, with no next."""
+        def page(url, params, **kw):
+            got = pages.get(params["page"], ([], False, None))
+            if isinstance(got, int):
+                return jresp(status=got)
+            rows, has_next, total = got
+            pag = {"page": params["page"], "page_size": 3, "has_next": has_next,
+                   **({} if total is None else {"total_items": total})}
+            return jresp(payload={"jobs": rows, "pagination": pag})
+        return faults.fetch_offline(
+            self.BOARD, [("GET", "app.ripplematch.com/api/public/jobs/unified", page)])
+
+    def rows(self, start, stop):
+        return [self._row(n) for n in range(start, stop)]
+
+    def test_full_read_without_a_total_reports_nothing(self):
+        result = self._fetch({1: (self.rows(0, 3), True, None), 2: (self.rows(3, 4), False, None)})
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (4, None, None))
+
+    def test_page_limit_with_pages_remaining_is_reported(self):
+        pages = {p: (self.rows(3 * p, 3 * p + 3), True, None) for p in (1, 2, 3)}
+        with mock.patch.object(ripplematch, "PAGE_CAP", 2):
+            result = self._fetch(pages)
+        self.assertEqual(len(result.jobs), 6)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=6, limit=True))
+
+    def test_page_limit_on_the_last_page_is_not_a_gap(self):
+        pages = {1: (self.rows(0, 3), True, None), 2: (self.rows(3, 6), False, None)}
+        with mock.patch.object(ripplematch, "PAGE_CAP", 2):
+            result = self._fetch(pages)
+        self.assertEqual((len(result.jobs), result.shortfall), (6, None))
+
+    def test_postings_of_other_companies_count_as_received(self):
+        """The name search leaks other companies; dropping them is no gap."""
+        others = [self._row(8, "Zed Inc"), self._row(9, "Other Co")]
+        mixed = self._fetch({1: (others + self.rows(0, 1), False, 3)})
+        self.assertEqual((len(mixed.jobs), mixed.error, mixed.shortfall), (1, None, None))
+        only = self._fetch({1: (others, False, 2)})
+        self.assertEqual((only.jobs, only.error, only.shortfall), ([], None, None))
+
+    def test_a_declared_total_with_empty_later_pages_is_a_gap(self):
+        result = self._fetch({1: (self.rows(0, 3), True, 5), 2: ([], False, 0)})
+        self.assertEqual(len(result.jobs), 3)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=3, total=5))
+
+    def test_a_total_that_changes_is_compared_at_its_latest(self):
+        result = self._fetch({1: (self.rows(0, 3), True, 4), 2: (self.rows(3, 4), False, 6)})
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=4, total=6))
+
+    def test_unreadable_rows_are_reported(self):
+        result = self._fetch({1: (self.rows(0, 2) + ["not a posting", None], False, 4)})
+        self.assertEqual(len(result.jobs), 2)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=4, total=4, unreadable=2))
+
+    def test_declared_postings_but_none_returned_fails(self):
+        result = self._fetch({1: ([], False, 4)})
+        self.assertEqual(result.error, "declares 4 postings but returned none")
+
+    def test_a_page_request_that_errors_fails(self):
+        result = self._fetch({1: (self.rows(0, 3), True, None), 2: 500})
+        self.assertEqual((result.jobs, result.error), ([], "HTTP 500"))
 
 
 class TestTaleoEnterprise(AdapterTestCase):

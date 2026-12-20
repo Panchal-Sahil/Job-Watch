@@ -26,11 +26,13 @@ its own:
     job id, and before the adapter filters any out), the latest total the site declared
     (or None), whether that total is an estimate, rows received but unreadable (they
     count as received too), and whether a fixed page limit stopped the read with pages
-    left. Keep returning the jobs: a short board is reported, not failed. The board
-    fetch function decides what is short, and fails a board that declares postings but
-    returns none. Still raise for a page request that errors, a page that isn't a job
-    listing, or a missing total the adapter needs. Calling an adapter directly, without
-    the board fetch function, still works: the report then goes nowhere.
+    left. `common.distinct_postings` counts the postings and `common.latest_total`
+    keeps the latest total (a page past the end can declare 0). Keep returning the
+    jobs: a short board is reported, not failed. The board fetch function decides what
+    is short, and fails a board that declares postings but returns none. Still raise
+    for a page request that errors, a page that isn't a job listing, or a missing total
+    the adapter needs. Calling an adapter directly, without the board fetch function,
+    still works: the report then goes nowhere.
   - Join the parts of a location with `join_places`.
   - Give `make_job` the id prefix and the site's own id separately, and None for a
     posting that has no id. Set locations from the listing first; any lookup

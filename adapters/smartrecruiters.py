@@ -1,10 +1,15 @@
-"""SmartRecruiters ATS adapter."""
+"""SmartRecruiters ATS adapter.
+
+The read is reported (common.report_read) against the latest `totalFound` from a page
+with postings: a page past the end declares 0. Postings are counted by their `id`; a
+row that isn't a posting object counts as received but unreadable.
+"""
 
 import re
 from urllib.parse import urlparse
 
 from adapters.common import (BROWSER_UA, HTTP, TIMEOUT, _slug_from_url, declared_total,
-                             polite_sleep)
+                             distinct_postings, latest_total, polite_sleep, report_read)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 # Vanity pages embed the real company id in widget config or SR links.
@@ -51,16 +56,16 @@ def fetch_smartrecruiters(board):
         raise ValueError(f"Could not find SmartRecruiters company in: {board['url']}")
 
     company = board.get("name", company_id)
-    jobs = []
-    offset, limit, total = 0, 100, None
+    jobs, rows, unreadable = [], [], 0
+    offset, page_size, declared = 0, 100, None
     while True:
         api = f"https://api.smartrecruiters.com/v1/companies/{company_id}/postings"
         r = HTTP.get(api, headers={"User-Agent": BROWSER_UA},
-                         params={"limit": limit, "offset": offset}, timeout=TIMEOUT)
+                         params={"limit": page_size, "offset": offset}, timeout=TIMEOUT)
         r.raise_for_status()
         data = r.json()
         received = len(data["content"])
-        postings = drop_nulls(data)["content"]
+        postings = [p for p in drop_nulls(data)["content"] if isinstance(p, dict)]
 
         # Stale pinned id returns 200 + 0 jobs; re-resolve once before believing.
         if not received and offset == 0 and not on_ats and not tried_resolve:
@@ -71,6 +76,8 @@ def fetch_smartrecruiters(board):
                 company = board.get("name", company_id)
                 continue
 
+        unreadable += received - len(postings)
+        rows += postings
         for p in postings:
             loc = p.get("location") or {}
             jid = p.get("id")
@@ -84,12 +91,15 @@ def fetch_smartrecruiters(board):
                      if not is_blank(jid) else ""),
                 company=company,
             ))
-        if total is None:
-            total = declared_total(data.get("totalFound"), received, limit)
-        offset += limit
+        declared = latest_total(declared, data.get("totalFound"), received)
+        total = declared_total(declared, received, page_size)
+        offset += page_size
         if not received or offset >= total:
             break
         polite_sleep(0.3)
+
+    report_read(board, read=distinct_postings(rows, "id") + unreadable, total=declared,
+                unreadable=unreadable)
     return jobs
 
 

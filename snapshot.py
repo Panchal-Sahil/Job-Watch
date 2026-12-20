@@ -56,7 +56,8 @@ def _unique(boards):
 def take_snapshot(boards, fetch, *, workers, on_board=None):
     """Fetch `boards` with jobwatch's scheduling and concurrency, and return
     {"boards": {key: {"type", "url", "error", "short", "jobs": {job id: location}}}}.
-    `short` is the board's Shortfall as a dict, or None when it was read in full.
+    `short` is the board's Shortfall as a dict, or None when it was read in full
+    (every posting received and readable).
 
     `fetch` is make_fetcher's fetch_board; a board's error is recorded, not raised.
     `on_board` is passed through to jobwatch.fetch_boards(), with the key as the name.
@@ -157,10 +158,10 @@ def _ids(ids, examples):
 
 
 def _short_mark(d):
-    """"  (short after: read 20 of 39; before: unknown)", or "" when neither side was
-    short. An unknown side is named only next to a short one."""
+    """"  (incomplete after: read 20 of 39; before: unknown)", or "" when neither side
+    came back incomplete. An unknown side is named only next to an incomplete one."""
     sides = (("before", d.short_before), ("after", d.short_after))
-    marks = [f"short {side}: {jobwatch.gap_text(s)}" for side, s in sides
+    marks = [f"incomplete {side}: {jobwatch.gap_text(s)}" for side, s in sides
              if isinstance(s, jobwatch.Shortfall)]
     if not marks:
         return ""
@@ -263,7 +264,7 @@ def main(argv=None, config_path=CONFIG_PATH):
     if failed:
         notes.append(f"{failed} board(s) failed to fetch")
     if short:
-        notes.append(f"{short} board(s) came back short")
+        notes.append(f"{short} board(s) came back incomplete")
     print(f"Saved to {out}" + (f"  ({', '.join(notes)})" if notes else ""))
 
 

@@ -9,6 +9,15 @@ before the first API call. A board can pin that backend as `"host"`; probe does
 this, and it saves the extra page fetch. When an *.oraclecloud.com host (pinned or
 from the URL) answers HTML instead of JSON (a stale pod), the adapter reads the
 backend from the board URL's page once and retries.
+
+Page 0 settles the host and the total; the pages that total calls for are then
+fetched at once across a shared pool. The read is reported (common.report_read)
+against the latest `TotalJobsCount`: the one on the last page, in offset order, that
+had postings (a page past the end declares 0). A total that grows mid-read fetches no
+extra pages; the board is reported short instead. Postings are counted by their
+`Id`; a row that isn't a posting object counts as received but unreadable. Some
+boards declare a posting or two more than any sort or page size lists (DTCC 398,
+listing 397; seen 2026-12-20): jobwatch.IGNORED_GAP keeps that from printing.
 """
 
 import re
@@ -16,7 +25,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
-from adapters.common import BROWSER_UA, HTTP, declared_total, polite_sleep, TIMEOUT
+from adapters.common import (BROWSER_UA, HTTP, TIMEOUT, declared_total, distinct_postings,
+                             latest_total, polite_sleep, report_read)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 # Vanity domains proxy the UI but not /hcmRestApi; the real API host is on
@@ -70,10 +80,18 @@ def _search_result(data):
     return (data.get("items") or [{}])[0] or {}
 
 
+def _read_page(data):
+    """A page of decoded JSON as (rows it had as sent, its readable postings, its total)."""
+    result = _search_result(data)
+    received = len(result["requisitionList"])
+    postings = [p for p in drop_nulls(result)["requisitionList"] if isinstance(p, dict)]
+    return received, postings, result.get("TotalJobsCount")
+
+
 def _fetch_page(host, site, offset):
     """One later page from the pool — host is already settled by page 0."""
     polite_sleep(0.3)
-    return drop_nulls(_search_result(_get_page(host, site, offset).json()))["requisitionList"]
+    return _read_page(_get_page(host, site, offset).json())
 
 
 def _parse_reqs(reqs, board, host, site, company):
@@ -128,17 +146,23 @@ def fetch_oracle(board):
             if not real or real == host:
                 raise
             host = real
-    result = _search_result(data)
-    received = len(result["requisitionList"])
-    pages = [drop_nulls(result)["requisitionList"]]
-    total = declared_total(result.get("TotalJobsCount"), received, _PAGE_LIMIT)
+    pages = [_read_page(data)]  # (rows as sent, readable postings, total) per page
+    first_received, _, first_total = pages[0]
+    total = declared_total(first_total, first_received, _PAGE_LIMIT)
 
     # Total is known — fan remaining pages out in parallel, kept in offset order.
-    if received:
+    if first_received:
         pages.extend(_pool().map(lambda off: _fetch_page(host, site, off),
                                  range(_PAGE_LIMIT, total, _PAGE_LIMIT)))
 
-    return [job for reqs in pages for job in _parse_reqs(reqs, board, host, site, company)]
+    rows, unreadable, declared = [], 0, None
+    for received, postings, value in pages:
+        declared = latest_total(declared, value, received)
+        rows += postings
+        unreadable += received - len(postings)
+    report_read(board, read=distinct_postings(rows, "Id") + unreadable, total=declared,
+                unreadable=unreadable)
+    return _parse_reqs(rows, board, host, site, company)
 
 
 def probe_entry(url, page_html, slug, on_ats):

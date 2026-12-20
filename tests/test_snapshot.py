@@ -178,7 +178,7 @@ def short(read, total, **kw):
 
 
 class TestShortSides(unittest.TestCase):
-    """A snapshot says whether each board came back short; a file from before that
+    """A snapshot says whether each board came back incomplete; a file from before that
     field existed reads as "unknown"."""
 
     def _boards(self, before_short, after_short):
@@ -193,14 +193,20 @@ class TestShortSides(unittest.TestCase):
         self.assertEqual(d.short_before, jobwatch.Shortfall(read=1, total=3))
         self.assertIsNone(d.short_after)
         self.assertEqual(snapshot.diff_lines([d])[0],
-                         "Acme: unchanged, 1 jobs, blank 0/1  (short before: read 1 of 3)")
+                         "Acme: unchanged, 1 jobs, blank 0/1  (incomplete before: read 1 of 3)")
 
     def test_older_file_reads_as_unknown(self):
         [d] = snapshot.diff_snapshots(*self._boards("absent", short(1, 3, estimate=True)))
         self.assertEqual(d.short_before, "unknown")
         self.assertEqual(snapshot.diff_lines([d])[0],
                          "Acme: unchanged, 1 jobs, blank 0/1  "
-                         "(short after: read 1 of about 3; before: unknown)")
+                         "(incomplete after: read 1 of about 3; before: unknown)")
+
+    def test_unreadable_rows_on_a_full_read_are_marked_without_a_gap(self):
+        [d] = snapshot.diff_snapshots(*self._boards(None, short(2, 2, unreadable=1)))
+        self.assertEqual(snapshot.diff_lines([d])[0],
+                         "Acme: unchanged, 1 jobs, blank 0/1  "
+                         "(incomplete after: all 2 received, 1 couldn't be read)")
 
     def test_nothing_is_marked_when_neither_side_was_short(self):
         for before in ("absent", None):
@@ -214,7 +220,7 @@ class TestShortSides(unittest.TestCase):
         after["boards"]["Acme"]["jobs"] = {"2": "Ottawa"}
         lines = snapshot.diff_lines(snapshot.diff_snapshots(before, after))
         self.assertEqual(lines[0], "Acme: 1 -> 1 jobs, blank 0/1 -> 0/1  "
-                                   "(short after: read 1 of 2)")
+                                   "(incomplete after: read 1 of 2)")
 
 
 class TestDiffLines(unittest.TestCase):
