@@ -114,9 +114,15 @@ def lost_postings(sample, value=None):
     return lost
 
 
+def type_of(name):
+    """The adapter type a SAMPLES key is for: "icims careers-home" is one for icims."""
+    return name.split()[0]
+
+
 def unaccounted(adapters, samples, not_moved):
     """What's wrong with the bookkeeping, as messages: each registered type needs a
     sample or a place on the not-moved list, and only one of the two."""
+    samples = dict.fromkeys(map(type_of, samples))
     problems = [f"{t}: registered with no sample in SAMPLES"
                 for t in adapters if t not in samples and t not in not_moved]
     problems += [f"{t}: has a sample, so take it off NOT_MOVED"
@@ -553,18 +559,116 @@ def _ripplematch():
         rows=("jobs",), serve=_serving("GET", "app.ripplematch.com/api/public/jobs/unified"))
 
 
+def _phenom():
+    def serve(payload):
+        def page(url, json, **kw):
+            rs = payload["refineSearch"]
+            return fakehttp.jresp(payload={"refineSearch": {
+                **rs, "data": _one_page(rs["data"], "jobs", json["from"], 100)}})
+        landing = f'<script>var phApp = {json.dumps(payload["phApp"])};</script>'
+        return [("GET", "careers.acme.com/ca/en/search-results", fakehttp.jresp(text=landing)),
+                ("POST", "careers.acme.com/widgets", page)]
+
+    def posting(n, title, place):
+        return {"jobId": f"J{n}", "jobSeqNo": f"ACMEJ{n}", "title": title,
+                "multi_location": [place, "Remote, Canada"], "cityStateCountry": place,
+                "cityState": place, "location": place, "postedDate": "2026-12-01T00:00:00.000Z",
+                "dateCreated": "2026-12-01T00:00:00.000Z",
+                "applyUrl": f"https://careers.acme.com/job/J{n}/apply"}
+
+    return Sample(
+        board={"name": "Acme", "type": "phenom",
+               "url": "https://careers.acme.com/ca/en/search-results"},
+        payload={"phApp": {"widgetApiEndpoint": "https://careers.acme.com/widgets",
+                           "baseUrl": "https://careers.acme.com/ca/en/", "locale": "en_ca",
+                           "country": "ca", "pageId": "page1"},
+                 "refineSearch": {"totalHits": 2, "data": {"jobs": [
+                     posting(1, "Dev Intern", "Toronto, Ontario"),
+                     posting(2, "QA Intern", "Ottawa, Ontario")]}}},
+        rows=("refineSearch", "data", "jobs"), serve=serve)
+
+
+def _eightfold():
+    def serve(payload):
+        def page(url, params, **kw):
+            return fakehttp.jresp(payload={"data": _one_page(
+                payload["data"], "positions", params["start"], 10)})
+        landing = '<meta name="_csrf" content="tok"><script>{"domain":"acme.com"}</script>'
+        return [("GET", "careers.acme.com/api/pcsx/search", page),
+                ("GET", "careers.acme.com/careers", fakehttp.jresp(text=landing))]
+
+    def position(n, title, place):
+        return {"id": n, "name": title, "locations": [place, "Remote"],
+                "standardizedLocations": [f"{place}, CA"], "postedTs": 1764547200,
+                "creationTs": 1764547200, "positionUrl": f"/careers/job/{n}"}
+
+    return Sample(
+        board={"name": "Acme", "type": "eightfold", "url": "https://careers.acme.com/careers"},
+        payload={"data": {"count": 2, "positions": [position(1, "Dev Intern", "Toronto, ON"),
+                                                    position(2, "QA Intern", "Ottawa, ON")]}},
+        rows=("data", "positions"), serve=serve)
+
+
+def icims_rules(rows):
+    """Serve `rows` as a classic iCIMS portal's cards. The job pages name no location."""
+    return [("GET", "careers-acme.icims.com/jobs/search", fakehttp.jresp(text="".join(
+                '<li class="iCIMS_JobCardItem">'
+                f'<a href="https://careers-acme.icims.com/jobs/{r["id"]}/role/job?in_iframe=1">'
+                f'<h3>{r["title"]}</h3></a>'
+                f'<span class="field-label">Job Locations</span> <span >{r["location"]}</span>'
+                f'<span>Posted Date</span> <span title="{r["posted"]}">2 days ago</span></li>'
+                for r in rows))),
+            ("GET", "careers-acme.icims.com/jobs/", fakehttp.jresp(text=""))]
+
+
+def _icims():
+    return Sample(
+        board={"name": "Acme", "type": "icims",
+               "url": "https://careers-acme.icims.com/jobs/search"},
+        payload=[{"id": "1001", "title": "Dev Intern", "location": "Toronto, ON",
+                  "posted": "12/1/2026 2:33 PM"},
+                 {"id": "1002", "title": "QA Intern", "location": "Ottawa, ON",
+                  "posted": "12/2/2026 2:33 PM"}],
+        rows=(), serve=icims_rules, empty="")
+
+
+def _icims_careers_home():
+    def serve(payload):
+        def page(url, params, **kw):
+            return fakehttp.jresp(payload=_one_page(
+                payload, "jobs", (params["page"] - 1) * 100, 100))
+        return [("GET", "careers.acme.com/api/jobs", page)]
+
+    def row(n, title, place):
+        return {"data": {"req_id": f"R{n}", "slug": f"{n}", "title": title,
+                         "full_location": place, "location_name": place,
+                         "posted_date": "2026-12-01T09:00:00+0000"}}
+
+    return Sample(
+        board={"name": "Acme", "type": "icims", "url": "https://careers.acme.com/"},
+        payload={"totalCount": 2, "jobs": [row(1, "Dev Intern", "Toronto, ON"),
+                                           row(2, "QA Intern", "Ottawa, ON")]},
+        rows=("jobs",), serve=serve)
+
+
+# One per adapter type. A type that reads more than one product has one for each, under
+# the type and the product's name.
 SAMPLES = {
     "adp": _adp(),
     "ashby": _ashby(),
     "avature": _avature(),
     "bamboohr": _bamboohr(),
     "dayforce": _dayforce(),
+    "eightfold": _eightfold(),
     "gem": _gem(),
     "greenhouse": _greenhouse(),
+    "icims": _icims(),
+    "icims careers-home": _icims_careers_home(),
     "jazzhr": _jazzhr(),
     "jobvite": _jobvite(),
     "lever": _lever(),
     "oracle": _oracle(),
+    "phenom": _phenom(),
     "pinpoint": _pinpoint(),
     "radancy": _radancy(),
     "recruitee": _recruitee(),
@@ -581,7 +685,6 @@ SAMPLES = {
 # Types not on adapters/record.py yet. Moving one means deleting its line here and
 # giving it a sample above; a new adapter starts with a sample and never goes here.
 NOT_MOVED = {
-    "eightfold", "icims", "phenom",                                           # #104
     "successfactors", "taleo",                                                # #105
     "workday",                                                                # #106
 }

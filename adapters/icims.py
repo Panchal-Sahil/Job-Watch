@@ -15,8 +15,9 @@ import re
 from datetime import datetime
 from urllib.parse import parse_qsl, urlparse
 
-from adapters.common import (BROWSER_UA, new_session, fill_blank_locations,
-                             TIMEOUT, name_from_slug)
+from adapters.common import (BROWSER_UA, declared_total, fill_blank_locations,
+                             name_from_slug, new_session, TIMEOUT)
+from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 _HOME_PAGE_SIZE = 100  # sent as `limit`; server default is 10
 
@@ -50,7 +51,7 @@ def _clean(text):
 def _location(fragment):
     m = _LOC.search(fragment)
     header = _clean(m.group(1)) if m else ""
-    return header or ", ".join(v for v in map(_clean, _MARKER_LOC.findall(fragment)) if v)
+    return header or join_places(", ", map(_clean, _MARKER_LOC.findall(fragment)))
 
 
 def _ld_location(page_html):
@@ -59,16 +60,14 @@ def _ld_location(page_html):
     places = []
     for blob in _LD_JSON.findall(page_html):
         try:
-            data = json.loads(blob)
+            data = drop_nulls(json.loads(blob))
         except ValueError:
             continue
         for node in _ld_nodes(data):
             locs = node.get("jobLocation")
             for place in locs if isinstance(locs, list) else [locs] if locs else []:
-                text = _ld_place_text(place)
-                if text:
-                    places.append(text)
-    return "; ".join(places)
+                places.append(_ld_place_text(place))
+    return join_places("; ", places)
 
 
 def _ld_nodes(data):
@@ -91,7 +90,7 @@ def _ld_place_text(place):
         return ""
     parts = [_ld_text(addr.get(k))
              for k in ("addressLocality", "addressRegion", "addressCountry")]
-    return ", ".join(p for p in parts if p and p != "UNAVAILABLE")
+    return join_places(", ", (p for p in parts if p != "UNAVAILABLE"))
 
 
 def _ld_text(value):
@@ -121,25 +120,20 @@ def _norm_date(raw):
         return raw
 
 
-def _parse_cards(page_html, namespace, company):
-    jobs = []
+def _parse_cards(board, page_html, namespace, company):
+    """(job, whether the card links to a job page) for each card. The id is in that link."""
     for card in _CARD.findall(page_html):
         href = _HREF.search(card)
-        if not href:
-            continue
-        jid = href.group(2)
-        url = href.group(1).split("?")[0].removesuffix("/login")
         title = _TITLE.search(card)
         posted = _POSTED.search(card)
-        jobs.append({
-            "id": f"icims:{namespace}:{jid}",
-            "title": _clean(title.group(1)) if title else "",
-            "location": _location(card),
-            "posted": _norm_date(posted.group(1)) if posted else "",
-            "url": url,
-            "company": company,
-        })
-    return jobs
+        yield make_job(
+            board, f"icims:{namespace}", href.group(2) if href else None,
+            title=_clean(title.group(1)) if title else "",
+            location=_location(card),
+            posted=_norm_date(posted.group(1)) if posted else "",
+            url=href.group(1).split("?")[0].removesuffix("/login") if href else "",
+            company=company,
+        ), bool(href)
 
 
 def _fetch_careers_home(board):
@@ -157,7 +151,7 @@ def _fetch_careers_home(board):
 
     by_id = {}
     for term in terms:
-        page = 1
+        page, total = 1, None
         while True:
             params = {"page": page, "limit": _HOME_PAGE_SIZE}
             if term:
@@ -165,21 +159,22 @@ def _fetch_careers_home(board):
             r = sess.get(api, params=params, timeout=TIMEOUT)
             r.raise_for_status()
             data = r.json()
-            rows = data.get("jobs", [])
-            for row in rows:
-                jd = row.get("data", {})
+            received = len(data["jobs"])
+            for row in drop_nulls(data)["jobs"]:
+                jd = row.get("data") or {}
                 jid = jd.get("req_id") or jd.get("slug")
-                job_url = f"https://{host}/jobs/{jid}"
-                by_id[jid] = {
-                    "id": f"icims:{namespace}:{jid}",
-                    "title": (jd.get("title") or "").strip(),
-                    "location": (jd.get("full_location") or jd.get("location_name") or "").strip(),
-                    "posted": (jd.get("posted_date") or "")[:10],
-                    "url": job_url,
-                    "company": company,
-                }
-            total = data.get("totalCount") or 0
-            if len(rows) < _HOME_PAGE_SIZE or page * _HOME_PAGE_SIZE >= total or page > 200:
+                job = make_job(
+                    board, f"icims:{namespace}", jid,
+                    title=jd.get("title"),
+                    location=jd.get("full_location") or jd.get("location_name"),
+                    posted=(jd.get("posted_date") or "")[:10],
+                    url=f"https://{host}/jobs/{jid}" if not is_blank(jid) else "",
+                    company=company,
+                )
+                # Postings with no id would all share one key, so they merge on the job's.
+                by_id[job["id"] if is_blank(jid) else jid] = job
+            total = declared_total(data.get("totalCount") or total, received, _HOME_PAGE_SIZE)
+            if received < _HOME_PAGE_SIZE or page * _HOME_PAGE_SIZE >= total or page > 200:
                 break
             page += 1
     return list(by_id.values())
@@ -206,16 +201,17 @@ def fetch_icims(board):
     m = _PAGES.search(first.text)
     pages = int(m.group(1)) if m else 1
 
-    jobs = _parse_cards(first.text, namespace, company)
+    cards = list(_parse_cards(board, first.text, namespace, company))
     for pr in range(1, pages):
         r = sess.get(search, params={**base_params, "pr": pr}, timeout=TIMEOUT)
         r.raise_for_status()
-        jobs.extend(_parse_cards(r.text, namespace, company))
+        cards.extend(_parse_cards(board, r.text, namespace, company))
 
     # Some tenants leave the location off the card entirely; only the job page has
-    # it.
-    fill_blank_locations(board, jobs, lambda job: _job_page_location(sess, job["url"]))
-    return jobs
+    # it. A posting without one links to the board, where the location is another job's.
+    with_page = [job for job, has_page in cards if has_page]
+    fill_blank_locations(board, with_page, lambda job: _job_page_location(sess, job["url"]))
+    return [job for job, _ in cards]
 
 
 def probe_entry(url, page_html, slug, on_ats):

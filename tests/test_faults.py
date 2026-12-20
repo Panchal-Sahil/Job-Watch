@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from adapters import ADAPTERS
 from tests.fakehttp import jresp
-from tests.faults import NOT_MOVED, SAMPLES, Sample, lost_postings, unaccounted
+from tests.faults import NOT_MOVED, SAMPLES, Sample, lost_postings, type_of, unaccounted
 
 
 class TestEveryAdapter(unittest.TestCase):
@@ -25,7 +25,7 @@ class TestEveryAdapter(unittest.TestCase):
     def test_missing_field_costs_no_other_posting(self):
         for kind, sample in SAMPLES.items():
             with self.subTest(type=kind):
-                self.assertEqual(sample.board["type"], kind)
+                self.assertEqual(sample.board["type"], type_of(kind))
                 self.assertEqual(lost_postings(sample), [])
 
     def test_empty_value_of_another_kind_costs_no_other_posting(self):
