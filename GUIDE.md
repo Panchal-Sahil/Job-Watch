@@ -71,7 +71,7 @@ Fetching 696 boards (up to 32 at a time)...
   4 board(s) came back incomplete:
     ~ Accenture: read 18,947 of about 39,393, stopped at the page limit
     ~ Acme: read 2,000 of an unknown total, stopped at the page limit
-    ~ Ford: read 14 of an unknown total, stopped at page 2 of 3
+    ~ Globex: read 14 of an unknown total, stopped at page 2 of 3
     ~ Zed: all 21 received, 2 couldn't be read
 
   3 new matching job(s):
