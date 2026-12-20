@@ -79,7 +79,7 @@ def fetch_adp(board):
         page = data.get("jobRequisitions") or []
         reqs.extend(page)
         total = (data.get("meta") or {}).get("totalNumber") or 0
-        # A dropped null row leaves this short, so the next page re-reads a row
+        # A dropped empty row leaves this short, so the next page re-reads a row
         # (same id, so it shows once). Assuming full pages could skip one instead.
         skip += len(page)
         if not page or skip > total:

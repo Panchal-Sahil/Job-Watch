@@ -96,6 +96,14 @@ class TestRecords(unittest.TestCase):
         self.assertEqual(drop_nulls(sent_back), {"filters": [{}]})
         self.assertEqual(sent_back, {"filters": [None, {"city": None}]})
 
+    def test_empty_list_entries_are_dropped(self):
+        """Only where a list entry is empty: 0 can be an id, {} is a posting with no
+        fields, and an empty field stays for the adapter to read as blank."""
+        sent = [None, "", [], False, [None, ""], 0, {}, "x", {"a": "", "b": [], "c": False}]
+        kept = drop_nulls(sent)
+        self.assertEqual(kept, [0, {}, "x", {"a": "", "b": [], "c": False}])
+        self.assertIsNot(kept[0], False)  # 0 == False
+
 
 class TestBlankLocationLookup(unittest.TestCase):
     def test_whitespace_only_location_is_looked_up(self):
@@ -221,15 +229,25 @@ class TestADPRecords(unittest.TestCase):
         self.assertEqual(job["id"], "adp:c1:Dev Intern|Toronto, ON, CA")
         self.assertEqual(job["url"], "https://acme.com/careers")
 
-    def test_null_row_does_not_cost_the_board_any_posting(self):
-        """Rows are addressed by position, so a dropped null must not shift the next
+    def test_empty_row_does_not_cost_the_board_any_posting(self):
+        """Rows are addressed by position, so a dropped row must not shift the next
         page past a posting."""
-        reqs = [self._req(f"Job {i}", item=f"i{i}") for i in range(45)]
-        reqs[3] = None
-        result = self._fetch(reqs)
-        self.assertIsNone(result.error)
-        self.assertEqual({j["id"] for j in result.jobs},
-                         {f"adp:c1:i{i}" for i in range(45) if i != 3})
+        for empty in (None, "", [], False):
+            with self.subTest(value=empty):
+                reqs = [self._req(f"Job {i}", item=f"i{i}") for i in range(45)]
+                reqs[3] = empty
+                result = self._fetch(reqs)
+                self.assertIsNone(result.error)
+                self.assertEqual({j["id"] for j in result.jobs},
+                                 {f"adp:c1:i{i}" for i in range(45) if i != 3})
+
+    def test_list_holding_only_an_empty_entry_is_an_empty_list(self):
+        for empty in ("", [], False):
+            with self.subTest(value=empty):
+                req = {**self._req("Dev Intern", item="i1"), "requisitionLocations": [empty],
+                       "customFieldGroup": {"stringFields": [empty]}}
+                [job] = self._fetch([req]).jobs
+                self.assertEqual((job["id"], job["location"]), ("adp:c1:i1", ""))
 
 
 if __name__ == "__main__":

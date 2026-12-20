@@ -8,7 +8,9 @@ That module holds the rules for nulls, blanks and ids, so an adapter doesn't wri
 its own:
 
   - Pass a site's JSON through `drop_nulls` before reading it, including JSON
-    embedded in a page (but not JSON that is sent back to the site).
+    embedded in a page (but not JSON that is sent back to the site). It also drops
+    list entries that are "", [] or false, so a loop over a list of objects needs no
+    guard. The list can be shorter than the site sent it: don't read it by position.
   - Then read a field with `x.get(key) or {}` (or `or []`, `or ""`), not
     `x.get(key, {})`. That default only covers a missing key, and some sites send
     "", [] or false for an object, list or text with nothing in it.
@@ -18,8 +20,8 @@ its own:
     (`common.fill_blank_locations`) comes after the job is built.
 
 Every adapter also supplies one small valid response in tests/faults.py. The shared
-fault test knocks its fields out one at a time, and for JSON also sends each object
-field as "", [] and false, and checks that the board's other postings survive. Types
+fault test knocks its fields out one at a time, and for JSON also sends each field and
+list entry as "", [] and false, and checks that the board's other postings survive. Types
 still to move onto the record module are listed there in NOT_MOVED; a new adapter
 doesn't go on that list.
 

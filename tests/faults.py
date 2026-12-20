@@ -57,11 +57,9 @@ class Sample:
         postings and whatever encloses it stay: losing those is a real failure.
 
         With a `value`, such as the "" or [] some sites send for an empty object, each
-        field of an object gets that instead, and list entries stay."""
+        field and list entry gets that instead."""
         for path in _paths(self.payload):
             if path == self.rows[:len(path)]:
-                continue
-            if value is not None and not isinstance(path[-1], str):
                 continue
             broken = copy.deepcopy(self.payload)
             parent = broken
