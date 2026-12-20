@@ -442,17 +442,21 @@ def _yello():
         rows=("jobs",), serve=yello_rules, empty="")
 
 
-def oracle_rules(payload):
-    """Serve `payload` as Oracle does: the 200 postings from the finder's offset on."""
-    def page(url, params, **kw):
-        offset = int(params["finder"].rsplit("offset=", 1)[1])
-        items = [{**item, "requisitionList": item["requisitionList"][offset:offset + 200]}
-                 if item.get("requisitionList") else item for item in payload["items"]]
-        return fakehttp.jresp(payload={**payload, "items": items})
-    return [("GET", "acme.fa.ca2.oraclecloud.com/hcmRestApi", page)]
+def _one_page(payload, rows, start, size):
+    """`payload` with its `rows` list cut down to the page of `size` that begins at `start`."""
+    if not payload.get(rows):
+        return payload
+    return {**payload, rows: payload[rows][start:start + size]}
 
 
 def _oracle():
+    def serve(payload):
+        def page(url, params, **kw):
+            offset = int(params["finder"].rsplit("offset=", 1)[1])
+            return fakehttp.jresp(payload={**payload, "items": [
+                _one_page(item, "requisitionList", offset, 200) for item in payload["items"]]})
+        return [("GET", "acme.fa.ca2.oraclecloud.com/hcmRestApi", page)]
+
     def req(n, title, place):
         return {"Id": f"{n}", "Title": title, "PostedDate": "2026-12-01",
                 "PrimaryLocation": place,
@@ -464,10 +468,15 @@ def _oracle():
         payload={"items": [{"TotalJobsCount": 2,
                             "requisitionList": [req(1, "Dev Intern", "Toronto, ON"),
                                                 req(2, "QA Intern", "Ottawa, ON")]}]},
-        rows=("items", 0, "requisitionList"), serve=oracle_rules)
+        rows=("items", 0, "requisitionList"), serve=serve)
 
 
 def _smartrecruiters():
+    def serve(payload):
+        def page(url, params, **kw):
+            return fakehttp.jresp(payload=_one_page(payload, "content", params["offset"], 100))
+        return [("GET", "api.smartrecruiters.com/v1/companies/Acme/postings", page)]
+
     def posting(n, title, city):
         return {"id": f"74400{n}", "name": title, "releasedDate": "2026-12-01T09:00:00.000Z",
                 "location": {"city": city, "region": "ON", "country": "ca"}}
@@ -477,11 +486,16 @@ def _smartrecruiters():
                "url": "https://careers.smartrecruiters.com/Acme"},
         payload={"totalFound": 2, "content": [posting(1, "Dev Intern", "Toronto"),
                                               posting(2, "QA Intern", "Ottawa")]},
-        rows=("content",),
-        serve=_serving("GET", "api.smartrecruiters.com/v1/companies/Acme/postings"))
+        rows=("content",), serve=serve)
 
 
 def _ukg():
+    def serve(payload):
+        def page(url, json, **kw):
+            skip = json["opportunitySearch"]["Skip"]
+            return fakehttp.jresp(payload=_one_page(payload, "opportunities", skip, 100))
+        return [("POST", "ACME1000/JobBoard/abc-guid/JobBoardView/LoadSearchResults", page)]
+
     def posting(n, title, city):
         address = {"City": city, "State": {"Code": "ON"}, "Country": {"Code": "CAN"}}
         return {"Id": f"guid-{n}", "Title": title, "PostedDate": "2026-12-01T09:00:00.000Z",
@@ -495,19 +509,19 @@ def _ukg():
                "url": "https://recruiting.ultipro.ca/ACME1000/JobBoard/abc-guid/"},
         payload={"totalCount": 2, "opportunities": [posting(1, "Dev Intern", "Toronto"),
                                                     posting(2, "QA Intern", "Ottawa")]},
-        rows=("opportunities",),
-        serve=_serving("POST", "ACME1000/JobBoard/abc-guid/JobBoardView/LoadSearchResults"))
-
-
-def dayforce_rules(payload):
-    """Serve `payload["search"]` behind Dayforce's landing page and CSRF token."""
-    csrf = {"csrfToken": payload["csrfToken"]}
-    return [("GET", "/api/auth/csrf", fakehttp.jresp(payload=csrf)),
-            ("POST", "/api/geo/acme/jobposting/search", fakehttp.jresp(payload=payload["search"])),
-            ("GET", "jobs.dayforcehcm.com", fakehttp.jresp(text="<html>landing</html>"))]
+        rows=("opportunities",), serve=serve)
 
 
 def _dayforce():
+    def serve(payload):
+        def page(url, json, **kw):
+            return fakehttp.jresp(payload=_one_page(payload["search"], "jobPostings",
+                                                    json["paginationStart"], 25))
+        csrf = {"csrfToken": payload["csrfToken"]}
+        return [("GET", "/api/auth/csrf", fakehttp.jresp(payload=csrf)),
+                ("POST", "/api/geo/acme/jobposting/search", page),
+                ("GET", "jobs.dayforcehcm.com", fakehttp.jresp(text="<html>landing</html>"))]
+
     def posting(n, title, city):
         return {"jobPostingId": n, "jobTitle": title,
                 "postingStartTimestampUTC": "2026-12-01T09:00:00Z",
@@ -523,7 +537,7 @@ def _dayforce():
                  "search": {"offset": 0, "count": 2, "maxCount": 2,
                             "jobPostings": [posting(1, "Dev Intern", "Toronto"),
                                             posting(2, "QA Intern", "Ottawa")]}},
-        rows=("search", "jobPostings"), serve=dayforce_rules)
+        rows=("search", "jobPostings"), serve=serve)
 
 
 def _ripplematch():

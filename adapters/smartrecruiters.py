@@ -58,11 +58,12 @@ def fetch_smartrecruiters(board):
         r = HTTP.get(api, headers={"User-Agent": BROWSER_UA},
                          params={"limit": limit, "offset": offset}, timeout=TIMEOUT)
         r.raise_for_status()
-        data = drop_nulls(r.json())
-        postings = data["content"]
+        data = r.json()
+        received = len(data["content"])
+        postings = drop_nulls(data)["content"]
 
         # Stale pinned id returns 200 + 0 jobs; re-resolve once before believing.
-        if not postings and offset == 0 and not on_ats and not tried_resolve:
+        if not received and offset == 0 and not on_ats and not tried_resolve:
             tried_resolve = True
             real = _resolve_vanity_company(board["url"])
             if real and real != company_id:
@@ -84,9 +85,9 @@ def fetch_smartrecruiters(board):
                 company=company,
             ))
         if total is None:
-            total = declared_total(data.get("totalFound"), postings, limit)
+            total = declared_total(data.get("totalFound"), received, limit)
         offset += limit
-        if not postings or offset >= total:
+        if not received or offset >= total:
             break
         polite_sleep(0.3)
     return jobs

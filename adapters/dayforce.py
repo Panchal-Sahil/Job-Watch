@@ -37,9 +37,9 @@ def fetch_dayforce(board):
 
     sess = new_session()
     sess.headers["User-Agent"] = BROWSER_UA
-    referer = f"https://{host}/{locale}/{namespace}/{job_board_code}"
+    board_page = f"https://{host}/{locale}/{namespace}/{job_board_code}"
 
-    sess.get(referer, timeout=TIMEOUT).raise_for_status()  # prime cookies
+    sess.get(board_page, timeout=TIMEOUT).raise_for_status()  # prime cookies
     csrf = sess.get(f"https://{host}/api/auth/csrf", timeout=TIMEOUT)
     csrf.raise_for_status()
     token = drop_nulls(csrf.json()).get("csrfToken") or ""
@@ -49,7 +49,7 @@ def fetch_dayforce(board):
         "Accept": "application/json",
         "Content-Type": "application/json",
         "Origin": f"https://{host}",
-        "Referer": referer,
+        "Referer": board_page,
         "X-CSRF-TOKEN": token,
     }
 
@@ -65,21 +65,21 @@ def fetch_dayforce(board):
         }
         r = sess.post(api, headers=headers, json=body, timeout=TIMEOUT)
         r.raise_for_status()
-        data = drop_nulls(r.json())
-        postings = data["jobPostings"]
-        for p in postings:
+        data = r.json()
+        received = len(data["jobPostings"])
+        for p in drop_nulls(data)["jobPostings"]:
             jid = p.get("jobPostingId")
             jobs.append(make_job(
                 board, f"dayforce:{namespace}", jid,
                 title=p.get("jobTitle"),
                 location=join_places("; ", map(_location, p.get("postingLocations") or [])),
                 posted=(p.get("postingStartTimestampUTC") or "")[:10],
-                url=f"{referer}/jobs/{jid}" if not is_blank(jid) else "",
+                url=f"{board_page}/jobs/{jid}" if not is_blank(jid) else "",
                 company=company,
             ))
-        start = (data.get("offset") or start) + (data.get("count") or len(postings))
-        total = declared_total(data.get("maxCount", total), postings, PAGE_SIZE)
-        if not postings or start >= total:
+        start = (data.get("offset") or start) + (data.get("count") or received)
+        total = declared_total(data.get("maxCount") or total, received, PAGE_SIZE)
+        if not received or start >= total:
             break
     return jobs
 

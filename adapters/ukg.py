@@ -38,9 +38,9 @@ def fetch_ukg(board):
                                       "OrderBy": [], "Filters": []}}
         r = HTTP.post(api, headers=headers, json=body, timeout=TIMEOUT)
         r.raise_for_status()
-        data = drop_nulls(r.json())
-        opps = data["opportunities"]
-        for p in opps:
+        data = r.json()
+        received = len(data["opportunities"])
+        for p in drop_nulls(data)["opportunities"]:
             jid = p.get("Id")
             jobs.append(make_job(
                 board, f"ukg:{tenant}", jid,
@@ -52,9 +52,9 @@ def fetch_ukg(board):
                 company=company,
             ))
         if total is None:
-            total = declared_total(data.get("totalCount"), opps, _PAGE_SIZE)
+            total = declared_total(data.get("totalCount"), received, _PAGE_SIZE)
         skip += _PAGE_SIZE
-        if not opps or skip >= total:
+        if not received or skip >= total:
             break
         polite_sleep(0.3)
     return jobs

@@ -175,25 +175,44 @@ class TestMissingJobList(unittest.TestCase):
                     ("GET", "/search", jresp(payload=payload))]).error)
 
 
-class TestMissingTotal(unittest.TestCase):
-    """The fault test covers a short page with no total, which is the whole board."""
+class TestPagingPastEmptyRows(unittest.TestCase):
+    """An empty row is dropped, but it was still one of the rows on its page."""
 
-    def test_fails_the_board_when_the_page_is_full(self):
-        """There may be more pages, and stopping would lose them without a word."""
-        for kind, size, *total in (("dayforce", 25, "search", "maxCount"),
-                                   ("oracle", 200, "items", 0, "TotalJobsCount"),
-                                   ("smartrecruiters", 100, "totalFound"),
-                                   ("ukg", 100, "totalCount")):
-            sample = SAMPLES[kind]
-            for value in (None, "", [], False):
-                with self.subTest(type=kind, value=value):
-                    payload = copy.deepcopy(sample.payload)
-                    sample.rows_in(payload)[:] = sample.rows_in(payload)[:1] * size
-                    parent = payload
-                    for step in total[:-1]:
-                        parent = parent[step]
-                    parent[total[-1]] = value
-                    result = fetch_offline(sample.board, sample.serve(payload))
+    # Each type's page size, and the path to the total its site declares.
+    PAGED = {"dayforce": (25, ("search", "maxCount")),
+             "oracle": (200, ("items", 0, "TotalJobsCount")),
+             "smartrecruiters": (100, ("totalFound",)),
+             "ukg": (100, ("totalCount",))}
+
+    def _fetch(self, kind, rows, total):
+        """The board with `rows` ahead of the sample's own postings."""
+        sample = SAMPLES[kind]
+        payload = copy.deepcopy(sample.payload)
+        sample.rows_in(payload)[:0] = rows
+        *steps, last = self.PAGED[kind][1]
+        holder = payload
+        for step in steps:
+            holder = holder[step]
+        holder[last] = total
+        for field in ("offset", "count"):  # Dayforce's, which describe a single page
+            holder.pop(field, None)
+        return fetch_offline(sample.board, sample.serve(payload))
+
+    def test_page_of_empty_rows_does_not_end_the_board(self):
+        for kind, (size, _) in self.PAGED.items():
+            for empty in (None, "", [], False):
+                with self.subTest(type=kind, empty=empty):
+                    result = self._fetch(kind, [empty] * size, size + 2)
+                    self.assertIsNone(result.error)
+                    self.assertEqual([j["title"] for j in result.jobs], ["Dev Intern", "QA Intern"])
+
+    def test_full_page_with_no_total_fails_the_board(self):
+        """There may be more pages, and stopping would lose them without a word. (A short
+        page with no total is the whole board: the fault test covers that.)"""
+        for kind, (size, _) in self.PAGED.items():
+            for total in (None, "", [], False):
+                with self.subTest(type=kind, total=total):
+                    result = self._fetch(kind, [None] * size, total)
                     self.assertIn("no total", str(result.error))
 
 
