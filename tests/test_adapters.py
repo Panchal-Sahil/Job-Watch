@@ -1475,6 +1475,86 @@ class TestWorkdayCap(AdapterTestCase):
         self.assertEqual(len({j["id"] for j in jobs}), self.CAP)
         self.assertTrue(all(b["offset"] < self.CAP for b in bodies))
 
+    # What a capped board reports, through make_fetcher's fetch_board: its total is
+    # only an estimate (the sum of a complete facet's counts), so it says so.
+
+    def _fetch_board(self, route):
+        return faults.fetch_offline({"name": "Acme", "type": "workday", "url": self.URL},
+                                    [("POST", "/wday/cxs/acme/Careers/jobs", route)])
+
+    def test_capped_slice_reports_the_estimated_board_size(self):
+        """Software Engineering holds 2400 postings and only Skills could narrow it, so
+        it is read to the cap: 2100 of an estimated 2500 (Accenture: 18,947 of about
+        39,393)."""
+        skills = [f"s{k}" for k in range(60)]
+        postings = [(i, {"jobFamilyGroup": ["eng" if i < 2400 else "ops"],
+                         "Skills": [skills[i % 60], skills[(i + 7) % 60]]})
+                    for i in range(2500)]
+        result = self._fetch_board(self._server(postings))
+        self.assertEqual((len(result.jobs), result.error), (2100, None))
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(
+            read=2100, total=2500, estimate=True, limit=True))
+        self.assertEqual(jobwatch.gap_text(result.shortfall),
+                         "read 2,100 of about 2,500, stopped at the page limit")
+
+    def test_capped_slice_is_short_when_the_estimate_is_not_above_the_read(self):
+        """Only 1000 of 2500 postings carry a time type, so the estimate is 1000; the
+        board is still short, of a total it can't know."""
+        postings = [(i, {"timeType": ["full"]} if i < 1000 else {}) for i in range(2500)]
+        result = self._fetch_board(self._server(postings))
+        self.assertEqual((len(result.jobs), result.error), (self.CAP, None))
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(
+            read=self.CAP, total=None, estimate=True, limit=True))
+        self.assertEqual(jobwatch.gap_text(result.shortfall),
+                         "read 2,000 of an unknown total, stopped at the page limit")
+
+    def _missing_page(self, route, family, offset):
+        """`route`, but the `family` slice's page at `offset` comes back empty."""
+        def serve(url, json, **kw):
+            resp = route(url, json=json, **kw)
+            if json["appliedFacets"] == {"jobFamilyGroup": [family]} and json["offset"] == offset:
+                return jresp(payload={**resp.json(), "jobPostings": []})
+            return resp
+        return serve
+
+    def test_empty_page_inside_a_slice_is_reported(self):
+        postings = [(i, {"jobFamilyGroup": ["eng" if i % 2 else "ops"]}) for i in range(2500)]
+        result = self._fetch_board(self._missing_page(self._server(postings), "ops", 40))
+        self.assertEqual((len(result.jobs), result.error), (2480, None))
+        self.assertEqual(result.shortfall,
+                         jobwatch.Shortfall(read=2480, total=2500, estimate=True))
+
+    def test_empty_page_inside_a_slice_shows_past_a_low_estimate(self):
+        """300 postings carry no job family, so the estimate is 2200, but page 0 of the
+        whole board lists 20 of them, which no slice holds: 2200 read with a page of
+        the ops slice missing. Its gap of 20 still shows."""
+        postings = [(i, {"jobFamilyGroup": ["eng" if i % 2 else "ops"]} if i >= 300 else {})
+                    for i in range(2500)]
+        result = self._fetch_board(self._missing_page(self._server(postings), "ops", 40))
+        self.assertEqual((len(result.jobs), result.error), (2200, None))
+        self.assertEqual(result.shortfall,
+                         jobwatch.Shortfall(read=2200, total=2220, estimate=True))
+
+    def test_split_board_read_in_full_reports_nothing(self):
+        postings = [(i, {"jobFamilyGroup": ["eng" if i % 2 else "ops"]}) for i in range(2500)]
+        result = self._fetch_board(self._server(postings))
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (2500, None, None))
+
+    def test_postings_sharing_a_req_id_across_slices_count_apart(self):
+        """Every pair of postings shares one req id (two paths each), in two slices.
+        Merging the slices keeps all 2500 paths, so the board is read in full."""
+        postings = [(i, {"jobFamilyGroup": ["eng" if i % 2 else "ops"]}) for i in range(2500)]
+        route = self._server(postings)
+
+        def shared_req(url, **kw):
+            resp = route(url, **kw)
+            for p in resp.json()["jobPostings"]:
+                p["bulletFields"] = [f"R{int(p['title'].split()[1]) // 2}"]
+            return resp
+
+        result = self._fetch_board(shared_req)
+        self.assertEqual((result.error, result.shortfall), (None, None))
+
 
 class TestDayforce(AdapterTestCase):
     def _job(self, i):
@@ -3747,6 +3827,92 @@ class TestRippleMatchShortfall(unittest.TestCase):
     def test_a_page_request_that_errors_fails(self):
         result = self._fetch({1: (self.rows(0, 3), True, None), 2: 500})
         self.assertEqual((result.jobs, result.error), ([], "HTTP 500"))
+
+
+class TestWorkdayShortfall(unittest.TestCase):
+    """What Workday reports about how much of a board under the 2,000 cap it read,
+    through make_fetcher's fetch_board. Page 0 declares the total; many tenants then
+    declare `total: 0` on every later page while still sending rows (Motorola, HP,
+    TC Energy; seen 2026-12-20), so only page 0's total is compared."""
+
+    BOARD = {"name": "Acme", "type": "workday",
+             "url": "https://acme.wd5.myworkdayjobs.com/en-US/Careers"}
+
+    @staticmethod
+    def row(n, req=None):
+        return {"title": f"Job {n}", "externalPath": f"/job/Toronto/Job_R{n}",
+                "bulletFields": [req or f"R{n}"], "locationsText": "Toronto",
+                "postedOn": "Posted Today"}
+
+    def rows(self, start, stop):
+        return [self.row(n) for n in range(start, stop)]
+
+    def _fetch(self, total, pages):
+        """`pages` maps a page index to its rows, or to an HTTP status for a page that
+        errors. A page not listed is empty. Later pages declare 0, as most tenants do."""
+        def page(url, json, **kw):
+            index = json["offset"] // 20
+            got = pages.get(index, [])
+            if isinstance(got, int):
+                return jresp(status=got)
+            return jresp(payload={"total": total if index == 0 else 0, "facets": [],
+                                  "jobPostings": got})
+        return faults.fetch_offline(self.BOARD, [("POST", "/wday/cxs/acme/Careers/jobs", page)])
+
+    def test_empty_later_page_keeps_the_jobs_and_reports_the_gap(self):
+        result = self._fetch(45, {0: self.rows(0, 20), 2: self.rows(40, 45)})
+        self.assertIsNone(result.error)
+        self.assertEqual(len(result.jobs), 25)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=25, total=45))
+
+    def test_full_read_reports_nothing(self):
+        result = self._fetch(21, {0: self.rows(0, 20), 1: self.rows(20, 21)})
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (21, None, None))
+
+    def test_a_posting_read_twice_counts_once(self):
+        """A posting added mid-read pushes the last row of page 0 onto page 1."""
+        result = self._fetch(24, {0: self.rows(0, 20), 1: [self.row(19)]})
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=20, total=24))
+
+    def test_two_postings_sharing_a_req_id_count_as_two(self):
+        """Two postings of one requisition (two paths, one req id bullet) are two
+        postings of the board, though they share a job id."""
+        rows = self.rows(0, 19) + [self.row(19, req="R0")]
+        result = self._fetch(20, {0: rows})
+        self.assertEqual((result.error, result.shortfall), (None, None))
+
+    def test_unreadable_rows_count_as_received_and_are_reported_apart(self):
+        """Of 21 rows received, 2 can't be read: a gap of 2 against 23, or none
+        against 21, and the 2 unreadable rows are reported either way."""
+        first = self.rows(0, 18) + ["not a posting", None]
+        for total in (23, 21):
+            with self.subTest(total=total):
+                result = self._fetch(total, {0: first, 1: self.rows(20, 21)})
+                self.assertIsNone(result.error)
+                self.assertEqual(len(result.jobs), 19)
+                self.assertEqual(result.shortfall,
+                                 jobwatch.Shortfall(read=21, total=total, unreadable=2))
+
+    def test_declared_postings_but_none_returned_fails(self):
+        result = self._fetch(12, {})
+        self.assertEqual(result.jobs, [])
+        self.assertEqual(result.error, "declares 12 postings but returned none")
+
+    def test_a_page_request_that_errors_fails(self):
+        result = self._fetch(21, {0: self.rows(0, 20), 1: 500})
+        self.assertEqual((result.jobs, result.error), ([], "HTTP 500"))
+
+    def test_a_later_page_without_a_job_list_fails(self):
+        """Even past the end, Workday sends `jobPostings: []` (SOTI, 2026-12-20): a page
+        without it is no job listing, not an empty page."""
+        def page(url, json, **kw):
+            if json["offset"]:
+                return jresp(payload={"error": "something else"})
+            return jresp(payload={"total": 21, "jobPostings": self.rows(0, 20)})
+        result = faults.fetch_offline(self.BOARD,
+                                      [("POST", "/wday/cxs/acme/Careers/jobs", page)])
+        self.assertEqual(result.jobs, [])
+        self.assertIn("jobPostings", result.error)
 
 
 class TestTaleoEnterprise(AdapterTestCase):
