@@ -33,6 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 from adapters.common import HEADERS, HTTP, polite_sleep, TIMEOUT
+from adapters.record import drop_nulls, join_places, make_job
 
 # Workday collapses multi-office postings into "2 Locations" placeholders.
 _MULTI_LOC_RE = re.compile(r"^\d+\s+locations?$", re.IGNORECASE)
@@ -130,13 +131,10 @@ def _resolve_locations(host, tenant, site, ext, last_resort=False):
         detail = f"https://{host}/wday/cxs/{tenant}/{site}{ext}"
         resp = _request(lambda: HTTP.get(detail, headers=HEADERS, timeout=TIMEOUT))
         resp.raise_for_status()
-        # `or` and not a .get default: a JSON null would raise below, and the
-        # except would discard the locations that are there.
-        info = resp.json().get("jobPostingInfo") or {}
-        locs = [(info.get("location") or "").strip()] + [
-            (loc or "").strip() for loc in info.get("additionalLocations") or []
-        ]
-        resolved = ", ".join(loc for loc in locs if loc)
+        # `or {}`: a site can send "" or [] for an object it doesn't have.
+        info = drop_nulls(resp.json()).get("jobPostingInfo") or {}
+        resolved = join_places(", ", [info.get("location"),
+                                      *(info.get("additionalLocations") or [])])
         return resolved or (_requisition_location(info) if last_resort else "")
     except Exception:
         return ""
@@ -147,11 +145,10 @@ def _requisition_location(info):
     blank (Ryan): `jobRequisitionLocation` as "<descriptor>, <country>"."""
     req = info.get("jobRequisitionLocation") or {}
     country = req.get("country") or {}
-    parts = [(req.get("descriptor") or "").strip(), (country.get("descriptor") or "").strip()]
-    return ", ".join(p for p in parts if p)
+    return join_places(", ", [req.get("descriptor"), country.get("descriptor")])
 
 
-def _job_key(ext, bullets, title_location):
+def _job_key(ext, bullets):
     """The posting's dedup key: the bullet holding its requisition id.
 
     `bulletFields` order varies by tenant — the req id may come after a location
@@ -163,13 +160,14 @@ def _job_key(ext, bullets, title_location):
 
     A posting without a path (none seen live yet; preventive) can't name its
     req-id bullet, so it keys on all its bullets, lest a city listed first give
-    every posting there one id; with no bullets either, on `title_location`.
+    every posting there one id; with no bullets either, there is no key (None),
+    and make_job keys it on its title and listed location.
 
-    A JSON null among the bullets (none seen live yet; preventive) is dropped
-    first, so it can't raise or become the key "None"."""
-    bullets = [b for b in bullets or () if b is not None]
+    `bullets` come through drop_nulls, so a null among them (none seen live yet;
+    preventive) is already gone and can't raise or become the key "None"."""
+    bullets = list(bullets or ())
     if not ext:
-        return "|".join(bullets) if bullets else title_location
+        return "|".join(bullets) if bullets else None
     if not bullets:
         return ext
     tail = ext.removesuffix("/apply").rsplit("/", 1)[-1].rsplit("_", 1)[-1]
@@ -318,8 +316,9 @@ def fetch_workday(board):
             resp.raise_for_status()
             break
         data = resp.json()
+        # Paging reads the rows as sent: an empty row, dropped below, was still a row.
         pages = [data.get("jobPostings", [])]
-        total = data.get("total", 0)
+        total = data.get("total") or 0  # missing, null or "" all read as none
 
         if pages[0] and total >= _CAP:
             pages = _fetch_capped(_pool_for(host), endpoint, data)
@@ -332,31 +331,26 @@ def fetch_workday(board):
 
     jobs = []
     for postings in pages:
-        for p in postings:
+        for p in drop_nulls(postings):
             ext = p.get("externalPath") or ""
-            location = (p.get("locationsText") or "").strip()
-            title = (p.get("title") or "").strip()
-            # Key on the listed location: a detail lookup must not move the id.
-            key = _job_key(ext, p.get("bulletFields"), f"{title}|{location}")
+            # Built with the listed location, so a detail lookup can't move the id.
+            job = make_job(
+                board, tenant, _job_key(ext, p.get("bulletFields")),
+                title=p.get("title"), location=p.get("locationsText"),
+                posted=p.get("postedOn"),
+                url=f"https://{host}/{site}{ext.removesuffix('/apply')}" if ext else "",
+                company=name or tenant)
+            jobs.append(job)
             # Some tenants' list view omits locationsText entirely (Accenture,
             # Thomson Reuters, Parsons): a blank can only show as "[location
             # unknown]", so resolve it whatever the multi-location knob says.
-            needs_detail = not location or (board.get("resolve_multi_location")
-                                            and _MULTI_LOC_RE.match(location))
-            if ext and needs_detail and title_ok(title):
+            listed = job["location"]
+            needs_detail = not listed or (board.get("resolve_multi_location")
+                                          and _MULTI_LOC_RE.match(listed))
+            if ext and needs_detail and title_ok(job["title"]):
                 resolved = _resolve_locations(host, tenant, site, ext,
-                                              last_resort=not location)
+                                              last_resort=not listed)
                 if resolved:
-                    location = resolved
+                    job["location"] = resolved
                 polite_sleep(0.5)
-            jobs.append(
-                {
-                    "id": f"{tenant}:{key}",
-                    "title": title,
-                    "location": location,
-                    "posted": (p.get("postedOn") or "").strip(),
-                    "url": f"https://{host}/{site}{ext.removesuffix('/apply')}" if ext else url,
-                    "company": name or tenant,
-                }
-            )
     return jobs

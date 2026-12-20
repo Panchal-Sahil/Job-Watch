@@ -138,11 +138,13 @@ class TestPostingsWithoutAnId(unittest.TestCase):
                  "ripplematch": ["id"], "smartrecruiters": ["id"], "ukg": ["Id"],
                  "phenom": ["jobId", "jobSeqNo"], "eightfold": ["id"], "icims": ["id"],
                  "successfactors": ["response.id"], "successfactors classic": ["id"],
-                 "taleo": ["id"], "taleo business-edition": ["rid"]}
+                 "taleo": ["id"], "taleo business-edition": ["rid"],
+                 "workday": ["externalPath", "bulletFields"]}
     # Avature and Teamtailor are here because the link is also where they look for an id.
     NO_LINK_WITHOUT_THE_ID = {"avature", "bamboohr", "dayforce", "gem", "icims", "jazzhr",
                               "jobvite", "oracle", "smartrecruiters", "successfactors",
-                              "taleo", "taleo business-edition", "teamtailor", "ukg", "zohorecruit"}
+                              "taleo", "taleo business-edition", "teamtailor", "ukg", "workday",
+                              "zohorecruit"}
 
     def test_each_is_shown_with_a_link_that_works(self):
         for kind, fields in self.ID_FIELDS.items():
@@ -468,6 +470,44 @@ class TestSuccessFactorsRecords(unittest.TestCase):
             ("GET", "careers.acme.com/search", jresp(text=landing))])
         self.assertIsNone(result.error)
         self.assertEqual(bodies[0]["facetFilters"], facets)
+
+
+class TestWorkdayRecords(unittest.TestCase):
+    def _jobs(self, *rows, total=None):
+        sample = SAMPLES["workday"]
+        payload = {**sample.payload, "list": {"total": len(rows) if total is None else total,
+                                              "jobPostings": list(rows)}}
+        result = fetch_offline(sample.board, sample.serve(payload))
+        self.assertIsNone(result.error)
+        return result.jobs
+
+    def _rows(self):
+        return SAMPLES["workday"].rows_in(SAMPLES["workday"].payload)
+
+    def test_page_0_of_empty_rows_does_not_end_the_board(self):
+        """An empty row is dropped, but page 0 still had rows, so the later pages are read."""
+        dev, qa = self._rows()[:2]
+        for empty in (None, "", [], False):
+            with self.subTest(empty=empty):
+                jobs = self._jobs(*[empty] * 20, dev, qa)
+                self.assertEqual([j["title"] for j in jobs], ["Dev Intern", "QA Intern"])
+
+    def test_total_sent_as_empty_reads_page_0_alone(self):
+        """As a missing total does today: no fan-out, and no failed board."""
+        for total in ("", [], False):
+            with self.subTest(total=total):
+                jobs = self._jobs(self._rows()[0], total=total)
+                self.assertEqual([j["id"] for j in jobs], ["acme:R101"])
+
+    def test_pathless_posting_keys_on_its_listed_title_and_location(self):
+        """No path, so no detail lookup and no link: the key is the trimmed listed title
+        and location, and the link is the board's."""
+        board_url = SAMPLES["workday"].board["url"]
+        jobs = self._jobs({"title": " Dev Intern ", "locationsText": " Toronto "},
+                          {"title": "Dev Intern", "locationsText": "Ottawa"})
+        self.assertEqual([(j["id"], j["location"], j["url"]) for j in jobs], [
+            ("acme:Dev Intern|Toronto", "Toronto", board_url),
+            ("acme:Dev Intern|Ottawa", "Ottawa", board_url)])
 
 
 class TestLinksBuiltFromAMissingField(unittest.TestCase):

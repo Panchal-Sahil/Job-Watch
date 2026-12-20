@@ -757,6 +757,37 @@ def _taleo_business():
         rows=(), serve=taleo_business_rules, empty="")
 
 
+def workday_rules(payload):
+    """Serve `payload["list"]` as the CXS job list, 20 rows a page from the posted
+    offset, and `payload["detail"]` as every posting's detail."""
+    def page(url, json, **kw):
+        return fakehttp.jresp(payload=_one_page(payload["list"], "jobPostings",
+                                                json["offset"], 20))
+    return [("POST", "/wday/cxs/acme/External_Careers/jobs", page),
+            ("GET", "/wday/cxs/acme/External_Careers/job/",
+             fakehttp.jresp(payload=payload["detail"]))]
+
+
+def _workday():
+    def posting(n, title, place):
+        return {"title": title, "externalPath": f"/job/{place or 'Boston'}/Intern_R10{n}",
+                "locationsText": place, "postedOn": "Posted 5 Days Ago",
+                "bulletFields": [f"R10{n}"]}
+
+    return Sample(
+        board={"name": "Acme", "type": "workday",
+               "url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
+        # The last posting has a blank location, so its detail is always read.
+        payload={"list": {"total": 3, "jobPostings": [posting(1, "Dev Intern", "Toronto"),
+                                                      posting(2, "QA Intern", "Ottawa"),
+                                                      posting(3, "Data Intern", "")]},
+                 "detail": {"jobPostingInfo": {
+                     "location": "Boston", "additionalLocations": ["New York"],
+                     "jobRequisitionLocation": {"descriptor": "Boston",
+                                                "country": {"descriptor": "United States"}}}}},
+        rows=("list", "jobPostings"), serve=workday_rules)
+
+
 # One per adapter type. A type that reads more than one product has one for each, under
 # the type and the product's name.
 SAMPLES = {
@@ -788,12 +819,11 @@ SAMPLES = {
     "teamtailor": _teamtailor(),
     "ukg": _ukg(),
     "workable": _workable(),
+    "workday": _workday(),
     "yello": _yello(),
     "zohorecruit": _zohorecruit(),
 }
 
 # Types not on adapters/record.py yet. Moving one means deleting its line here and
 # giving it a sample above; a new adapter starts with a sample and never goes here.
-NOT_MOVED = {
-    "workday",                                                                # #106
-}
+NOT_MOVED = set()
