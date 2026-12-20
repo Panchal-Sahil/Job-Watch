@@ -119,10 +119,10 @@ class Shortfall:
 
     @property
     def short(self):
-        """Fewer postings than the site declared, rows that couldn't be read, or a
-        page limit that stopped the read early."""
-        return (self.limit or self.unreadable > 0
-                or (self.total is not None and self.read < self.total))
+        """Fewer postings received than the site declared, or a page limit that stopped
+        the read with pages left. Unreadable rows count as received: they're reported
+        alongside a gap, not as one."""
+        return self.limit or (self.total is not None and self.read < self.total)
 
 
 def _shortfall(reports):
@@ -202,11 +202,11 @@ def make_fetcher(config):
 
         try:
             jobs = adapter({**defaults, **board, "report_read": collect})
-            shortfall = _shortfall(reports)
-            if shortfall and shortfall.total and not shortfall.read:
-                return BoardResult(name, [], f"declares {shortfall.total:,} postings "
-                                             "but returned none")
-            return BoardResult(name, jobs, shortfall=shortfall)
+            # Readable postings, not len(jobs): an adapter may rightly filter them all out.
+            declared = sum(r.total or 0 for r in reports)
+            if declared and not sum(r.read - r.unreadable for r in reports):
+                return BoardResult(name, [], f"declares {declared:,} postings but returned none")
+            return BoardResult(name, jobs, shortfall=_shortfall(reports))
         except Exception as e:
             return BoardResult(name, [], str(e))
 

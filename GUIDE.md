@@ -93,7 +93,8 @@ How to read it:
   - `of about 39,393` — the site's total is its own estimate, not an exact count.
   - `of an unknown total, stopped at the page limit` — jobwatch stops paging at a fixed
     limit to guard against a site that never ends, and more pages were left.
-  - `2 of them unreadable` — rows arrived that jobwatch couldn't read as postings.
+  - `2 of them unreadable` — of the rows that did arrive, 2 couldn't be read as postings.
+    They count as received, so they alone don't make a board short.
 
   Boards read in full print nothing extra. A board that declares postings but returns
   none counts as failed, not short. Both blocks also go in the saved log.

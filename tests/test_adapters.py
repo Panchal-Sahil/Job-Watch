@@ -3239,11 +3239,23 @@ class TestADPShortfall(unittest.TestCase):
         self.assertEqual((len(result.jobs), result.shortfall), (40, None))
 
     def test_unreadable_row_is_reported_as_unreadable_not_as_a_missed_page(self):
+        """21 rows of 23 arrived, 2 of them unreadable: 2 missed, 2 unreadable."""
         rows = [self._req(i) for i in range(19)] + ["not a posting", None]
-        result = self._fetch({1: rows[:20], 21: rows[20:]}, total=21)
+        result = self._fetch({1: rows[:20], 21: rows[20:]}, total=23)
         self.assertIsNone(result.error)
         self.assertEqual(len(result.jobs), 19)
-        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=21, total=21, unreadable=2))
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=21, total=23, unreadable=2))
+
+    def test_unreadable_rows_on_a_full_read_are_not_a_shortfall(self):
+        """Unreadable rows count as received, so every declared row arriving is a full read."""
+        rows = [self._req(i) for i in range(19)] + ["not a posting", None]
+        result = self._fetch({1: rows[:20], 21: rows[20:]}, total=21)
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (19, None, None))
+
+    def test_declared_postings_all_unreadable_fails(self):
+        result = self._fetch({1: ["not a posting", 7]}, total=2)
+        self.assertEqual(result.jobs, [])
+        self.assertEqual(result.error, "declares 2 postings but returned none")
 
 
 class TestTaleoEnterprise(AdapterTestCase):

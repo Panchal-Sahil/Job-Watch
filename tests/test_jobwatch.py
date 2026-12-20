@@ -442,6 +442,19 @@ class TestMakeFetcher(unittest.TestCase):
             result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
         self.assertIsNone(result.shortfall)
 
+    def test_a_read_with_no_readable_posting_fails_but_a_filtered_one_does_not(self):
+        """Declared postings that all arrived unreadable fail the board. An adapter that
+        read them and then filtered every one out (another company's) still succeeds."""
+        for unreadable, error in ((3, "declares 3 postings but returned none"), (0, None)):
+            def fake(board):
+                common.report_read(board, read=3, total=3, unreadable=unreadable)
+                return []
+
+            with self.subTest(unreadable=unreadable), \
+                    mock.patch.dict(jobwatch.ADAPTERS, {"fake": fake}):
+                result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
+                self.assertEqual((result.error, result.shortfall), (error, None))
+
     def test_success_is_a_named_result(self):
         with mock.patch.dict(jobwatch.ADAPTERS, {"fake": lambda b: [posting("a:1")]}):
             result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
@@ -671,7 +684,7 @@ class TestMain(unittest.TestCase):
     REPORTS = {  # board name: what its adapter reports, if anything
         "Est": dict(read=18947, total=39393, estimate=True),
         "Unknown": dict(read=2000, total=None, limit=True),
-        "Odd": dict(read=21, total=21, unreadable=2),
+        "Odd": dict(read=21, total=23, unreadable=2),
     }
 
     def setUp(self):
@@ -716,7 +729,7 @@ class TestMain(unittest.TestCase):
 
     SHORT = ["3 board(s) came back short:",
              "  ~ Est: read 18,947 of about 39,393",
-             "  ~ Odd: read 21 of 21, 2 of them unreadable",
+             "  ~ Odd: read 21 of 23, 2 of them unreadable",
              "  ~ Unknown: read 2,000 of an unknown total, stopped at the page limit"]
 
     def test_short_boards_are_listed_on_stdout_and_in_the_log(self):
