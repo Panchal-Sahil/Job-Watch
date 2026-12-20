@@ -26,7 +26,8 @@ def fetch_gem(board):
 
     data = drop_nulls(resp.json())[0]["data"]
 
-    company = data.get("jobBoardExternal", {}).get("teamDisplayName") or company
+    board_info = data.get("jobBoardExternal") or {}
+    company = board_info.get("teamDisplayName") or company
 
     jobs = []
     for p in data["oatsExternalJobPostings"]["jobPostings"]:
@@ -34,7 +35,7 @@ def fetch_gem(board):
         jobs.append(make_job(
             board, f"gem:{slug}", ext_id,
             title=p.get("title"),
-            location=join_places(" ; ", (loc.get("name") for loc in p.get("locations", []))),
+            location=join_places(" ; ", (loc.get("name") for loc in p.get("locations") or [])),
             url=f"https://jobs.gem.com/{slug}/{ext_id}" if not is_blank(ext_id) else "",
             company=company,
         ))

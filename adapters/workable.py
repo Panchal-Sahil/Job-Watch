@@ -22,7 +22,7 @@ def fetch_workable(board):
             board, f"workable:{slug}", p.get("shortcode"),
             title=p.get("title"),
             location=join_places(", ", (p.get("city"), p.get("state"), p.get("country"))),
-            posted=p.get("published_on", "")[:10],
+            posted=(p.get("published_on") or "")[:10],
             url=p.get("url") or p.get("shortlink"),
             company=company,
         ))

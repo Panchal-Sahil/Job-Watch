@@ -19,8 +19,8 @@ def fetch_lever(board):
     resp.raise_for_status()
     jobs = []
     for p in drop_nulls(resp.json()):
-        cats = p.get("categories", {})
-        all_locs = cats.get("allLocations", [])
+        cats = p.get("categories") or {}
+        all_locs = cats.get("allLocations") or []
         if len(all_locs) > 1:
             location = join_places(" ; ", all_locs)
         else:

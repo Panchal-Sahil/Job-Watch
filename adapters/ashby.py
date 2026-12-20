@@ -18,12 +18,12 @@ def fetch_ashby(board):
     jobs = []
     for p in drop_nulls(resp.json())["jobs"]:
         places = [p.get("location")]
-        places += [sl.get("location") for sl in p.get("secondaryLocations", [])]
+        places += [sl.get("location") for sl in p.get("secondaryLocations") or []]
         jobs.append(make_job(
             board, f"ashby:{slug}", p.get("id"),
             title=p.get("title"),
             location=join_places(" ; ", places),
-            posted=(p.get("publishedDate") or p.get("updatedDate", ""))[:10],
+            posted=(p.get("publishedDate") or p.get("updatedDate") or "")[:10],
             url=p.get("jobUrl"),
             company=company,
         ))

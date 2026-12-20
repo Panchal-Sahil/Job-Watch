@@ -15,7 +15,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import jobwatch
 from adapters.common import fill_blank_locations
 from adapters.record import drop_nulls, join_places, make_job
-from tests.faults import SAMPLES, adp_rules, fetch_offline, greenhouse_rules
+from tests.faults import (SAMPLES, adp_rules, fetch_offline, greenhouse_rules,
+                          lost_postings)
 from tests.fakehttp import jresp
 
 
@@ -109,9 +110,7 @@ class TestPostingsWithoutAnId(unittest.TestCase):
             with self.subTest(type=kind):
                 sample = SAMPLES[kind]
                 payload = copy.deepcopy(sample.payload)
-                rows = payload
-                for step in sample.rows:
-                    rows = rows[step]
+                rows = sample.rows_in(payload)
                 for row in rows:
                     for field in fields:
                         del row[field]
@@ -125,6 +124,16 @@ class TestPostingsWithoutAnId(unittest.TestCase):
                     self.assertEqual({j["url"] for j in shown}, {sample.board["url"]})
                 else:  # the site gives the link itself
                     self.assertEqual(len({j["url"] for j in shown}), len(rows))
+
+
+class TestEmptyValueOfAnotherKind(unittest.TestCase):
+    def test_costs_no_other_posting(self):
+        """Some sites send "", [] or false for an object, list or text with nothing in
+        it. Dropping nulls doesn't cover those."""
+        for kind in TestPostingsWithoutAnId.ID_FIELDS:
+            for value in ("", [], False):
+                with self.subTest(type=kind, value=value):
+                    self.assertEqual(lost_postings(SAMPLES[kind], value), [])
 
 
 class TestMissingJobList(unittest.TestCase):

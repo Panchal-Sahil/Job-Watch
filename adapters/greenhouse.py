@@ -32,7 +32,7 @@ def _offices_location(api, job_id):
         return ""
     if not isinstance(detail, dict):
         return ""
-    return join_places("; ", (o.get("name") for o in detail.get("offices", [])))
+    return join_places("; ", (o.get("name") for o in detail.get("offices") or []))
 
 
 def fetch_greenhouse(board):
@@ -48,8 +48,8 @@ def fetch_greenhouse(board):
         job = make_job(
             board, f"gh:{token}", p.get("id"),
             title=p.get("title"),
-            location=p.get("location", {}).get("name"),
-            posted=p.get("updated_at", "")[:10],
+            location=(p.get("location") or {}).get("name"),
+            posted=(p.get("updated_at") or "")[:10],
             url=p.get("absolute_url"),
             company=company,
         )

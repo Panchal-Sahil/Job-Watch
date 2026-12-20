@@ -46,11 +46,22 @@ class Sample:
     serve: object
     empty: object = None
 
-    def faults(self):
+    def rows_in(self, payload):
+        """The list of postings inside `payload`."""
+        for step in self.rows:
+            payload = payload[step]
+        return payload
+
+    def faults(self, value=None):
         """(path, payload with that path knocked out) for every field. The list of
-        postings and whatever encloses it stay: losing those is a real failure."""
+        postings and whatever encloses it stay: losing those is a real failure.
+
+        With a `value`, such as the "" or [] some sites send for an empty object, each
+        field of an object gets that instead, and list entries stay."""
         for path in _paths(self.payload):
             if path == self.rows[:len(path)]:
+                continue
+            if value is not None and not isinstance(path[-1], str):
                 continue
             broken = copy.deepcopy(self.payload)
             parent = broken
@@ -58,7 +69,7 @@ class Sample:
                 parent = parent[step]
             if self.empty is not None and isinstance(parent[path[-1]], (dict, list)):
                 continue
-            parent[path[-1]] = self.empty
+            parent[path[-1]] = self.empty if value is None else value
             yield path, broken
 
     def row_of(self, path):
@@ -76,19 +87,18 @@ def _paths(node, path=()):
         yield from _paths(child, path + (key,))
 
 
-def lost_postings(sample):
-    """What each fault cost the board, as messages; [] when nothing it shouldn't. A
-    fault may change its own posting, but not fail the board or touch another one."""
+def lost_postings(sample, value=None):
+    """What each of `sample.faults(value)` cost the board, as messages; [] when nothing
+    it shouldn't. A fault may change its own posting, but not fail the board or touch
+    another one."""
     whole = fetch_offline(sample.board, sample.serve(sample.payload))
-    rows = sample.payload
-    for step in sample.rows:
-        rows = rows[step]
+    rows = sample.rows_in(sample.payload)
     if whole.error or len(rows) < 2 or len(whole.jobs) != len(rows):
         return [f"not a valid sample: {len(rows)} postings gave {len(whole.jobs)} jobs, "
                 f"error {whole.error}"]
 
     lost = []
-    for path, broken in sample.faults():
+    for path, broken in sample.faults(value):
         result = fetch_offline(sample.board, sample.serve(broken))
         row = sample.row_of(path)
         if result.error:

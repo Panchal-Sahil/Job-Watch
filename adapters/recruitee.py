@@ -15,13 +15,17 @@ from adapters.common import HEADERS, HTTP, TIMEOUT
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 
+def _clean(value):
+    return (value or "").strip()
+
+
 def _location(offer):
     """'City, State, Country' per listed location, joined with '; '. An offer
     listing none falls back to its own location string, then its city/state/
     country fields, then 'Remote' for a remote offer."""
     places = (join_places(", ", (loc.get("city"), loc.get("state"), loc.get("country")))
-              for loc in offer.get("locations", []))
-    return (join_places("; ", dict.fromkeys(places)) or offer.get("location", "").strip()
+              for loc in offer.get("locations") or [])
+    return (join_places("; ", dict.fromkeys(places)) or _clean(offer.get("location"))
             or join_places(", ", (offer.get("city"), offer.get("state_name"),
                                   offer.get("country")))
             or ("Remote" if offer.get("remote") else ""))
@@ -34,8 +38,8 @@ def fetch_recruitee(board):
     resp = HTTP.get(f"{origin}/api/offers/", headers=HEADERS, timeout=TIMEOUT)
     resp.raise_for_status()
     jobs = []
-    for offer in drop_nulls(resp.json()).get("offers", []):
-        posted = offer.get("published_at", "").strip() or offer.get("created_at", "").strip()
+    for offer in drop_nulls(resp.json()).get("offers") or []:
+        posted = _clean(offer.get("published_at")) or _clean(offer.get("created_at"))
         slug = offer.get("slug")
         jobs.append(make_job(
             # The numeric id, not the slug: a slug changes when the offer is renamed.
@@ -44,6 +48,6 @@ def fetch_recruitee(board):
             location=_location(offer),
             posted=posted[:10],  # "2026-12-11 14:02:43 UTC"
             url=offer.get("careers_url") or (f"{origin}/o/{slug}" if not is_blank(slug) else ""),
-            company=board.get("name") or offer.get("company_name", "").strip() or host,
+            company=board.get("name") or _clean(offer.get("company_name")) or host,
         ))
     return jobs

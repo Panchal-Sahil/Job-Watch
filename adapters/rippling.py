@@ -21,7 +21,7 @@ def fetch_rippling(board):
         jobs.append(make_job(
             board, f"rippling:{slug}", p.get("uuid"),
             title=p.get("name"),
-            location=p.get("workLocation", {}).get("label"),
+            location=(p.get("workLocation") or {}).get("label"),
             url=p.get("url"),
             company=company,
         ))

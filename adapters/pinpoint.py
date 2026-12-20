@@ -20,6 +20,10 @@ from adapters.common import HEADERS, HTTP, TIMEOUT
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 
+def _clean(value):
+    return (value or "").strip()
+
+
 def _words(text):
     return set(re.findall(r"\w+", text.lower()))
 
@@ -29,10 +33,10 @@ def _location(posting):
     The tenant's own label follows in parentheses when it names something more:
     often the country ('India - Resident - Pune') or remote work. A posting with
     no location at all is 'Remote' when its workplace type says so."""
-    loc = posting.get("location", {})
-    parts = (loc.get("city", "").strip(), loc.get("province", "").strip())
+    loc = posting.get("location") or {}
+    parts = (_clean(loc.get("city")), _clean(loc.get("province")))
     place = join_places(", ", dict.fromkeys(parts))
-    label = loc.get("name", "").strip()
+    label = _clean(loc.get("name"))
     if label and _words(label) - _words(place):
         return f"{place} ({label})" if place else label
     return place or ("Remote" if posting.get("workplace_type") == "remote" else "")
@@ -45,7 +49,7 @@ def fetch_pinpoint(board):
     resp = HTTP.get(f"{origin}/postings.json", headers=HEADERS, timeout=TIMEOUT)
     resp.raise_for_status()
     jobs = []
-    for posting in drop_nulls(resp.json()).get("data", []):
+    for posting in drop_nulls(resp.json()).get("data") or []:
         path = posting.get("path")
         jobs.append(make_job(
             board, f"pinpoint:{host}", posting.get("id"),
