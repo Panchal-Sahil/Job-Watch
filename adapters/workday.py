@@ -12,8 +12,16 @@ merged by posting path (`_fetch_capped`). Only single-valued non-location facets
 HR mis-tags countries, so slicing on them drops postings. Multi-valued facets like
 Skills are skipped because their slices overlap and multiply the requests. A slice
 no facet can narrow is read only up to the cap, so a board like Accenture (39k
-postings, most in one Software Engineering slice) still comes back short. A board
-under 2000 costs no extra requests.
+postings, most in one Software Engineering slice) still comes back short (#47). A
+board under 2000 costs no extra requests.
+
+The read is reported (common.report_read), counting postings by path (two can share
+a req id); a row that isn't a posting object counts as received but unreadable. A
+board under the cap is compared with page 0's `total`: many tenants declare 0 on
+every later page while still sending rows (Motorola, HP; seen 2026-12-20). A capped
+board is compared with its estimated size, and a slice left at the cap counts as a
+page limit, so the board is reported short however the estimate came out
+(`_fetch_capped`).
 
 The list view can say "N Locations" for a multi-office posting, or omit the
 location entirely (some tenants never fill it). Either way the adapter reads the
@@ -30,9 +38,10 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from typing import NamedTuple
 from urllib.parse import urlparse
 
-from adapters.common import declared_total, HEADERS, HTTP, polite_sleep, TIMEOUT
+from adapters.common import declared_total, HEADERS, HTTP, polite_sleep, report_read, TIMEOUT
 from adapters.record import drop_nulls, join_places, make_job
 
 # Workday collapses multi-office postings into "2 Locations" placeholders.
@@ -178,6 +187,20 @@ def _job_key(ext, bullets):
     return bullets[0]
 
 
+def _posting_key(p):
+    """How a posting is told apart from the rest of the board: its `externalPath`, or
+    its title and bullets when it has none. Not its req id: two postings can share one."""
+    return p.get("externalPath") or (p.get("title"), tuple(p.get("bulletFields") or ()))
+
+
+def _read_rows(pages):
+    """Pages of rows as sent, as (rows received, readable postings). A row that isn't
+    a posting object, empty ones included, was received but can't be read."""
+    received = sum(len(rows) for rows in pages)
+    postings = [p for rows in pages for p in drop_nulls(rows) if isinstance(p, dict)]
+    return received, postings
+
+
 def _fetch_json(endpoint, offset, facets=None):
     """Fetch one page's whole response from the pod pool. Raises on bad status."""
     polite_sleep(0.5)
@@ -188,7 +211,7 @@ def _fetch_json(endpoint, offset, facets=None):
 
 def _fetch_page(endpoint, offset, facets=None):
     """Fetch one page's postings from the pod pool. Raises on bad status."""
-    return _fetch_json(endpoint, offset, facets).get("jobPostings", [])
+    return _fetch_json(endpoint, offset, facets)["jobPostings"]
 
 
 def _sliceable(facet):
@@ -234,41 +257,79 @@ def _board_size(facets):
     return max(sums, default=_CAP)
 
 
+class _Leaf(NamedTuple):
+    """A slice of a capped board that isn't split again: its `appliedFacets`, the
+    total its page 0 declared (at most `_CAP`), whether that hit the cap, and its
+    pages' rows as sent."""
+    applied: dict
+    declared: int
+    capped: bool
+    pages: list
+
+
 def _fetch_capped(pool, endpoint, root):
-    """Every page of a board whose page 0 (`root`) hit the cap.
+    """Every posting of a board whose page 0 (`root`) hit the cap, with the read to
+    report: `(postings, report_read fields)`.
 
     Past `_CAP` an offset only re-reads page 0, so the query is narrowed with
     `appliedFacets` until each slice is under the cap, one level of slices at a
     time (page 0 of each slice decides whether it must split again). Then the
     remaining pages of every slice are fetched in one fan-out. A slice no facet
     can narrow is read as far as the cap allows. A slice's page 0 holds postings
-    its sub-slices return again, so each posting is kept once (by
-    `externalPath`, or its title and bullets when it has none) before anything
-    spends a detail lookup on it. Empty rows are dropped there, as drop_nulls does."""
-    pages, leaves = [], []
-    level = [({}, root, _board_size(root.get("facets", [])))]
+    its sub-slices return again, so each posting is kept once (`_posting_key`)
+    before anything spends a detail lookup on it.
+
+    The board's size is only estimated (`_board_size`). A slice left at the cap is
+    reported as a page limit, so the board is short however the estimate compares.
+    Each leaf slice (one not split again) is also compared with the total its own
+    page 0 declared: leaves don't overlap, so what they missed adds to what was
+    read, and an empty page inside one shows even when the estimate came out low.
+    Unreadable rows are counted on leaf pages only, since the slices under a
+    split page 0 read its rows again. When the estimate isn't above what was read
+    and a slice was capped, the total is unknown."""
+    estimate = _board_size(root.get("facets", []))
+    trunk, leaves = [], []  # page 0 of each slice split again; the slices that aren't
+    level = [({}, root, estimate)]
     while level:
         children = []
         for applied, data, expected in level:
-            pages.append(data.get("jobPostings", []))
             total = data.get("total", 0)
             split = _choose_split(data.get("facets", []), applied, expected) \
                 if total >= _CAP else None
             if split is None:
-                leaves.append((applied, min(total, _CAP)))
+                leaves.append(_Leaf(applied, min(total, _CAP), total >= _CAP,
+                                    [data["jobPostings"]]))
                 continue
+            trunk.append(data["jobPostings"])
             param, values = split
             children += [({**applied, param: [v["id"]]}, v["count"]) for v in values]
         responses = pool.map(lambda child: _fetch_json(endpoint, 0, child[0]), children)
         level = [(applied, data, size) for (applied, size), data in zip(children, responses)]
-    rest = [(applied, offset) for applied, total in leaves
-            for offset in range(_PAGE_LIMIT, total, _PAGE_LIMIT)]
-    pages.extend(pool.map(lambda job: _fetch_page(endpoint, job[1], job[0]), rest))
+    rest = [(leaf, offset) for leaf in leaves
+            for offset in range(_PAGE_LIMIT, leaf.declared, _PAGE_LIMIT)]
+    for (leaf, _), rows in zip(rest, pool.map(
+            lambda job: _fetch_page(endpoint, job[1], job[0].applied), rest)):
+        leaf.pages.append(rows)
+
+    _, rows = _read_rows(trunk)
+    missed = unreadable = 0
+    for leaf in leaves:
+        received, postings = _read_rows(leaf.pages)
+        unreadable_here = received - len(postings)
+        read_here = len({_posting_key(p) for p in postings}) + unreadable_here
+        missed += max(0, leaf.declared - read_here)
+        unreadable += unreadable_here
+        rows += postings
     unique = {}
-    for p in drop_nulls([p for postings in pages for p in postings]):
-        key = p.get("externalPath") or (p.get("title"), tuple(p.get("bulletFields") or ()))
-        unique.setdefault(key, p)
-    return [list(unique.values())]
+    for p in rows:
+        unique.setdefault(_posting_key(p), p)
+    read = len(unique) + unreadable
+    total = max(estimate, read + missed)
+    capped = any(leaf.capped for leaf in leaves)
+    if capped and total <= read:
+        total = None
+    return list(unique.values()), {"read": read, "total": total, "estimate": True,
+                                   "unreadable": unreadable, "limit": capped}
 
 
 def fetch_workday(board):
@@ -317,40 +378,45 @@ def fetch_workday(board):
             break
         data = resp.json()
         # Paging reads the rows as sent: an empty row, dropped below, was still a row.
-        pages = [data.get("jobPostings", [])]
+        pages = [data["jobPostings"]]
         total = declared_total(data.get("total"), len(pages[0]), _PAGE_LIMIT)
 
         if pages[0] and total >= _CAP:
-            pages = _fetch_capped(_pool_for(host), endpoint, data)
-        elif pages[0]:
-            # Total is known — fan remaining pages out in parallel.
-            pages.extend(_pool_for(host).map(
-                lambda off: _fetch_page(endpoint, off),
-                range(_PAGE_LIMIT, total, _PAGE_LIMIT),
-            ))
+            postings, report = _fetch_capped(_pool_for(host), endpoint, data)
+        else:
+            if pages[0]:
+                # Total is known — fan remaining pages out in parallel.
+                pages.extend(_pool_for(host).map(
+                    lambda off: _fetch_page(endpoint, off),
+                    range(_PAGE_LIMIT, total, _PAGE_LIMIT),
+                ))
+            received, postings = _read_rows(pages)
+            unreadable = received - len(postings)
+            report = {"read": len({_posting_key(p) for p in postings}) + unreadable,
+                      "total": total, "unreadable": unreadable}
+    report_read(board, **report)
 
     jobs = []
-    for postings in pages:
-        for p in drop_nulls(postings):
-            ext = p.get("externalPath") or ""
-            # Built with the listed location, so a detail lookup can't move the id.
-            job = make_job(
-                board, tenant, _job_key(ext, p.get("bulletFields")),
-                title=p.get("title"), location=p.get("locationsText"),
-                posted=p.get("postedOn"),
-                url=f"https://{host}/{site}{ext.removesuffix('/apply')}" if ext else "",
-                company=name or tenant)
-            jobs.append(job)
-            # Some tenants' list view omits locationsText entirely (Accenture,
-            # Thomson Reuters, Parsons): a blank can only show as "[location
-            # unknown]", so resolve it whatever the multi-location knob says.
-            listed = job["location"]
-            needs_detail = not listed or (board.get("resolve_multi_location")
-                                          and _MULTI_LOC_RE.match(listed))
-            if ext and needs_detail and title_ok(job["title"]):
-                resolved = _resolve_locations(host, tenant, site, ext,
-                                              last_resort=not listed)
-                if resolved:
-                    job["location"] = resolved
-                polite_sleep(0.5)
+    for p in postings:
+        ext = p.get("externalPath") or ""
+        # Built with the listed location, so a detail lookup can't move the id.
+        job = make_job(
+            board, tenant, _job_key(ext, p.get("bulletFields")),
+            title=p.get("title"), location=p.get("locationsText"),
+            posted=p.get("postedOn"),
+            url=f"https://{host}/{site}{ext.removesuffix('/apply')}" if ext else "",
+            company=name or tenant)
+        jobs.append(job)
+        # Some tenants' list view omits locationsText entirely (Accenture,
+        # Thomson Reuters, Parsons): a blank can only show as "[location
+        # unknown]", so resolve it whatever the multi-location knob says.
+        listed = job["location"]
+        needs_detail = not listed or (board.get("resolve_multi_location")
+                                      and _MULTI_LOC_RE.match(listed))
+        if ext and needs_detail and title_ok(job["title"]):
+            resolved = _resolve_locations(host, tenant, site, ext,
+                                          last_resort=not listed)
+            if resolved:
+                job["location"] = resolved
+            polite_sleep(0.5)
     return jobs

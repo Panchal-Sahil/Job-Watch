@@ -110,7 +110,8 @@ def report_read(board, *, read, total, estimate=False, unreadable=0, limit=False
       - `total`: the latest total the site declared, or None when it declared none.
       - `estimate`: whether that total is the site's estimate rather than a count.
       - `unreadable`: rows received that the adapter couldn't read.
-      - `limit`: a fixed page limit stopped the read while more pages remained.
+      - `limit`: a fixed page limit stopped the read while more pages remained (as
+        Workday's 2,000-posting cap does).
 
     A search run more than once (one per keyword) reports each run; the reports add up."""
     report = board.get("report_read")

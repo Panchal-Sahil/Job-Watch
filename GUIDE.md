@@ -69,7 +69,7 @@ Fetching 696 boards (up to 32 at a time)...
   1 board(s) failed: Some Company
 
   3 board(s) came back incomplete:
-    ~ Accenture: read 18,947 of about 39,393
+    ~ Accenture: read 18,947 of about 39,393, stopped at the page limit
     ~ Acme: read 2,000 of an unknown total, stopped at the page limit
     ~ Zed: all 21 received, 2 couldn't be read
 
@@ -91,9 +91,13 @@ How to read it:
   either short (the site said it had more postings than jobwatch got) or had rows that
   couldn't be read as postings. Each line says which:
   - `read 20 of 39` — the site declared 39 postings and 20 came back.
-  - `of about 39,393` — the site's total is its own estimate, not an exact count.
-  - `of an unknown total, stopped at the page limit` — jobwatch stops paging at a fixed
-    limit to guard against a site that never ends, and more pages were left.
+  - `of about 39,393` — the total is an estimate, not an exact count: the site's own,
+    or, for a Workday board past 2,000 postings, jobwatch's (see below).
+  - `stopped at the page limit` — paging stopped at a fixed limit while more pages
+    were left. jobwatch stops at one to guard against a site that never ends, and
+    Workday serves at most 2,000 postings per search: jobwatch splits a bigger board
+    into smaller searches, and one it can't split is read to 2,000. When even the
+    estimate is too low to say how many were left, the total reads `an unknown total`.
   - `2 of them unreadable` — of the rows that did arrive, 2 couldn't be read as postings.
   - `all 21 received, 2 couldn't be read` — nothing was missed, but 2 of the rows
     couldn't be read, so those 2 jobs are lost.
