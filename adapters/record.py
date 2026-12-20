@@ -1,0 +1,54 @@
+"""Job records: the one place that handles nulls, blanks and ids.
+
+An adapter passes a site's JSON through `drop_nulls`, builds every job with
+`make_job`, and joins the parts of a location with `join_places`. `is_blank` is what
+the whole program means by a blank location.
+"""
+
+
+def drop_nulls(data):
+    """Decoded JSON without its null object keys and null list entries, so a null and
+    a missing key read the same. Returns a copy.
+
+    For what a site sent: `drop_nulls(resp.json())`, or `drop_nulls(json.loads(blob))`
+    for JSON embedded in a page. Not for JSON that is sent back to a site, which has
+    to go back as it came."""
+    if isinstance(data, dict):
+        return {k: drop_nulls(v) for k, v in data.items() if v is not None}
+    if isinstance(data, list):
+        return [drop_nulls(v) for v in data if v is not None]
+    return data
+
+
+def is_blank(text):
+    """Empty, whitespace-only or None."""
+    return not (text or "").strip()
+
+
+def join_places(separator, places):
+    """The non-blank `places`, trimmed and joined, so a blank one leaves no separator."""
+    return separator.join(p.strip() for p in places if not is_blank(p))
+
+
+def _text(value):
+    return "" if value is None else str(value).strip()
+
+
+def make_job(board, prefix, site_id, *, title, location="", posted="", url="", company=""):
+    """One job in the six-key shape every adapter returns, all trimmed strings.
+
+    The id is `<prefix>:<site_id>`, with `site_id` kept exactly as the site gave it:
+    ids are the memory in seen.json. `prefix` is the adapter's choice. Pass None (or a
+    blank) when the posting has no id: it is then keyed on its title and location, so
+    pass the location the site listed and do any lookup afterwards, where it can't move
+    the id. A missing `url` becomes the board's."""
+    title, location = _text(title), _text(location)
+    key = f"{title}|{location}" if _text(site_id) == "" else site_id
+    return {
+        "id": f"{prefix}:{key}",
+        "title": title,
+        "location": location,
+        "posted": _text(posted),
+        "url": _text(url) or _text(board.get("url")),
+        "company": _text(company),
+    }

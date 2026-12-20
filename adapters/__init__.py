@@ -3,6 +3,22 @@
 ADAPTERS is the registry: config.json's `type` selects the fetcher, and its
 insertion order is the canonical group order probe --add writes config.json in.
 
+A fetcher returns a list of jobs, each built with `make_job` from adapters/record.py.
+That module holds the rules for nulls, blanks and ids, so an adapter doesn't write
+its own:
+
+  - Pass a site's JSON through `drop_nulls` before reading it, including JSON
+    embedded in a page (but not JSON that is sent back to the site).
+  - Join the parts of a location with `join_places`.
+  - Give `make_job` the id prefix and the site's own id separately, and None for a
+    posting that has no id. Set locations from the listing first; any lookup
+    (`common.fill_blank_locations`) comes after the job is built.
+
+Every adapter also supplies one small valid response in tests/faults.py. The shared
+fault test knocks its fields out one at a time and checks that the board's other
+postings survive. Types still to move onto the record module are listed there in
+NOT_MOVED; a new adapter doesn't go on that list.
+
 An adapter module may also define one optional probe hook, used when probe
 builds a config entry for a board it detected:
 

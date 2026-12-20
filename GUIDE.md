@@ -371,16 +371,21 @@ Each supported system is a small **adapter** in `adapters/<name>.py`. You only n
 probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The shape:
 
 1. **Write `adapters/<name>.py`** with one function `fetch_<name>(board)` that fetches that
-   system's jobs and returns a list of dicts, each with exactly these six keys:
+   system's jobs and returns a list of them. Build each job with `make_job` from
+   `adapters/record.py`, which returns a dict with exactly these six keys:
 
    ```python
    { "id", "title", "location", "posted", "url", "company" }
    ```
 
-   `id` must be stable between runs (it's the dedup key — usually something like
-   `"tenant:jobslug"`). Copy an existing small adapter as a template — `adapters/lever.py`
-   or `adapters/greenhouse.py` are ~30 lines and the clearest. Shared helpers
-   (`HEADERS`, `BROWSER_UA`, `_slug_from_url`) live in `adapters/common.py`.
+   `id` is the dedup key, so it must be stable between runs. Give `make_job` a prefix
+   (usually `"<type>:<company>"`) and the site's own id for the posting, or `None` if the
+   posting has no id: `make_job` then makes one from the title and location. Pass the
+   site's JSON through `drop_nulls` before reading it, and join the parts of a location
+   with `join_places`. Those three keep one odd posting from costing you the whole board.
+
+   `adapters/adp.py` is the example to copy. Shared helpers (`HTTP`, `HEADERS`,
+   `BROWSER_UA`, `_slug_from_url`) live in `adapters/common.py`.
 
    If probe needs more than `name`, `type` and `url` to write a working config entry
    for this system — a pinned field like a real API host, or a better display name
@@ -399,9 +404,16 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
 4. **List it in `README.md`**: add the system's name and `type` to the supported-platforms
    table.
 
-5. **Run the tests** (`python3 -m unittest discover -s tests`). One test checks that every
-   type probe can detect has a registered adapter, and another that the README table lists
-   every registered type, so they'll catch a half-finished addition.
+5. **Supply a sample response** in `tests/faults.py`: add a `Sample` to `SAMPLES` with a
+   board, one small valid response holding at least two postings, and where the postings
+   are in it. The shared fault test removes each field in turn and checks that the board's
+   other postings survive. For a site that serves HTML or XML, it leaves each field empty
+   instead.
+
+6. **Run the tests** (`python3 -m unittest discover -s tests`). They check that every type
+   probe can detect has a registered adapter, that the README table lists every registered
+   type, and that a new adapter has a sample response, so they'll catch a half-finished
+   addition.
 
 ---
 
@@ -417,6 +429,7 @@ seen.json           jobwatch's memory of jobs already shown (auto-managed, delet
 
 adapters/           One file per supported system; each reads that system's jobs.
   common.py         Shared request headers / helpers.
+  record.py         Builds each job; the rules for nulls, blanks and ids.
   workday.py, greenhouse.py, lever.py, ...
 
 probe/              The probe tool, split into focused pieces:

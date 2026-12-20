@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 import jobwatch
+from adapters.record import is_blank
 from runtime import run_cli, write_atomic
 
 CONFIG_PATH = jobwatch.CONFIG_PATH
@@ -76,8 +77,12 @@ def take_snapshot(boards, fetch, *, workers, on_board=None):
     return {"boards": out}
 
 
-def _blank(location):
-    return not (location or "").strip()
+def _locations(board):
+    """{job id: location} of a board's snapshot, or None when it's absent or failed.
+    An older file can hold a null location, which is the same blank as ""."""
+    if board is None or board["error"]:
+        return None
+    return {i: loc or "" for i, loc in board["jobs"].items()}
 
 
 @dataclass
@@ -109,12 +114,11 @@ def diff_snapshots(before, after):
         b, a = before["boards"].get(key), after["boards"].get(key)
         d = BoardDiff(key=key, missing="before" if b is None else "after" if a is None else None,
                       error_before=b and b["error"], error_after=a and a["error"])
-        old = None if b is None or b["error"] else b["jobs"]
-        new = None if a is None or a["error"] else a["jobs"]
+        old, new = _locations(b), _locations(a)
         if old is not None:
-            d.count_before, d.blank_before = len(old), sum(map(_blank, old.values()))
+            d.count_before, d.blank_before = len(old), sum(map(is_blank, old.values()))
         if new is not None:
-            d.count_after, d.blank_after = len(new), sum(map(_blank, new.values()))
+            d.count_after, d.blank_after = len(new), sum(map(is_blank, new.values()))
         if old is not None and new is not None:
             d.added = sorted(new.keys() - old.keys())
             d.removed = sorted(old.keys() - new.keys())

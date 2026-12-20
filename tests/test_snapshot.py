@@ -118,6 +118,16 @@ class TestDiffSnapshots(unittest.TestCase):
         self.assertEqual((d.blank_before, d.blank_after), (2, 2))
         self.assertFalse(d.unchanged)
 
+    def test_older_file_with_a_null_location_still_diffs(self):
+        """Jobs had null locations before the record module; null and "" are the
+        same blank, so moving an adapter doesn't report every such job as changed."""
+        before = json.loads('{"boards": {"Acme": {"type": "adp", "url": "https://a", '
+                            '"error": null, "jobs": {"1": null, "2": null}}}}')
+        after = snap(Acme={"1": "", "2": "Toronto"})
+        [d] = snapshot.diff_snapshots(before, after)
+        self.assertEqual((d.blank_before, d.blank_after), (2, 1))
+        self.assertEqual(d.changed, [("2", "", "Toronto")])
+
     def test_failed_fetch_is_reported_not_counted_as_removals(self):
         """One 521 in the after run must not read as every job vanishing."""
         before = snap(Acme={"1": "Toronto", "2": ""})

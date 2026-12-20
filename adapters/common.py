@@ -8,6 +8,8 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from adapters.record import is_blank
+
 TIMEOUT = (5, 20)  # (connect, read) — split so reads stay generous
 
 # status=0: Workday's own 429 backoff stays the sole throttle owner.
@@ -64,7 +66,7 @@ def fill_blank_locations(board, jobs, lookup):
     rather than raising when its source fails, so the fallback can't sink a board."""
     title_ok = board.get("title_ok") or (lambda _t: True)
     for job in jobs:
-        if not job["location"] and title_ok(job["title"]):
+        if is_blank(job["location"]) and title_ok(job["title"]):
             job["location"] = lookup(job)
             polite_sleep(0.5)
 
