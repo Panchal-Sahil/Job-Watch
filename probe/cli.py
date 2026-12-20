@@ -49,7 +49,7 @@ def _handle_one(url, name, do_add):
         print(f"\n  Not added: '{res.type}' has no adapter yet.")
         return f"{res.type} (no adapter, skipped)"
 
-    # 0 jobs is valid (nothing open right now), and so is a short board; only
+    # 0 jobs is valid (nothing open right now), and so is an incomplete board; only
     # errors block the add.
     print("\n  Verifying (fetching the board the same way jobwatch will)...")
     result = _verify(res.config)
@@ -62,11 +62,11 @@ def _handle_one(url, name, do_add):
         note = "fetched 0 jobs — board is reachable but has no postings right now"
     else:
         note = f"fetched {n} job{'s' if n != 1 else ''}"
-    # A short board is still worth adding: a partial read beats none.
+    # An incomplete board is still worth adding: a partial read beats none.
     if result.shortfall:
         gap = gap_text(result.shortfall)
-        print(f"  ! The board came back short: {gap}. Adding it anyway.")
-        note += f", came back short: {gap}"
+        print(f"  ! The board came back incomplete: {gap}. Adding it anyway.")
+        note += f", came back incomplete: {gap}"
     group, count = _append_to_config(res.config)
     print(f"  ✓ Added to {CONFIG_PATH.name} in the '{group}' group "
           f"({count} of this type) — {note}")

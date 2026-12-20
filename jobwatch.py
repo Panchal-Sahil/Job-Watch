@@ -121,15 +121,16 @@ class Shortfall:
     def short(self):
         """Fewer postings received than the site declared, or a page limit that stopped
         the read with pages left. Unreadable rows count as received: they're reported
-        alongside a gap, not as one."""
+        (see _shortfall), but never as a gap."""
         return self.limit or (self.total is not None and self.read < self.total)
 
 
 def _shortfall(reports):
     """The board's Shortfall from its adapter's reports, or None when it was read in
-    full. A search run once per keyword reports each run: the board is short when any
-    run came up short against its own total, and the numbers add up."""
-    if not any(r.short for r in reports):
+    full with every row readable. A search run once per keyword reports each run: the
+    board is incomplete when any run came up short against its own total or had
+    unreadable rows, and the numbers add up."""
+    if not any(r.short or r.unreadable for r in reports):
         return None
     totals = [r.total for r in reports]
     return Shortfall(read=sum(r.read for r in reports),
@@ -140,8 +141,13 @@ def _shortfall(reports):
 
 
 def gap_text(shortfall):
-    """A short board's gap in words: "read 18,947 of about 39,393"."""
+    """An incomplete board's gap in words: "read 18,947 of about 39,393". A board that
+    isn't short but had unreadable rows gets words that claim no gap: "all 21
+    received, 2 couldn't be read"."""
     s = shortfall
+    if s.unreadable and not s.short:
+        got = f"{s.read:,} received" if s.total is None else f"all {s.read:,} received"
+        return f"{got}, {s.unreadable:,} couldn't be read"
     of = "an unknown total" if s.total is None else f"{'about ' if s.estimate else ''}{s.total:,}"
     text = f"read {s.read:,} of {of}"
     if s.unreadable:
@@ -154,7 +160,8 @@ def gap_text(shortfall):
 @dataclass
 class BoardResult:
     """What one board's fetch came back with. `jobs` is empty when `error` is set;
-    `shortfall` is set only when the board came back short."""
+    `shortfall` is set only when the board came back incomplete: short, or with rows
+    it couldn't read."""
     name: str
     jobs: list
     error: str = None
@@ -172,8 +179,8 @@ def make_fetcher(config):
     board dict: `query` (from `query_terms`), `resolve_multi_location`, `title_ok`.
     It also hands each fetch its own `report_read` callable (common.report_read), so
     boards fetched at the same time can't report into each other. A board that came
-    back short keeps its jobs and gets a `shortfall`; one that declares postings but
-    returns none fails.
+    back short, or with rows it couldn't read, keeps its jobs and gets a `shortfall`;
+    one that declares postings but returns none fails.
     """
     common.DELAY_SCALE = config["request_delay_scale"]
     workday_mod.POD_LIMIT = config["workday_pod_limit"]
@@ -353,11 +360,11 @@ def report_lines(result):
 
 
 def short_lines(result):
-    """The short-board block, unindented; [] when every board was read in full. Shared
-    by stdout and the saved log."""
+    """The incomplete-board block, unindented; [] when every board was read in full.
+    Shared by stdout and the saved log."""
     if not result.short:
         return []
-    return ([f"{len(result.short)} board(s) came back short:"]
+    return ([f"{len(result.short)} board(s) came back incomplete:"]
             + [f"  ~ {name}: {gap_text(gap)}" for name, gap in result.short])
 
 

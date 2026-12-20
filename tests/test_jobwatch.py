@@ -455,6 +455,16 @@ class TestMakeFetcher(unittest.TestCase):
                 result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
                 self.assertEqual((result.error, result.shortfall), (error, None))
 
+    def test_unreadable_rows_on_a_full_read_are_reported_but_not_short(self):
+        def fake(board):
+            common.report_read(board, read=21, total=21, unreadable=2)
+            return [posting("f:1")]
+
+        with mock.patch.dict(jobwatch.ADAPTERS, {"fake": fake}):
+            result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=21, total=21, unreadable=2))
+        self.assertFalse(result.shortfall.short)
+
     def test_success_is_a_named_result(self):
         with mock.patch.dict(jobwatch.ADAPTERS, {"fake": lambda b: [posting("a:1")]}):
             result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
@@ -677,6 +687,20 @@ class TestReportLines(unittest.TestCase):
         self.assertEqual(jobwatch.report_lines(res), ["No new matching jobs."])
 
 
+class TestGapText(unittest.TestCase):
+    def test_a_gap(self):
+        self.assertEqual(jobwatch.gap_text(jobwatch.Shortfall(read=18, total=39)),
+                         "read 18 of 39")
+
+    def test_unreadable_rows_without_a_gap_claim_none(self):
+        self.assertEqual(jobwatch.gap_text(jobwatch.Shortfall(read=21, total=21, unreadable=2)),
+                         "all 21 received, 2 couldn't be read")
+
+    def test_unreadable_rows_without_a_total_claim_no_total(self):
+        self.assertEqual(jobwatch.gap_text(jobwatch.Shortfall(read=21, unreadable=2)),
+                         "21 received, 2 couldn't be read")
+
+
 class TestMain(unittest.TestCase):
     """A whole run through main(): what reaches stdout and the saved log. The config,
     seen.json and output folder are temp files; the boards use a fake adapter."""
@@ -685,6 +709,7 @@ class TestMain(unittest.TestCase):
         "Est": dict(read=18947, total=39393, estimate=True),
         "Unknown": dict(read=2000, total=None, limit=True),
         "Odd": dict(read=21, total=23, unreadable=2),
+        "Zed": dict(read=21, total=21, unreadable=2),
     }
 
     def setUp(self):
@@ -727,13 +752,14 @@ class TestMain(unittest.TestCase):
         [log] = self.out_dir.iterdir()
         return stdout.getvalue(), log.read_text()
 
-    SHORT = ["3 board(s) came back short:",
+    SHORT = ["4 board(s) came back incomplete:",
              "  ~ Est: read 18,947 of about 39,393",
              "  ~ Odd: read 21 of 23, 2 of them unreadable",
-             "  ~ Unknown: read 2,000 of an unknown total, stopped at the page limit"]
+             "  ~ Unknown: read 2,000 of an unknown total, stopped at the page limit",
+             "  ~ Zed: all 21 received, 2 couldn't be read"]
 
     def test_short_boards_are_listed_on_stdout_and_in_the_log(self):
-        stdout, log = self._main(["Full", "Est", "Unknown", "Odd", "Bust"])
+        stdout, log = self._main(["Full", "Est", "Unknown", "Odd", "Zed", "Bust"])
         self.assertIn("\n".join(["", *(f"  {line}" for line in self.SHORT), ""]), stdout)
         self.assertIn("\n".join(["", *self.SHORT, ""]), log)
         self.assertNotIn("~ Full", stdout + log)

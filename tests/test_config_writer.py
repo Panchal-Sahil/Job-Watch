@@ -130,7 +130,7 @@ class TestVerify(ConfigWriterCase):
 
 
 class TestAddShortBoard(ConfigWriterCase):
-    """probe --add still adds a board that came back short, and says how short."""
+    """probe --add still adds a board that came back incomplete, and says what it missed."""
 
     def test_short_board_is_added_and_its_gap_printed(self):
         import contextlib
@@ -158,7 +158,7 @@ class TestAddShortBoard(ConfigWriterCase):
              contextlib.redirect_stdout(out):
             status = cli._handle_one("https://x", None, do_add=True)
         self.assertEqual(self.read_boards(), [old, entry])
-        self.assertIn("came back short: read 20 of 39", out.getvalue())
+        self.assertIn("came back incomplete: read 20 of 39", out.getvalue())
         self.assertIn("read 20 of 39", status)  # the summary, which goes in probe's log
 
 if __name__ == "__main__":

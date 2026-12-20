@@ -3246,11 +3246,14 @@ class TestADPShortfall(unittest.TestCase):
         self.assertEqual(len(result.jobs), 19)
         self.assertEqual(result.shortfall, jobwatch.Shortfall(read=21, total=23, unreadable=2))
 
-    def test_unreadable_rows_on_a_full_read_are_not_a_shortfall(self):
-        """Unreadable rows count as received, so every declared row arriving is a full read."""
+    def test_unreadable_rows_on_a_full_read_are_reported_but_not_short(self):
+        """Unreadable rows count as received, so every declared row arriving is a full
+        read, but the 2 lost jobs are still reported."""
         rows = [self._req(i) for i in range(19)] + ["not a posting", None]
         result = self._fetch({1: rows[:20], 21: rows[20:]}, total=21)
-        self.assertEqual((len(result.jobs), result.error, result.shortfall), (19, None, None))
+        self.assertEqual((len(result.jobs), result.error), (19, None))
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=21, total=21, unreadable=2))
+        self.assertFalse(result.shortfall.short)
 
     def test_declared_postings_all_unreadable_fails(self):
         result = self._fetch({1: ["not a posting", 7]}, total=2)
