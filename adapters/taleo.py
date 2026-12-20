@@ -26,7 +26,8 @@ Both report the read (common.report_read): a board that ends with fewer jobs tha
 the site declares keeps them and reports the gap. Enterprise compares against the
 latest total from a page with jobs, since one past the end can declare 0; a job is
 only found by its id run, so it has no unreadable rows to report. Business Edition
-counts a job link its row pattern can't read as unreadable. A page that isn't a job
+reads each row from its job link up to the next one, and counts a job link its row
+pattern can't read as unreadable, without touching the rows around it. A page that isn't a job
 list, or declares no total, still fails the board.
 """
 
@@ -177,11 +178,13 @@ def _fetch_enterprise(board, host, section, company):
     return jobs
 
 
-# Business Edition result rows: the job link, then one <div> per configured column.
-_TBE_ROW = re.compile(r'<a href="([^"]*viewRequisition[^"]*)" class="viewJobLink">(.*?)</a>'
-                      r'\s*</h4>((?:\s*<div[^>]*>.*?</div>)*)', re.S)
+# Business Edition result rows. Each job link opens one row, read or not, and the row
+# runs to the next job link: the link, its title up to its own </a>, the heading's
+# </h4>, then one <div> per configured column.
+_TBE_LINK = re.compile(r'<a [^>]*class="viewJobLink"')
+_TBE_ROW = re.compile(r'<a href="([^"]*viewRequisition[^"]*)" class="viewJobLink">'
+                      r'((?:(?!</a>).)*)</a>\s*</h4>((?:\s*<div[^>]*>.*?</div>)*)', re.S)
 _TBE_CELL = re.compile(r"<div[^>]*>(.*?)</div>", re.S)
-_TBE_LINK = 'class="viewJobLink"'  # one per result row, read or not
 _TBE_NEXT = re.compile(r'<a href="([^"]+)" class="jscroll-next"')
 _TBE_TOTAL = re.compile(r'class="oracletaleocwsv2-panel-number"[^>]*>\s*(\d+)')
 # The sort picker names the columns in display order; the first is the title.
@@ -199,6 +202,13 @@ def _is_business_edition(url):
 
 def _text(fragment):
     return html.unescape(re.sub(r"<[^>]+>", "", fragment)).strip()
+
+
+def _rows(page):
+    """The page cut into result rows: each from one job link to the next, so a job
+    link the row pattern can't read takes nothing from the rows around it."""
+    starts = [m.start() for m in _TBE_LINK.finditer(page)]
+    return [page[s:e] for s, e in zip(starts, starts[1:] + [len(page)])]
 
 
 def _columns(page):
@@ -247,9 +257,9 @@ def _fetch_business(board, company):
     date_fmt = _date_format(r.text)
     jobs, seen, unreadable = [], set(), 0
     while True:
-        added, rows = 0, _TBE_ROW.findall(r.text)
-        unreadable += r.text.count(_TBE_LINK) - len(rows)
-        for href, title, cells in rows:
+        rows = [_TBE_ROW.match(row) for row in _rows(r.text)]
+        added, unreadable = 0, unreadable + rows.count(None)
+        for href, title, cells in (m.groups() for m in rows if m):
             cells = [_text(c) for c in _TBE_CELL.findall(cells)]
             if len(cells) != width:  # columns don't line up: guess nothing
                 cells = [""] * width
