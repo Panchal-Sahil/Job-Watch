@@ -451,15 +451,28 @@ class TestRippleMatch(AdapterTestCase):
             ripplematch.fetch_ripplematch({"url": "https://app.ripplematch.com/x"})
 
     def test_refuses_unnarrowed_universe(self):
-        # If the company filter silently stops applying, total_items balloons —
-        # the adapter must bail loudly, not page millions of rows.
-        big = jresp(payload={"jobs": [], "pagination": {
-            "page": 1, "total_items": 2262689, "has_next": True}})
-        with self.assertRaises(ValueError):
-            self.run_adapter(
-                ripplematch, ripplematch.fetch_ripplematch,
-                {"company": "Acme", "url": "https://app.ripplematch.com/x"},
-                [("GET", "app.ripplematch.com/api/public/jobs/unified", big)])
+        # The live API (2026-12-19) sends no total_items: a company filter it ignores
+        # shows as a full first page of other companies with more pages to come. The
+        # adapter must bail on page 1, naming the filter, not page through the cap.
+        others = [self._job(f"o{n}", f"Company {n}") for n in range(20)]
+        big = jresp(payload={"jobs": others, "pagination": {
+            "page": 1, "per_page": 20, "has_next": True, "has_prev": False}})
+        rules = [("GET", "app.ripplematch.com/api/public/jobs/unified", big)]
+        with fakehttp.offline(ripplematch, rules) as fake, \
+                self.assertRaisesRegex(ValueError, "'Acme'.*isn't narrowing"):
+            ripplematch.fetch_ripplematch(
+                {"company": "Acme", "url": "https://app.ripplematch.com/x"})
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_empty_first_page_with_more_to_come_is_not_refused(self):
+        page = jresp(payload={"jobs": [], "pagination": {"page": 1, "has_next": True}})
+        empty = jresp(payload={"jobs": [], "pagination": {"page": 2, "has_next": False}})
+        jobs, _ = self.run_adapter(
+            ripplematch, ripplematch.fetch_ripplematch,
+            {"company": "Acme", "url": "https://app.ripplematch.com/x"},
+            [("GET", "app.ripplematch.com/api/public/jobs/unified",
+              lambda url, params, **kw: page if params["page"] == 1 else empty)])
+        self.assertEqual(jobs, [])
 
 
 class TestSmartRecruiters(AdapterTestCase):
@@ -4137,6 +4150,15 @@ class TestRippleMatchShortfall(unittest.TestCase):
         self.assertEqual((len(mixed.jobs), mixed.error, mixed.shortfall), (1, None, None))
         only = self._fetch({1: (others, False, 2)})
         self.assertEqual((only.jobs, only.error, only.shortfall), ([], None, None))
+
+    def test_a_filter_that_does_not_narrow_fails_the_board(self):
+        """No total comes any more: page 1 mostly of other companies, with pages left,
+        means the API ignored the filter. That fails the board, not the page limit."""
+        others = [self._row(n, f"Other {n}") for n in range(2)]
+        result = self._fetch({p: (others + self.rows(p, p + 1), True, None) for p in (1, 2)})
+        self.assertEqual((result.jobs, result.shortfall), ([], None))
+        self.assertIn("company filter 'Acme Corp'", result.error)
+        self.assertIn("isn't narrowing", result.error)
 
     def test_a_declared_total_with_empty_later_pages_is_a_gap(self):
         result = self._fetch({1: (self.rows(0, 3), True, 5), 2: ([], False, 0)})

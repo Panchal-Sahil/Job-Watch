@@ -1,12 +1,17 @@
 """RippleMatch public job-board adapter. The `company` filter is the company's
 display name, not the URL slug; without it the API returns millions of rows.
 
+The filter is a name search, so it can leak other companies' postings; those are
+dropped. But if the API ignores the filter, page 1 comes back full of other companies
+with more pages to come. When most of page 1's postings are other companies' and
+`has_next` is set, the adapter refuses the board, naming the filter. (A display name
+the API doesn't know returns no rows, not the whole board.)
+
 The read is reported (common.report_read), counting postings by `id` before those of
-other companies are dropped (the name search leaks them; dropping them is no gap). A
-row that isn't a posting object counts as received but unreadable. Since 2026-12 the
-API no longer sends `total_items`, so `PAGE_CAP` stopping the read with `has_next`
-still set is usually the only sign of a short board; a total is still compared, and
-still guarded by `MAX_TOTAL`, when one comes.
+other companies are dropped (dropping them is no gap). A row that isn't a posting
+object counts as received but unreadable. Since 2026-12 the API no longer sends
+`total_items`, so `PAGE_CAP` stopping the read with `has_next` still set is usually
+the only sign of a short board; a total is still compared when one comes.
 """
 
 import html
@@ -19,10 +24,13 @@ from adapters.record import drop_nulls, join_places, make_job
 
 API = "https://app.ripplematch.com/api/public/jobs/unified"
 
-# Without the company filter the API returns ~2.2M rows. Anything above this
-# means the filter silently stopped working.
-MAX_TOTAL = 5000
 PAGE_CAP = 50
+
+
+def _same_company(posting, want):
+    # Server filter is a name search: substring can leak other companies.
+    cn = (posting.get("companyName") or "").strip().lower()
+    return want in cn or cn in want
 
 
 def fetch_ripplematch(board):
@@ -45,19 +53,18 @@ def fetch_ripplematch(board):
         pag = data.get("pagination") or {}
         declared = latest_total(declared, pag.get("total_items"), received)
 
-        total = pag.get("total_items") or 0
-        if total > MAX_TOTAL:
-            raise ValueError(
-                f"ripplematch company filter '{company}' matched {total} jobs — "
-                "the filter isn't narrowing (refusing to page the whole board)")
-
         postings = [p for p in data["jobs"] if isinstance(p, dict)]
+        others = sum(not _same_company(p, want) for p in postings)
+        if page == 1 and pag.get("has_next") and others * 2 > len(postings):
+            raise ValueError(
+                f"ripplematch company filter '{company}' isn't narrowing: {others} of "
+                f"page 1's {len(postings)} postings are other companies' and more pages "
+                "follow (refusing to page the whole board)")
+
         unreadable += received - len(postings)
         rows += postings
         for p in postings:
-            # Server filter is a name search — substring can leak other companies.
-            cn = (p.get("companyName") or "").strip().lower()
-            if want not in cn and cn not in want:
+            if not _same_company(p, want):
                 continue
             jobs.append(make_job(
                 board, "ripplematch", p.get("id"),
