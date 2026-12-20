@@ -1557,20 +1557,21 @@ class TestSuccessFactorsModern(AdapterTestCase):
                              "unifiedStandardStart": "2026-01-01"}}
 
     def test_paging_past_end_keeps_jobs(self):
-        """The board shrank mid-fetch: pages 0-1 declared 25 jobs, page 2 declares
-        15, so it is past the end and answers without jobSearchResult (Teck's shape)."""
+        """The board shrank mid-fetch: pages 0-1 declared 25 jobs, then it declares
+        15, so page 2 is past the end and answers without jobSearchResult (Teck's
+        shape). An empty page's total isn't trusted (it could be 0), so the next pass
+        re-reads the board and meets the 15 it now declares."""
         posts = []
 
         def route(url, **kw):
             page = json.loads(kw["data"])["pageNumber"]  # modern path posts data=, not json=
             posts.append(page)
-            if page == 0:
-                return jresp(payload={"totalJobs": 25,
-                                      "jobSearchResult": [self._item(i) for i in range(10)]})
-            if page == 1:
-                return jresp(payload={"totalJobs": 25,
-                                      "jobSearchResult": [self._item(i) for i in range(10, 15)]})
-            return jresp(payload={"totalJobs": 15})
+            total = 25 if len(posts) <= 2 else 15
+            rows = range(page * 10, min(page * 10 + 10, 15))
+            if not rows:
+                return jresp(payload={"totalJobs": total})
+            return jresp(payload={"totalJobs": total,
+                                  "jobSearchResult": [self._item(i) for i in rows]})
 
         jobs, _ = self.run_adapter(
             successfactors, successfactors.fetch_successfactors,
@@ -1581,7 +1582,7 @@ class TestSuccessFactorsModern(AdapterTestCase):
         self.assertEqual(len(jobs), 15)  # NOT 0 (the bug), NOT discarded
         self.assertEqual(jobs[0]["id"], "sf:careers.acme.com:0")
         self.assertEqual(jobs[0]["location"], "Vancouver, BC")
-        self.assertEqual(posts, [0, 1, 2])  # the new total is met: no second pass
+        self.assertEqual(posts, [0, 1, 2, 0, 1])  # the second pass meets the new total
 
     def _fetch_pages(self, route, reports=None):
         """Fetch a modern board whose jobs API answers every POST through `route`.
@@ -1886,6 +1887,22 @@ class TestSuccessFactorsModernShortfall(unittest.TestCase):
         self.assertEqual(len(result.jobs), 10)
         self.assertEqual(result.shortfall, jobwatch.Shortfall(read=10, total=25))
         self.assertEqual(posts, [0, 1] + [0, 1] * (successfactors._MAX_PASSES - 1))
+
+    def test_an_empty_page_declaring_no_jobs_keeps_the_total_before_it(self):
+        result, _ = self._fetch(lambda p: (self.items(0, 10), 25) if p == 0 else ([], 0))
+        self.assertEqual((len(result.jobs), result.error), (10, None))
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=10, total=25))
+
+    def test_a_later_page_that_is_not_a_job_list_fails(self):
+        def page(url, data=None, **kw):
+            if json.loads(data)["pageNumber"] == 0:
+                return jresp(payload={"totalJobs": 15, "jobSearchResult": self.items(0, 10)})
+            return jresp(payload={"error": "session expired"})
+        result = faults.fetch_offline(self.BOARD, [
+            ("GET", "careers.acme.com/search", jresp(text="ok")),
+            ("POST", "/services/recruiting/v1/jobs", page)])
+        self.assertEqual(result.jobs, [])
+        self.assertIn("page 1 failed", result.error)
 
     def test_full_read_reports_nothing(self):
         result, posts = self._fetch(lambda p: (self.items(10 * p, min(10 * p + 10, 15)), 15))
@@ -2601,6 +2618,13 @@ class TestSuccessFactorsClassicShortfall(unittest.TestCase):
                 self.assertEqual(len(result.jobs), 2)
                 self.assertEqual(result.shortfall,
                                  jobwatch.Shortfall(read=3, total=total, unreadable=1))
+
+    def test_an_unreadable_tile_whose_markup_changes_between_sorts_counts_once(self):
+        def tiles(start, sort):
+            return [1, 2, self.GARBLED.replace("job-tile", f"job-tile {sort[0]}")] \
+                if start == 0 else []
+        result = self._fetch(tiles, total=4)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=3, total=4, unreadable=1))
 
     def test_declared_postings_but_none_returned_fails(self):
         result = self._fetch(lambda start, sort: [], total=5)
