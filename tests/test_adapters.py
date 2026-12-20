@@ -4151,6 +4151,14 @@ class TestRippleMatchShortfall(unittest.TestCase):
         only = self._fetch({1: (others, False, 2)})
         self.assertEqual((only.jobs, only.error, only.shortfall), ([], None, None))
 
+    def test_a_minority_of_other_companies_with_pages_left_is_no_failure(self):
+        """A narrowing search may leak other companies onto a page with more to come;
+        as long as they aren't most of page 1, the board reads normally."""
+        tie = [self._row(8, "Zed Inc")] + self.rows(0, 1)
+        pages = {1: (tie, True, None), 2: ([self._row(9, "Zed Inc")] + self.rows(1, 3), False, None)}
+        result = self._fetch(pages)
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (3, None, None))
+
     def test_a_filter_that_does_not_narrow_fails_the_board(self):
         """No total comes any more: page 1 mostly of other companies, with pages left,
         means the API ignored the filter. That fails the board, not the page limit."""

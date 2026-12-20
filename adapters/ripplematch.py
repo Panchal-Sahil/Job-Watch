@@ -54,8 +54,9 @@ def fetch_ripplematch(board):
         declared = latest_total(declared, pag.get("total_items"), received)
 
         postings = [p for p in data["jobs"] if isinstance(p, dict)]
-        others = sum(not _same_company(p, want) for p in postings)
-        if page == 1 and pag.get("has_next") and others * 2 > len(postings):
+        mine = [p for p in postings if _same_company(p, want)]
+        others = len(postings) - len(mine)
+        if page == 1 and pag.get("has_next") and others > len(mine):  # mostly others
             raise ValueError(
                 f"ripplematch company filter '{company}' isn't narrowing: {others} of "
                 f"page 1's {len(postings)} postings are other companies' and more pages "
@@ -63,9 +64,7 @@ def fetch_ripplematch(board):
 
         unreadable += received - len(postings)
         rows += postings
-        for p in postings:
-            if not _same_company(p, want):
-                continue
+        for p in mine:
             jobs.append(make_job(
                 board, "ripplematch", p.get("id"),
                 title=html.unescape(p.get("roleName") or ""),
