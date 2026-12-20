@@ -1,7 +1,8 @@
 """The shared fault test: one odd posting must never cost a board its other jobs.
 
 Runs every registered adapter that has moved onto adapters/record.py against its
-sample response (tests/faults.py) with each field knocked out in turn.
+sample response (tests/faults.py) with each field knocked out in turn, and, for JSON,
+with each object field sent as an empty value of another kind.
 """
 
 import os
@@ -26,6 +27,16 @@ class TestEveryAdapter(unittest.TestCase):
             with self.subTest(type=kind):
                 self.assertEqual(sample.board["type"], kind)
                 self.assertEqual(lost_postings(sample), [])
+
+    def test_empty_value_of_another_kind_costs_no_other_posting(self):
+        """Some sites send "", [] or false for an object, list or text with nothing in
+        it. Dropping nulls doesn't cover those. An HTML or XML sample has no such values."""
+        for kind, sample in SAMPLES.items():
+            if sample.empty is not None:
+                continue
+            for value in ("", [], False):
+                with self.subTest(type=kind, value=value):
+                    self.assertEqual(lost_postings(sample, value), [])
 
 
 class TestUnaccounted(unittest.TestCase):

@@ -381,8 +381,10 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
    `id` is the dedup key, so it must be stable between runs. Give `make_job` a prefix
    (usually `"<type>:<company>"`) and the site's own id for the posting, or `None` if the
    posting has no id: `make_job` then makes one from the title and location. Pass the
-   site's JSON through `drop_nulls` before reading it, and join the parts of a location
-   with `join_places`. Those three keep one odd posting from costing you the whole board.
+   site's JSON through `drop_nulls` before reading it, then read fields with
+   `x.get(key) or {}` rather than `x.get(key, {})`, because some sites send `""`, `[]` or
+   `false` for an empty object. Join the parts of a location with `join_places`. Together
+   these keep one odd posting from costing you the whole board.
 
    `adapters/adp.py` is the example to copy. Shared helpers (`HTTP`, `HEADERS`,
    `BROWSER_UA`, `_slug_from_url`) live in `adapters/common.py`.

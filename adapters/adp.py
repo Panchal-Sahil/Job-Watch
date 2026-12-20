@@ -50,15 +50,15 @@ def _board_params(board):
 # The helpers below read a requisition that has been through drop_nulls.
 
 def _string_field(req, code):
-    for f in req.get("customFieldGroup", {}).get("stringFields", []):
-        if f.get("nameCode", {}).get("codeValue") == code:
-            return f.get("stringValue", "").strip()
+    for f in (req.get("customFieldGroup") or {}).get("stringFields") or []:
+        if (f.get("nameCode") or {}).get("codeValue") == code:
+            return (f.get("stringValue") or "").strip()
     return ""
 
 
 def _location(req):
-    names = (loc.get("nameCode", {}).get("shortName", "").strip()
-             for loc in req.get("requisitionLocations", []))
+    names = (((loc.get("nameCode") or {}).get("shortName") or "").strip()
+             for loc in req.get("requisitionLocations") or [])
     return join_places(" ; ", dict.fromkeys(names))
 
 
@@ -76,9 +76,9 @@ def fetch_adp(board):
         r = HTTP.get(url, headers=_HEADERS, timeout=TIMEOUT)
         r.raise_for_status()
         data = drop_nulls(r.json())
-        page = data.get("jobRequisitions", [])
+        page = data.get("jobRequisitions") or []
         reqs.extend(page)
-        total = data.get("meta", {}).get("totalNumber", 0)
+        total = (data.get("meta") or {}).get("totalNumber") or 0
         # A dropped null row leaves this short, so the next page re-reads a row
         # (same id, so it shows once). Assuming full pages could skip one instead.
         skip += len(page)
@@ -93,9 +93,9 @@ def fetch_adp(board):
         link_q.pop("locale")
         jobs.append(make_job(
             board, f"adp:{cid}", key,
-            title=html.unescape(req.get("requisitionTitle", "")),
+            title=html.unescape(req.get("requisitionTitle") or ""),
             location=_location(req),
-            posted=req.get("postDate", "")[:10],
+            posted=(req.get("postDate") or "")[:10],
             url=f"{_JOB_PAGE}?{urlencode(link_q)}" if not is_blank(key) else "",
             company=company,
         ))
