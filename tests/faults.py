@@ -442,21 +442,124 @@ def _yello():
         rows=("jobs",), serve=yello_rules, empty="")
 
 
+def oracle_rules(payload):
+    """Serve `payload` as Oracle does: the 200 postings from the finder's offset on."""
+    def page(url, params, **kw):
+        offset = int(params["finder"].rsplit("offset=", 1)[1])
+        items = [{**item, "requisitionList": item["requisitionList"][offset:offset + 200]}
+                 if item.get("requisitionList") else item for item in payload["items"]]
+        return fakehttp.jresp(payload={**payload, "items": items})
+    return [("GET", "acme.fa.ca2.oraclecloud.com/hcmRestApi", page)]
+
+
+def _oracle():
+    def req(n, title, place):
+        return {"Id": f"{n}", "Title": title, "PostedDate": "2026-12-01",
+                "PrimaryLocation": place,
+                "secondaryLocations": [{"Name": "Remote, Canada"}, {"Name": "Boston, MA"}]}
+
+    return Sample(
+        board={"name": "Acme", "type": "oracle", "url": "https://acme.fa.ca2.oraclecloud.com"
+                                                        "/hcmUI/CandidateExperience/en/sites/CX_1"},
+        payload={"items": [{"TotalJobsCount": 2,
+                            "requisitionList": [req(1, "Dev Intern", "Toronto, ON"),
+                                                req(2, "QA Intern", "Ottawa, ON")]}]},
+        rows=("items", 0, "requisitionList"), serve=oracle_rules)
+
+
+def _smartrecruiters():
+    def posting(n, title, city):
+        return {"id": f"74400{n}", "name": title, "releasedDate": "2026-12-01T09:00:00.000Z",
+                "location": {"city": city, "region": "ON", "country": "ca"}}
+
+    return Sample(
+        board={"name": "Acme", "type": "smartrecruiters",
+               "url": "https://careers.smartrecruiters.com/Acme"},
+        payload={"totalFound": 2, "content": [posting(1, "Dev Intern", "Toronto"),
+                                              posting(2, "QA Intern", "Ottawa")]},
+        rows=("content",),
+        serve=_serving("GET", "api.smartrecruiters.com/v1/companies/Acme/postings"))
+
+
+def _ukg():
+    def posting(n, title, city):
+        address = {"City": city, "State": {"Code": "ON"}, "Country": {"Code": "CAN"}}
+        return {"Id": f"guid-{n}", "Title": title, "PostedDate": "2026-12-01T09:00:00.000Z",
+                "Locations": [{"LocalizedDescription": f"{city} Office", "LocalizedName": city,
+                               "Address": address},
+                              {"LocalizedDescription": None, "LocalizedName": None,
+                               "Address": address}]}
+
+    return Sample(
+        board={"name": "Acme", "type": "ukg",
+               "url": "https://recruiting.ultipro.ca/ACME1000/JobBoard/abc-guid/"},
+        payload={"totalCount": 2, "opportunities": [posting(1, "Dev Intern", "Toronto"),
+                                                    posting(2, "QA Intern", "Ottawa")]},
+        rows=("opportunities",),
+        serve=_serving("POST", "ACME1000/JobBoard/abc-guid/JobBoardView/LoadSearchResults"))
+
+
+def dayforce_rules(payload):
+    """Serve `payload["search"]` behind Dayforce's landing page and CSRF token."""
+    csrf = {"csrfToken": payload["csrfToken"]}
+    return [("GET", "/api/auth/csrf", fakehttp.jresp(payload=csrf)),
+            ("POST", "/api/geo/acme/jobposting/search", fakehttp.jresp(payload=payload["search"])),
+            ("GET", "jobs.dayforcehcm.com", fakehttp.jresp(text="<html>landing</html>"))]
+
+
+def _dayforce():
+    def posting(n, title, city):
+        return {"jobPostingId": n, "jobTitle": title,
+                "postingStartTimestampUTC": "2026-12-01T09:00:00Z",
+                "postingLocations": [{"cityName": city, "stateCode": "ON",
+                                      "formattedAddress": f"{city}, ON, Canada"},
+                                     {"cityName": None, "stateCode": None,
+                                      "formattedAddress": "Remote, Canada"}]}
+
+    return Sample(
+        board={"name": "Acme", "type": "dayforce",
+               "url": "https://jobs.dayforcehcm.com/en-CA/acme/CANDIDATEPORTAL"},
+        payload={"csrfToken": "tok123",
+                 "search": {"offset": 0, "count": 2, "maxCount": 2,
+                            "jobPostings": [posting(1, "Dev Intern", "Toronto"),
+                                            posting(2, "QA Intern", "Ottawa")]}},
+        rows=("search", "jobPostings"), serve=dayforce_rules)
+
+
+def _ripplematch():
+    def posting(n, title, place):
+        return {"id": f"rm{n}", "companyName": "Acme Corp", "roleName": title,
+                "locations": [place, "Remote"], "postedDate": "2026-12-01T09:00:00.357272",
+                "applyUrl": f"https://app.ripplematch.com/v2/public/job/rm{n}"}
+
+    return Sample(
+        board={"name": "Acme", "type": "ripplematch", "company": "Acme Corp",
+               "url": "https://app.ripplematch.com/v2/public/company/acme"},
+        payload={"jobs": [posting(1, "Dev Intern", "Toronto"), posting(2, "QA Intern", "Ottawa")],
+                 "pagination": {"page": 1, "total_items": 2, "has_next": False}},
+        rows=("jobs",), serve=_serving("GET", "app.ripplematch.com/api/public/jobs/unified"))
+
+
 SAMPLES = {
     "adp": _adp(),
     "ashby": _ashby(),
     "avature": _avature(),
     "bamboohr": _bamboohr(),
+    "dayforce": _dayforce(),
     "gem": _gem(),
     "greenhouse": _greenhouse(),
     "jazzhr": _jazzhr(),
     "jobvite": _jobvite(),
     "lever": _lever(),
+    "oracle": _oracle(),
     "pinpoint": _pinpoint(),
     "radancy": _radancy(),
     "recruitee": _recruitee(),
+    "ripplematch": _ripplematch(),
     "rippling": _rippling(),
+    "smartrecruiters": _smartrecruiters(),
     "teamtailor": _teamtailor(),
+    "ukg": _ukg(),
     "workable": _workable(),
     "yello": _yello(),
     "zohorecruit": _zohorecruit(),
@@ -465,7 +568,6 @@ SAMPLES = {
 # Types not on adapters/record.py yet. Moving one means deleting its line here and
 # giving it a sample above; a new adapter starts with a sample and never goes here.
 NOT_MOVED = {
-    "dayforce", "oracle", "ripplematch", "smartrecruiters", "ukg",            # #103
     "eightfold", "icims", "phenom",                                           # #104
     "successfactors", "taleo",                                                # #105
     "workday",                                                                # #106

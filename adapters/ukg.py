@@ -2,20 +2,21 @@
 
 from urllib.parse import urlparse
 
-from adapters.common import BROWSER_UA, HTTP, polite_sleep, TIMEOUT
+from adapters.common import BROWSER_UA, HTTP, declared_total, polite_sleep, TIMEOUT
+from adapters.record import drop_nulls, is_blank, join_places, make_job
+
+_PAGE_SIZE = 100
 
 
 def _location(loc):
     """A location's description; some boards send it null, so fall back to its
     name, then to the city/state/country codes of its address."""
-    if loc.get("LocalizedDescription"):
-        return loc["LocalizedDescription"]
-    if loc.get("LocalizedName"):
-        return loc["LocalizedName"]
+    for field in ("LocalizedDescription", "LocalizedName"):
+        if not is_blank(loc.get(field)):
+            return loc[field]
     addr = loc.get("Address") or {}
-    parts = [addr.get("City"), (addr.get("State") or {}).get("Code"),
-             (addr.get("Country") or {}).get("Code")]
-    return ", ".join(p for p in parts if p)
+    return join_places(", ", (addr.get("City"), (addr.get("State") or {}).get("Code"),
+                              (addr.get("Country") or {}).get("Code")))
 
 
 def fetch_ukg(board):
@@ -33,26 +34,26 @@ def fetch_ukg(board):
 
     jobs, skip, total = [], 0, None
     while True:
-        body = {"opportunitySearch": {"Top": 100, "Skip": skip, "QueryString": "",
+        body = {"opportunitySearch": {"Top": _PAGE_SIZE, "Skip": skip, "QueryString": "",
                                       "OrderBy": [], "Filters": []}}
         r = HTTP.post(api, headers=headers, json=body, timeout=TIMEOUT)
         r.raise_for_status()
-        data = r.json()
-        opps = data.get("opportunities", [])
+        data = drop_nulls(r.json())
+        opps = data["opportunities"]
         for p in opps:
-            locs = "; ".join(filter(None, map(_location, p.get("Locations") or [])))
             jid = p.get("Id")
-            jobs.append({
-                "id": f"ukg:{tenant}:{jid}",
-                "title": (p.get("Title") or "").strip(),
-                "location": locs,
-                "posted": (p.get("PostedDate") or "")[:10],
-                "url": f"https://{host}/{tenant}/JobBoard/{guid}/OpportunityDetail?opportunityId={jid}",
-                "company": company,
-            })
+            jobs.append(make_job(
+                board, f"ukg:{tenant}", jid,
+                title=p.get("Title"),
+                location=join_places("; ", map(_location, p.get("Locations") or [])),
+                posted=(p.get("PostedDate") or "")[:10],
+                url=(f"https://{host}/{tenant}/JobBoard/{guid}/OpportunityDetail"
+                     f"?opportunityId={jid}" if not is_blank(jid) else ""),
+                company=company,
+            ))
         if total is None:
-            total = data.get("totalCount", 0)
-        skip += 100
+            total = declared_total(data.get("totalCount"), opps, _PAGE_SIZE)
+        skip += _PAGE_SIZE
         if not opps or skip >= total:
             break
         polite_sleep(0.3)
