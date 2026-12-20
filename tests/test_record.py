@@ -18,7 +18,7 @@ import jobwatch
 from adapters.common import fill_blank_locations
 from adapters.record import drop_nulls, join_places, make_job
 from tests.faults import (SAMPLES, adp_rules, fetch_offline, greenhouse_rules, icims_rules,
-                          successfactors_rules, yello_rules)
+                          yello_rules)
 from tests.fakehttp import jresp
 
 
@@ -117,6 +117,15 @@ class TestBlankLocationLookup(unittest.TestCase):
         self.assertEqual([j["location"] for j in jobs], ["Toronto", "Ottawa"])
 
 
+def _parent(row, path):
+    """(the dict holding a field, the field's name) for a field path in `row`, where
+    "response.id" is `row["response"]["id"]`."""
+    *steps, field = path.split(".")
+    for step in steps:
+        row = row[step]
+    return row, field
+
+
 class TestPostingsWithoutAnId(unittest.TestCase):
     """Each type's sample with every id field taken out of its postings."""
 
@@ -142,11 +151,8 @@ class TestPostingsWithoutAnId(unittest.TestCase):
                 payload = copy.deepcopy(sample.payload)
                 rows = sample.rows_in(payload)
                 for row in rows:
-                    for field in fields:
-                        *steps, field = field.split(".")  # a dotted field is nested
-                        holder = row
-                        for step in steps:
-                            holder = holder[step]
+                    for path in fields:
+                        holder, field = _parent(row, path)
                         if sample.empty is None:
                             del holder[field]
                         else:  # rendered into a page, so it's there but empty
@@ -457,9 +463,9 @@ class TestSuccessFactorsRecords(unittest.TestCase):
             bodies.append(json.loads(data))
             return jresp(payload=SAMPLES["successfactors"].payload)
 
-        rules = successfactors_rules(None, landing)
-        result = fetch_offline(SAMPLES["successfactors"].board,
-                               [(rules[0][0], rules[0][1], page), rules[1]])
+        result = fetch_offline(SAMPLES["successfactors"].board, [
+            ("POST", "/services/recruiting/v1/jobs", page),
+            ("GET", "careers.acme.com/search", jresp(text=landing))])
         self.assertIsNone(result.error)
         self.assertEqual(bodies[0]["facetFilters"], facets)
 

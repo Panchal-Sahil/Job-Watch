@@ -173,10 +173,10 @@ def _fetch_modern(board, netloc, company):
             return None
         return data if isinstance(data, dict) else None
 
-    def rows(sent):
-        """(rows as sent, rows after drop_nulls). An empty row is gone from the second
-        but was still received, so it counts toward the total."""
-        return sent.get("jobSearchResult") or [], drop_nulls(sent).get("jobSearchResult") or []
+    def decode(page):
+        """(rows the page sent, the page after drop_nulls). An empty row is gone from
+        the decoded page but was still received, so it counts toward the total."""
+        return len(page.get("jobSearchResult") or []), drop_nulls(page)
 
     jobs, seen = [], set()
 
@@ -206,38 +206,41 @@ def _fetch_modern(board, netloc, company):
         return None
     if first is None or "jobSearchResult" not in first:
         return None
-    sent, results = rows(first)
-    page_size = len(sent)
+    page_size, data = decode(first)
     if not page_size:
-        if drop_nulls(first).get("totalJobs"):
+        if data.get("totalJobs"):
             raise RuntimeError(f"SuccessFactors {netloc}: page 0 has no jobs")
         return []
-    total = declared_total(drop_nulls(first).get("totalJobs"), page_size, _PAGE_SIZE)
-    collect(results)
+    total = declared_total(data.get("totalJobs"), page_size, _PAGE_SIZE)
+    if not isinstance(total, int):
+        raise RuntimeError(f"SuccessFactors {netloc}: page 0 has no totalJobs")
+    collect(data.get("jobSearchResult") or [])
     # Replicas order the same jobs differently, so one pass can repeat some jobs
     # and skip others: re-page until every job totalJobs declares has been seen.
-    unreadable = empty = page_size - len(results)
+    # Each pass meets the board's empty rows again, so the most one pass met count.
+    empty_rows = empty_this_pass = page_size - len(data.get("jobSearchResult") or [])
     for pass_no in range(_MAX_PASSES):
         page = 1 if pass_no == 0 else 0
         if pass_no:
-            empty = 0
+            empty_this_pass = 0
         while page < math.ceil(total / page_size):  # total can move mid-fetch
             polite_sleep(0.3)
-            data = post(page)
-            if data is None:
+            sent = post(page)
+            if sent is None:
                 raise RuntimeError(f"SuccessFactors {netloc}: page {page} failed")
-            declared = drop_nulls(data).get("totalJobs", total)
-            total = total if is_blank(declared) else declared
-            sent, results = rows(data)
-            if not sent:
+            received, data = decode(sent)
+            if not is_blank(data.get("totalJobs")):
+                total = data["totalJobs"]
+            if not received:
                 if page * page_size >= total:  # the board shrank: past its new end
                     break
                 raise RuntimeError(f"SuccessFactors {netloc}: page {page} has no jobs")
-            empty += len(sent) - len(results)
+            results = data.get("jobSearchResult") or []
+            empty_this_pass += received - len(results)
             collect(results)
             page += 1
-        unreadable = max(unreadable, empty)  # each pass meets the same empty rows
-        if len(seen) + unreadable >= total:
+        empty_rows = max(empty_rows, empty_this_pass)
+        if len(seen) + empty_rows >= total:
             return jobs
     raise RuntimeError(f"SuccessFactors {netloc}: {len(seen)} of {total} jobs "
                        f"after {_MAX_PASSES} passes")

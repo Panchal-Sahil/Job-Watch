@@ -651,14 +651,13 @@ def _icims_careers_home():
         rows=("jobs",), serve=serve)
 
 
-def successfactors_rules(payload, landing="<html>landing</html>"):
-    """Serve `payload` as a Career Site Builder jobs API: 10 rows a page from `pageNumber`,
-    behind a landing page that serves `landing`."""
+def successfactors_rules(payload):
+    """Serve `payload` as a Career Site Builder jobs API: 10 rows a page from `pageNumber`."""
     def page(url, data, **kw):
         number = json.loads(data)["pageNumber"]
         return fakehttp.jresp(payload=_one_page(payload, "jobSearchResult", number * 10, 10))
     return [("POST", "careers.acme.com/services/recruiting/v1/jobs", page),
-            ("GET", "careers.acme.com/search", fakehttp.jresp(text=landing))]
+            ("GET", "careers.acme.com/search", fakehttp.jresp(text="<html>landing</html>"))]
 
 
 def _successfactors():
