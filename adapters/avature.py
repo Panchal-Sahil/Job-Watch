@@ -109,8 +109,8 @@ def _parse_articles(html, host, company, board):
             continue
         url = unescape(title_m.group(1))
 
-        found = (field.search(body) for field in (_CITY_RE, _STATE_RE, _COUNTRY_RE))
-        location = join_places(', ', (unescape(place.group(1)) for place in found if place))
+        field_matches = (field.search(body) for field in (_CITY_RE, _STATE_RE, _COUNTRY_RE))
+        location = join_places(', ', (unescape(place.group(1)) for place in field_matches if place))
         if is_blank(location):
             loc_m = _LOC_PLAIN_RE.search(body)
             location = unescape(loc_m.group(1)) if loc_m else ""

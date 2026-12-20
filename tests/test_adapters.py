@@ -2603,9 +2603,7 @@ class TestAvature(AdapterTestCase):
             '</div></div></article>'
         )
 
-    def _subtitle_locations(self, *subtitles):
-        page = "".join(self._subtitle_article(str(60000 + i), s)
-                       for i, s in enumerate(subtitles))
+    def _page_locations(self, page):
         jobs, _ = self.run_adapter(
             avature, avature.fetch_avature,
             {"name": "Acme", "url": "https://careers.acme.com/en_US/careers"},
@@ -2613,6 +2611,10 @@ class TestAvature(AdapterTestCase):
         self.assert_contract(jobs)
         self.assertEqual(jobs[0]["id"], "avature:careers.acme.com:60000")
         return [j["location"] for j in jobs]
+
+    def _subtitle_locations(self, *subtitles):
+        return self._page_locations("".join(
+            self._subtitle_article(str(60000 + i), s) for i, s in enumerate(subtitles)))
 
     def test_subtitle_dot_separated_location(self):
         # Lululemon: one unlabelled span, "Country · State · City".
@@ -2681,46 +2683,41 @@ class TestAvature(AdapterTestCase):
                 return html
             return html.replace(
                 '</article>', f'<span class="list-item-location">{fields}</span></article>')
-        page = "".join(article(i, f) for i, f in enumerate(field_sets))
-        jobs, _ = self.run_adapter(
-            avature, avature.fetch_avature,
-            {"name": "Acme", "url": "https://careers.acme.com/en_US/careers"},
-            [("GET", "careers.acme.com", jresp(text=page))])
-        self.assert_contract(jobs)
-        self.assertEqual(jobs[0]["id"], "avature:careers.acme.com:60000")
-        return [j["location"] for j in jobs]
+        return self._page_locations(
+            "".join(article(i, fields) for i, fields in enumerate(field_sets)))
 
-    STATE = '<span class="list-item-jobState">Ontario</span>'
-    COUNTRY = '<span class="list-item-jobCountry">Canada</span>'
-    SEP = '<span class="separator">, </span>'
+    STATE_SPAN = '<span class="list-item-jobState">Ontario</span>'
+    COUNTRY_SPAN = '<span class="list-item-jobCountry">Canada</span>'
+    SEP_SPAN = '<span class="separator">, </span>'
 
     def test_empty_or_missing_city_keeps_state_and_country(self):
         # #123: the state and country were read only when the city had text.
         locs = self._field_locations(
-            f'<span class="list-item-jobCity"></span>{self.SEP}'
-            f'{self.STATE}{self.SEP}{self.COUNTRY}',
-            f'{self.STATE}{self.SEP}{self.COUNTRY}',
-            f'<span class="list-item-jobCity"> </span>{self.SEP}'
-            f'{self.STATE}{self.SEP}{self.COUNTRY}')
+            f'<span class="list-item-jobCity"></span>{self.SEP_SPAN}'
+            f'{self.STATE_SPAN}{self.SEP_SPAN}{self.COUNTRY_SPAN}',
+            f'{self.STATE_SPAN}{self.SEP_SPAN}{self.COUNTRY_SPAN}',
+            f'<span class="list-item-jobCity"> </span>{self.SEP_SPAN}'
+            f'{self.STATE_SPAN}{self.SEP_SPAN}{self.COUNTRY_SPAN}')
         self.assertEqual(locs, ["Ontario, Canada"] * 3)
 
     def test_state_or_country_alone(self):
         locs = self._field_locations(
-            f'<span class="list-item-jobCity"></span>{self.SEP}{self.STATE}',
-            self.COUNTRY,
-            f'<span class="list-item-jobCity"> </span>{self.SEP}'
-            f'<span class="list-item-jobState"> </span>{self.SEP}{self.COUNTRY}')
+            f'<span class="list-item-jobCity"></span>{self.SEP_SPAN}{self.STATE_SPAN}',
+            self.COUNTRY_SPAN,
+            f'<span class="list-item-jobCity"> </span>{self.SEP_SPAN}'
+            f'<span class="list-item-jobState"> </span>{self.SEP_SPAN}{self.COUNTRY_SPAN}')
         self.assertEqual(locs, ["Ontario", "Canada", "Canada"])
 
     def test_no_location_fields_falls_back_to_text_then_subtitle(self):
         subtitle = '<span> Mexico · Guanajuato · Leon </span>'
         locs = self._field_locations(
             'Remote, Canada',
-            f'<span class="list-item-jobCity"> </span>{self.SEP}'
+            'Remote, Canada<span class="list-item-jobCity"> </span>',
+            f'<span class="list-item-jobCity"> </span>{self.SEP_SPAN}'
             '<span class="list-item-jobCountry"></span>',
             None,
             subtitle=subtitle)
-        self.assertEqual(locs, ["Remote, Canada"] + ["Mexico, Guanajuato, Leon"] * 2)
+        self.assertEqual(locs, ["Remote, Canada"] * 2 + ["Mexico, Guanajuato, Leon"] * 2)
 
     def test_location_fields_decoded_once(self):
         locs = self._field_locations(
