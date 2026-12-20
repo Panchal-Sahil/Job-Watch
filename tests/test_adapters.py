@@ -1540,6 +1540,21 @@ class TestWorkdayCap(AdapterTestCase):
         result = self._fetch_board(self._server(postings))
         self.assertEqual((len(result.jobs), result.error, result.shortfall), (2500, None, None))
 
+    def test_postings_sharing_a_req_id_across_slices_count_apart(self):
+        """Every pair of postings shares one req id (two paths each), in two slices.
+        Merging the slices keeps all 2500 paths, so the board is read in full."""
+        postings = [(i, {"jobFamilyGroup": ["eng" if i % 2 else "ops"]}) for i in range(2500)]
+        route = self._server(postings)
+
+        def shared_req(url, **kw):
+            resp = route(url, **kw)
+            for p in resp.json()["jobPostings"]:
+                p["bulletFields"] = [f"R{int(p['title'].split()[1]) // 2}"]
+            return resp
+
+        result = self._fetch_board(shared_req)
+        self.assertEqual((result.error, result.shortfall), (None, None))
+
 
 class TestDayforce(AdapterTestCase):
     def _job(self, i):

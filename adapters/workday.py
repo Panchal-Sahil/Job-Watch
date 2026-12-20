@@ -193,12 +193,13 @@ def _posting_key(p):
     return p.get("externalPath") or (p.get("title"), tuple(p.get("bulletFields") or ()))
 
 
-def _read_rows(pages):
-    """Pages of rows as sent, as (rows received, readable postings). A row that isn't
-    a posting object, empty ones included, was received but can't be read."""
-    received = sum(len(rows) for rows in pages)
+def _tally(pages):
+    """Pages of rows as sent, as (readable postings, postings read, unreadable rows).
+    A row that isn't a posting object, empty ones included, was received but can't be
+    read; it counts as read too. Postings are counted once each (`_posting_key`)."""
     postings = [p for rows in pages for p in drop_nulls(rows) if isinstance(p, dict)]
-    return received, postings
+    unreadable = sum(len(rows) for rows in pages) - len(postings)
+    return postings, len({_posting_key(p) for p in postings}) + unreadable, unreadable
 
 
 def _fetch_json(endpoint, offset, facets=None):
@@ -259,11 +260,10 @@ def _board_size(facets):
 
 class _Leaf(NamedTuple):
     """A slice of a capped board that isn't split again: its `appliedFacets`, the
-    total its page 0 declared (at most `_CAP`), whether that hit the cap, and its
-    pages' rows as sent."""
+    total its page 0 declared (at most `_CAP`, which it reaches when capped), and its
+    pages' rows as sent, filled in as they arrive."""
     applied: dict
     declared: int
-    capped: bool
     pages: list
 
 
@@ -297,8 +297,7 @@ def _fetch_capped(pool, endpoint, root):
             split = _choose_split(data.get("facets", []), applied, expected) \
                 if total >= _CAP else None
             if split is None:
-                leaves.append(_Leaf(applied, min(total, _CAP), total >= _CAP,
-                                    [data["jobPostings"]]))
+                leaves.append(_Leaf(applied, min(total, _CAP), [data["jobPostings"]]))
                 continue
             trunk.append(data["jobPostings"])
             param, values = split
@@ -311,21 +310,19 @@ def _fetch_capped(pool, endpoint, root):
             lambda job: _fetch_page(endpoint, job[1], job[0].applied), rest)):
         leaf.pages.append(rows)
 
-    _, rows = _read_rows(trunk)
+    every_posting = _tally(trunk)[0]
     missed = unreadable = 0
     for leaf in leaves:
-        received, postings = _read_rows(leaf.pages)
-        unreadable_here = received - len(postings)
-        read_here = len({_posting_key(p) for p in postings}) + unreadable_here
+        postings, read_here, unreadable_here = _tally(leaf.pages)
         missed += max(0, leaf.declared - read_here)
         unreadable += unreadable_here
-        rows += postings
+        every_posting += postings
     unique = {}
-    for p in rows:
+    for p in every_posting:
         unique.setdefault(_posting_key(p), p)
     read = len(unique) + unreadable
     total = max(estimate, read + missed)
-    capped = any(leaf.capped for leaf in leaves)
+    capped = any(leaf.declared >= _CAP for leaf in leaves)
     if capped and total <= read:
         total = None
     return list(unique.values()), {"read": read, "total": total, "estimate": True,
@@ -390,10 +387,8 @@ def fetch_workday(board):
                     lambda off: _fetch_page(endpoint, off),
                     range(_PAGE_LIMIT, total, _PAGE_LIMIT),
                 ))
-            received, postings = _read_rows(pages)
-            unreadable = received - len(postings)
-            report = {"read": len({_posting_key(p) for p in postings}) + unreadable,
-                      "total": total, "unreadable": unreadable}
+            postings, read, unreadable = _tally(pages)
+            report = {"read": read, "total": total, "unreadable": unreadable}
     report_read(board, **report)
 
     jobs = []
