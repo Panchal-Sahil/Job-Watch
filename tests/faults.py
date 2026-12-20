@@ -130,8 +130,7 @@ def adp_rules(payload):
     """Serve `payload` as ADP does: 20 rows a page from a 1-based `$skip`."""
     def page(url, **kw):
         skip = int(url.rsplit("$skip=", 1)[1])
-        rows = payload["jobRequisitions"][skip - 1:skip + 19]
-        return fakehttp.jresp(payload={**payload, "jobRequisitions": rows})
+        return fakehttp.jresp(payload=_one_page(payload, "jobRequisitions", skip - 1, 20))
     return [("GET", "job-requisitions", page)]
 
 
