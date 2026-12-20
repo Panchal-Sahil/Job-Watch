@@ -3300,13 +3300,13 @@ class PagedShortfallCases:
     def test_a_posting_read_twice_counts_once(self):
         """A posting added mid-read pushes the last row of page 0 onto page 1."""
         P = self.PAGE
-        result = self._fetch({0: (self.rows(0, P), P + 1), 1: ([self.row(P - 1)], P + 1)})
-        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=P, total=P + 1))
+        result = self._fetch({0: (self.rows(0, P), P + 4), 1: ([self.row(P - 1)], P + 4)})
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=P, total=P + 4))
 
     def test_a_total_that_changes_is_compared_at_its_latest(self):
         P = self.PAGE
-        grew = self._fetch({0: (self.rows(0, P), P + 1), 1: (self.rows(P, P + 1), P + 3)})
-        self.assertEqual(grew.shortfall, jobwatch.Shortfall(read=P + 1, total=P + 3))
+        grew = self._fetch({0: (self.rows(0, P), P + 1), 1: (self.rows(P, P + 1), P + 6)})
+        self.assertEqual(grew.shortfall, jobwatch.Shortfall(read=P + 1, total=P + 6))
         shrank = self._fetch({0: (self.rows(0, P), P + 9), 1: (self.rows(P, P + 1), P + 1)})
         self.assertEqual((len(shrank.jobs), shrank.shortfall), (P + 1, None))
 

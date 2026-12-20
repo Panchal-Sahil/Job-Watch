@@ -107,6 +107,12 @@ def load_json(path, default):
     return default
 
 
+# A gap this small isn't short: some Oracle boards declare a posting or two they never
+# list, and a posting missed through churn turns up on the next run. Both must hold.
+IGNORED_GAP = 2          # postings, at most
+IGNORED_GAP_SHARE = 0.01  # of the declared total, under
+
+
 @dataclass(frozen=True)
 class Shortfall:
     """What an adapter reported about how much of a board it read (see
@@ -119,10 +125,14 @@ class Shortfall:
 
     @property
     def short(self):
-        """Fewer postings received than the site declared, or a page limit that stopped
-        the read with pages left. Unreadable rows count as received: they're reported
-        (see _shortfall), but never as a gap."""
-        return self.limit or (self.total is not None and self.read < self.total)
+        """Fewer postings received than the site declared, beyond a tiny gap
+        (IGNORED_GAP), or a page limit that stopped the read with pages left.
+        Unreadable rows count as received: they're reported (see _shortfall), but
+        never as a gap."""
+        if self.limit:
+            return True
+        gap = 0 if self.total is None else self.total - self.read
+        return gap > 0 and not (gap <= IGNORED_GAP and gap < IGNORED_GAP_SHARE * self.total)
 
 
 def _shortfall(reports):
@@ -142,10 +152,10 @@ def _shortfall(reports):
 
 def gap_text(shortfall):
     """An incomplete board's gap in words: "read 18,947 of about 39,393". A board that
-    isn't short but had unreadable rows gets words that claim no gap: "all 21
+    missed nothing but had unreadable rows gets words that claim no gap: "all 21
     received, 2 couldn't be read"."""
     s = shortfall
-    if s.unreadable and not s.short:
+    if s.unreadable and not s.short and (s.total is None or s.read >= s.total):
         got = f"{s.read:,} received" if s.total is None else f"all {s.read:,} received"
         return f"{got}, {s.unreadable:,} couldn't be read"
     of = "an unknown total" if s.total is None else f"{'about ' if s.estimate else ''}{s.total:,}"

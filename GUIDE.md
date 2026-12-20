@@ -98,8 +98,11 @@ How to read it:
   - `all 21 received, 2 couldn't be read` — nothing was missed, but 2 of the rows
     couldn't be read, so those 2 jobs are lost.
 
-  Boards read in full print nothing extra. A board that declares postings but returns
-  none counts as failed, not incomplete. Both blocks also go in the saved log.
+  Boards read in full print nothing extra, and so does a gap of 1–2 postings that's
+  under 1% of the board: some sites declare a posting or two they never list, and a
+  posting missed because the board changed mid-read shows up on the next run. A board
+  that declares postings but returns none counts as failed, not incomplete. Both blocks
+  also go in the saved log.
 - The block at the bottom is the payoff: **new jobs that matched your filters**, since the
   last time you ran it.
 

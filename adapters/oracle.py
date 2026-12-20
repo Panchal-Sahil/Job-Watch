@@ -15,7 +15,9 @@ fetched at once across a shared pool. The read is reported (common.report_read)
 against the latest `TotalJobsCount`: the one on the last page, in offset order, that
 had postings (a page past the end declares 0). A total that grows mid-read fetches no
 extra pages; the board is reported short instead. Postings are counted by their
-`Id`; a row that isn't a posting object counts as received but unreadable.
+`Id`; a row that isn't a posting object counts as received but unreadable. Some
+boards declare a posting or two more than any sort or page size lists (DTCC 398,
+listing 397; seen 2026-12-20): jobwatch.IGNORED_GAP keeps that from printing.
 """
 
 import re

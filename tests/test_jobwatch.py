@@ -687,6 +687,34 @@ class TestReportLines(unittest.TestCase):
         self.assertEqual(jobwatch.report_lines(res), ["No new matching jobs."])
 
 
+class TestShortfallShort(unittest.TestCase):
+    """A gap of at most 2 postings, under 1% of the declared total, isn't short: Oracle
+    declares a posting or two on some boards that it never lists, and one missed
+    through churn turns up on the next run."""
+
+    def test_a_tiny_gap_on_a_big_board_is_not_short(self):
+        for read, total in ((397, 398), (3412, 3414), (6223, 6224)):
+            with self.subTest(read=read, total=total):
+                self.assertFalse(jobwatch.Shortfall(read=read, total=total).short)
+
+    def test_a_bigger_gap_or_a_bigger_share_is_short(self):
+        for read, total in ((397, 400), (3, 5), (99, 100)):  # 3 missed; 40%; exactly 1%
+            with self.subTest(read=read, total=total):
+                self.assertTrue(jobwatch.Shortfall(read=read, total=total).short)
+
+    def test_a_page_limit_is_short_whatever_the_gap(self):
+        self.assertTrue(jobwatch.Shortfall(read=397, total=398, limit=True).short)
+
+    def test_a_board_with_only_a_tiny_gap_reports_nothing(self):
+        def fake(board):
+            common.report_read(board, read=397, total=398)
+            return [posting("f:1")]
+
+        with mock.patch.dict(jobwatch.ADAPTERS, {"fake": fake}):
+            result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
+        self.assertEqual((result.error, result.shortfall), (None, None))
+
+
 class TestGapText(unittest.TestCase):
     def test_a_gap(self):
         self.assertEqual(jobwatch.gap_text(jobwatch.Shortfall(read=18, total=39)),
@@ -695,6 +723,10 @@ class TestGapText(unittest.TestCase):
     def test_unreadable_rows_without_a_gap_claim_none(self):
         self.assertEqual(jobwatch.gap_text(jobwatch.Shortfall(read=21, total=21, unreadable=2)),
                          "all 21 received, 2 couldn't be read")
+
+    def test_unreadable_rows_with_an_ignored_gap_claim_no_full_read(self):
+        self.assertEqual(jobwatch.gap_text(jobwatch.Shortfall(read=397, total=398, unreadable=2)),
+                         "read 397 of 398, 2 of them unreadable")
 
     def test_unreadable_rows_without_a_total_claim_no_total(self):
         self.assertEqual(jobwatch.gap_text(jobwatch.Shortfall(read=21, unreadable=2)),
