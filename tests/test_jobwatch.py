@@ -480,6 +480,18 @@ class TestMakeFetcher(unittest.TestCase):
                 result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
                 self.assertEqual((result.jobs, result.error), ([], error))
 
+    def test_rows_received_but_none_readable_fail_without_a_total(self):
+        """With no total, rows that all arrived unreadable (a changed page template)
+        fail the board too: nothing was read."""
+        def fake(board):
+            common.report_read(board, read=3, total=None, unreadable=3)
+            return []
+
+        with mock.patch.dict(jobwatch.ADAPTERS, {"fake": fake}):
+            result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
+        self.assertEqual((result.jobs, result.error),
+                         ([], "received 3 postings but could read none"))
+
     def test_unreadable_rows_on_a_full_read_are_reported_but_not_short(self):
         def fake(board):
             common.report_read(board, read=21, total=21, unreadable=2)

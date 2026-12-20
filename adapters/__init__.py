@@ -31,8 +31,8 @@ its own:
     more remain). `common.distinct_postings` counts the postings and `common.latest_total`
     keeps the latest total (a page past the end can declare 0). Keep returning the
     jobs: a short board is reported, not failed. The board fetch function decides what
-    is short, and fails a board that declares postings (or pages, or that more remain)
-    but returns none. Still raise for a page request that errors, a page that isn't a
+    is short, and fails a board that declares postings (or pages, or that more remain),
+    or sends only unreadable rows, but returns none. Still raise for a page request that errors, a page that isn't a
     job listing, or a missing total the adapter needs. Calling an adapter directly,
     without the board fetch function, still works: the report then goes nowhere.
   - Join the parts of a location with `join_places`.

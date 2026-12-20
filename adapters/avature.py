@@ -19,10 +19,10 @@ jobs that isn't a job listing at all (a login or application portal) raises,
 so the board shows as failed instead of silently empty.
 
 The read is reported (common.report_read), counting postings by the portal's own job
-number (its id field, or the end of its link): unlike Workday's, no two share one.
-The portal declares no job total, so the report only says whether the page limit
-(_PAGE_CAP) stopped the read with a Next link left, and how many results had no
-title link to read a job from.
+number (its id field, or the end of its link; with neither, by title and location):
+unlike Workday's, no two postings share one. The portal declares no job total, so
+the report only says whether the page limit (_PAGE_CAP) stopped the read with a Next
+link left, and how many results had no title link to read a job from.
 """
 
 import re

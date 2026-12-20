@@ -161,8 +161,8 @@ def _early_stop(reports):
 
 
 def _nothing_read(reports):
-    """Why a board with no readable posting failed, or None when the site declared
-    nothing more to read: an empty board."""
+    """Why a board with no readable posting failed, or None when nothing arrived and
+    the site declared nothing more to read: an empty board."""
     declared = sum(r.total or 0 for r in reports)
     if declared:
         return f"declares {declared:,} postings but returned none"
@@ -171,6 +171,9 @@ def _nothing_read(reports):
         return f"declares {early.pages:,} pages but returned no postings"
     if early:
         return "says more postings remain but returned none"
+    received = sum(r.read for r in reports)
+    if received:
+        return f"received {received:,} postings but could read none"
     return None
 
 
@@ -218,7 +221,8 @@ def make_fetcher(config):
     It also hands each fetch its own `report_read` callable (common.report_read), so
     boards fetched at the same time can't report into each other. A board that came
     back short, or with rows it couldn't read, keeps its jobs and gets a `shortfall`;
-    one that declares postings (or pages, or that more remain) but returns none fails.
+    one that declares postings (or pages, or that more remain), or sends only rows it
+    can't read, but returns none fails.
     """
     common.DELAY_SCALE = config["request_delay_scale"]
     workday_mod.POD_LIMIT = config["workday_pod_limit"]

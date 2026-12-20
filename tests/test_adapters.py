@@ -3181,6 +3181,11 @@ class TestAvatureShortfall(unittest.TestCase):
         self.assertEqual(result.shortfall,
                          jobwatch.Shortfall(read=2, unreadable=1, limit=True))
 
+    def test_results_that_are_all_unreadable_fail(self):
+        result = self._fetch([[self.GARBLED, self.GARBLED]])
+        self.assertEqual((result.jobs, result.error),
+                         ([], "received 2 postings but could read none"))
+
     def test_an_empty_board_is_a_quiet_success(self):
         result = self._fetch([[]])
         self.assertEqual((result.jobs, result.error, result.shortfall), ([], None, None))

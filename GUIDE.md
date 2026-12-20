@@ -110,8 +110,8 @@ How to read it:
   Boards read in full print nothing extra, and so does a gap of 1–2 postings that's
   under 1% of the board: some sites declare a posting or two they never list, and a
   posting missed because the board changed mid-read shows up on the next run. A board
-  that declares postings but returns none counts as failed, not incomplete. Both blocks
-  also go in the saved log.
+  that declares postings (or more pages) but returns none, or whose rows all came back
+  unreadable, counts as failed, not incomplete. Both blocks also go in the saved log.
 - The block at the bottom is the payoff: **new jobs that matched your filters**, since the
   last time you ran it.
 
