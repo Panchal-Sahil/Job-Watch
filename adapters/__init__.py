@@ -18,10 +18,10 @@ its own:
     (`common.fill_blank_locations`) comes after the job is built.
 
 Every adapter also supplies one small valid response in tests/faults.py. The shared
-fault test knocks its fields out one at a time, and for JSON also sends each as "",
-[] and false, and checks that the board's other postings survive. Types still to
-move onto the record module are listed there in NOT_MOVED; a new adapter doesn't go
-on that list.
+fault test knocks its fields out one at a time, and for JSON also sends each object
+field as "", [] and false, and checks that the board's other postings survive. Types
+still to move onto the record module are listed there in NOT_MOVED; a new adapter
+doesn't go on that list.
 
 An adapter module may also define one optional probe hook, used when probe
 builds a config entry for a board it detected:

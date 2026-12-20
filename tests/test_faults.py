@@ -2,7 +2,7 @@
 
 Runs every registered adapter that has moved onto adapters/record.py against its
 sample response (tests/faults.py) with each field knocked out in turn, and, for JSON,
-with each one sent as an empty value of another kind.
+with each object field sent as an empty value of another kind.
 """
 
 import os
