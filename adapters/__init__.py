@@ -26,7 +26,8 @@ its own:
     posting that has no id. Set locations from the listing first; any lookup
     (`common.fill_blank_locations`) comes after the job is built.
 
-Every adapter also supplies one small valid response in tests/faults.py. The shared
+Every adapter also supplies one small valid response in tests/faults.py, or one for
+each product it reads (iCIMS has two). The shared
 fault test knocks its fields out one at a time, and for JSON also sends each field and
 list entry as "", [] and false, and checks that the board's other postings survive. Types
 still to move onto the record module are listed there in NOT_MOVED; a new adapter

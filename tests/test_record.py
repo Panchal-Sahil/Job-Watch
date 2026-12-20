@@ -17,7 +17,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import jobwatch
 from adapters.common import fill_blank_locations
 from adapters.record import drop_nulls, join_places, make_job
-from tests.faults import SAMPLES, adp_rules, fetch_offline, greenhouse_rules, yello_rules
+from tests.faults import (SAMPLES, adp_rules, fetch_offline, greenhouse_rules, icims_rules,
+                          yello_rules)
 from tests.fakehttp import jresp
 
 
@@ -125,10 +126,11 @@ class TestPostingsWithoutAnId(unittest.TestCase):
                  "avature": ["id", "link"], "jazzhr": ["slug"], "jobvite": ["id"],
                  "radancy": ["id"], "teamtailor": ["guid", "link"], "yello": ["req_id"],
                  "zohorecruit": ["id"], "dayforce": ["jobPostingId"], "oracle": ["Id"],
-                 "ripplematch": ["id"], "smartrecruiters": ["id"], "ukg": ["Id"]}
+                 "ripplematch": ["id"], "smartrecruiters": ["id"], "ukg": ["Id"],
+                 "phenom": ["jobId", "jobSeqNo"], "eightfold": ["id"], "icims": ["id"]}
     # Avature and Teamtailor are here because the link is also where they look for an id.
-    NO_LINK_WITHOUT_THE_ID = {"avature", "bamboohr", "dayforce", "gem", "jazzhr", "jobvite",
-                              "oracle", "smartrecruiters", "teamtailor", "ukg", "zohorecruit"}
+    NO_LINK_WITHOUT_THE_ID = {"avature", "bamboohr", "dayforce", "gem", "icims", "jazzhr",
+                              "jobvite", "oracle", "smartrecruiters", "teamtailor", "ukg", "zohorecruit"}
 
     def test_each_is_shown_with_a_link_that_works(self):
         for kind, fields in self.ID_FIELDS.items():
@@ -157,8 +159,8 @@ class TestPostingsWithoutAnId(unittest.TestCase):
 class TestMissingJobList(unittest.TestCase):
     def test_fails_the_board(self):
         """A response with no job list is a real failure, not a board with no jobs."""
-        for kind in ("adp", "ashby", "bamboohr", "dayforce", "gem", "greenhouse", "oracle",
-                     "ripplematch", "smartrecruiters", "ukg", "workable", "zohorecruit"):
+        for kind in ("adp", "ashby", "bamboohr", "dayforce", "eightfold", "gem", "greenhouse",
+                     "icims careers-home", "oracle", "phenom", "ripplematch", "smartrecruiters", "ukg", "workable", "zohorecruit"):
             sample = SAMPLES[kind]
             payload = copy.deepcopy(sample.payload)
             parent = payload
@@ -181,7 +183,10 @@ class TestPagingPastEmptyRows(unittest.TestCase):
     # Each type's page size, and the path to the total its site declares.
     PAGED = {"adp": (20, ("meta", "totalNumber")),
              "dayforce": (25, ("search", "maxCount")),
+             "eightfold": (10, ("data", "count")),
+             "icims careers-home": (100, ("totalCount",)),
              "oracle": (200, ("items", 0, "TotalJobsCount")),
+             "phenom": (100, ("refineSearch", "totalHits")),
              "smartrecruiters": (100, ("totalFound",)),
              "ukg": (100, ("totalCount",))}
 
@@ -195,8 +200,8 @@ class TestPagingPastEmptyRows(unittest.TestCase):
         for step in steps:
             holder = holder[step]
         holder[last] = total
-        for field in ("offset", "count"):  # Dayforce's, which describe a single page
-            holder.pop(field, None)
+        if kind == "dayforce":  # these describe a single page
+            del holder["offset"], holder["count"]
         return fetch_offline(sample.board, sample.serve(payload))
 
     def test_page_of_empty_rows_does_not_end_the_board(self):
@@ -275,6 +280,138 @@ class TestGreenhouseRecords(unittest.TestCase):
         jobs = fetch_offline(SAMPLES["greenhouse"].board, rules).jobs
         self.assertEqual([j["location"] for j in jobs], ["", "Boston"])
         self.assertEqual(asked, ["7"])
+
+
+class TestKeywordSearchMerge(unittest.TestCase):
+    """The adapters that run one search per keyword and merge the results on the site's id."""
+
+    # Each type's request argument holding the keyword, and its name there.
+    KEYWORD = {"phenom": ("json", "keywords"), "eightfold": ("params", "query"),
+               "icims careers-home": ("params", "keywords")}
+    # What a posting with this id (None for no id), title and place looks like.
+    ROW = {
+        "phenom": lambda i, title, place: {
+            "jobId": i, "title": title, "cityStateCountry": place,
+            "applyUrl": f"https://careers.acme.com/job/{title}"},
+        "eightfold": lambda i, title, place: {
+            "id": i, "name": title, "locations": [place], "positionUrl": f"/job/{title}"},
+        "icims careers-home": lambda i, title, place: {
+            "data": {"req_id": i, "title": title, "full_location": place}}}
+
+    def _search(self, kind, **found):
+        """The titles and ids shown for a search per keyword in `found`, each with its
+        own (id, title, place) results."""
+        sample = SAMPLES[kind]
+        where, name = self.KEYWORD[kind]
+        rules = {}
+        for term, postings in found.items():
+            payload = copy.deepcopy(sample.payload)
+            sample.rows_in(payload)[:] = [self.ROW[kind](*p) for p in postings]
+            rules[term] = sample.serve(payload)
+
+        def by_keyword(n):
+            """Rule `n` of whichever search the request is for."""
+            def answer(url, **kw):
+                term = kw.get(where, {}).get(name) or next(iter(found))
+                target = rules[term][n][2]
+                return target(url, **kw) if callable(target) else target
+            return answer
+
+        result = fetch_offline({**sample.board, "query": list(found)}, [
+            (method, needle, by_keyword(n))
+            for n, (method, needle, _) in enumerate(next(iter(rules.values())))])
+        self.assertIsNone(result.error)
+        for job in result.jobs:
+            self.assertFalse(job["id"].endswith(":None"), job["id"])
+        return [(j["id"].rsplit(":", 1)[1], j["title"]) for j in result.jobs]
+
+    def test_postings_without_an_id_survive_within_a_search_and_across_searches(self):
+        for kind in self.KEYWORD:
+            with self.subTest(type=kind):
+                shown = self._search(
+                    kind,
+                    intern=[(None, "Dev Intern", "Toronto"), (None, "QA Intern", "Toronto")],
+                    student=[(None, "Dev Intern", "Ottawa"), (None, "Dev Intern", "Toronto")])
+                # Found twice with the same title and place, it is one posting.
+                self.assertEqual(shown, [("Dev Intern|Toronto", "Dev Intern"),
+                                         ("QA Intern|Toronto", "QA Intern"),
+                                         ("Dev Intern|Ottawa", "Dev Intern")])
+
+    def test_duplicate_keeps_its_place_and_the_last_search_wins(self):
+        for kind in self.KEYWORD:
+            with self.subTest(type=kind):
+                shown = self._search(
+                    kind,
+                    intern=[("1", "Dev Intern", "Toronto"), ("2", "QA Intern", "Toronto")],
+                    student=[("3", "Data Intern", "Toronto"), ("1", "Dev Student", "Toronto")])
+                self.assertEqual(shown, [("1", "Dev Student"), ("2", "QA Intern"),
+                                         ("3", "Data Intern")])
+
+
+class TestPhenomRecords(unittest.TestCase):
+    def _jobs(self, *rows):
+        sample = SAMPLES["phenom"]
+        payload = copy.deepcopy(sample.payload)
+        payload["refineSearch"]["data"]["jobs"] = list(rows)
+        return fetch_offline(sample.board, sample.serve(payload)).jobs
+
+    def test_workday_posting_without_an_id_keeps_workdays_id_format(self):
+        [job] = self._jobs({"title": "Dev Intern", "cityStateCountry": "Toronto", "applyUrl":
+                            "https://acme.wd5.myworkdayjobs.com/site/job/Toronto/Dev/apply"})
+        self.assertEqual(job["id"], "acme:Dev Intern|Toronto")
+        self.assertEqual(job["url"], "https://acme.wd5.myworkdayjobs.com/site/job/Toronto/Dev")
+
+    def test_repeat_under_another_id_format_is_one_posting(self):
+        """They merge on the site's own id, which is the same in both formats."""
+        jobs = self._jobs({"jobId": "R1", "title": "Dev", "applyUrl": "https://careers.acme.com/R1"},
+                          {"jobId": "R1", "title": "Dev",
+                           "applyUrl": "https://acme.wd5.myworkdayjobs.com/site/job/R1"})
+        self.assertEqual([j["id"] for j in jobs], ["acme:R1"])
+
+    def test_posting_without_a_link_gets_the_boards(self):
+        """PwC sends an empty applyUrl for some of its postings."""
+        for empty in ("", None):
+            with self.subTest(applyUrl=empty):
+                [job] = self._jobs({"jobId": "R1", "title": "Dev", "applyUrl": empty})
+                self.assertEqual(job["url"], SAMPLES["phenom"].board["url"])
+
+
+class TestEightfoldRecords(unittest.TestCase):
+    def test_posting_without_a_link_gets_the_boards(self):
+        sample = SAMPLES["eightfold"]
+        for empty in ("", None):
+            with self.subTest(positionUrl=empty):
+                payload = {"data": {"count": 1, "positions": [
+                    {"id": 1, "name": "Dev", "positionUrl": empty}]}}
+                [job] = fetch_offline(sample.board, sample.serve(payload)).jobs
+                self.assertEqual(job["url"], sample.board["url"])
+
+
+class TestICIMSRecords(unittest.TestCase):
+    def test_no_location_lookup_for_a_posting_without_a_job_page(self):
+        """Its link is the board's, where the first location is another posting's."""
+        rows = copy.deepcopy(SAMPLES["icims"].payload)
+        rows[0].update(id="", location="")
+        asked = []
+
+        def job_page(url, **kw):
+            asked.append(url)
+            return jresp(text="")
+
+        rules = [icims_rules(rows)[0], ("GET", "/jobs/", job_page)]
+        jobs = fetch_offline(SAMPLES["icims"].board, rules).jobs
+        self.assertEqual([(j["id"], j["location"]) for j in jobs],
+                         [("icims:acme:Dev Intern|", ""), ("icims:acme:1002", "Ottawa, ON")])
+        self.assertEqual(asked, [])
+
+    def test_careers_home_posting_with_no_fields_has_no_none_in_its_id(self):
+        sample = SAMPLES["icims careers-home"]
+        for empty in ({}, {"data": None}, {"data": {}}):
+            with self.subTest(row=empty):
+                payload = {"totalCount": 1, "jobs": [empty]}
+                [job] = fetch_offline(sample.board, sample.serve(payload)).jobs
+                self.assertEqual((job["id"], job["url"]),
+                                 ("icims:careers.acme.com:|", sample.board["url"]))
 
 
 class TestLinksBuiltFromAMissingField(unittest.TestCase):

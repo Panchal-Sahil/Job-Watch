@@ -11,7 +11,8 @@ import re
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
-from adapters.common import BROWSER_UA, new_session, TIMEOUT
+from adapters.common import BROWSER_UA, declared_total, new_session, TIMEOUT
+from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 # First match is the site's own domain; the cookie block also has a "domain".
 _DOMAIN_RE = re.compile(r'(?:&#34;|")domain(?:&#34;|")\s*:\s*(?:&#34;|")([a-z0-9.\-]+\.[a-z]{2,})')
@@ -53,7 +54,7 @@ def fetch_eightfold(board):
 
     by_id = {}
     for term in terms:
-        start = 0
+        start, total = 0, None
         while True:
             params = {"domain": domain, "start": start, "num": PAGE,
                       "sort_by": "relevance"}
@@ -61,23 +62,26 @@ def fetch_eightfold(board):
                 params["query"] = term
             r = sess.get(api, params=params, headers=headers, timeout=TIMEOUT)
             r.raise_for_status()
-            data = r.json().get("data", {}) or {}
-            positions = data.get("positions", [])
-            for p in positions:
+            data = r.json()["data"]
+            received = len(data["positions"])
+            for p in drop_nulls(data)["positions"]:
                 pid = p.get("id")
                 ts = p.get("postedTs") or p.get("creationTs")
-                posted = (datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d")
-                          if ts else "")
-                by_id[pid] = {
-                    "id": f"ef:{domain}:{pid}",
-                    "title": (p.get("name") or "").strip(),
-                    "location": "; ".join(p.get("locations")
-                                           or p.get("standardizedLocations") or []),
-                    "posted": posted,
-                    "url": f"https://{host}{p.get('positionUrl', '')}",
-                    "company": company,
-                }
-            start += len(positions)
-            if len(positions) < PAGE or start >= data.get("count", 0) or start > 2000:
+                path = p.get("positionUrl")
+                job = make_job(
+                    board, f"ef:{domain}", pid,
+                    title=p.get("name"),
+                    location=join_places("; ", p.get("locations")
+                                         or p.get("standardizedLocations") or []),
+                    posted=(datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d")
+                            if ts else ""),
+                    url=f"https://{host}{path}" if not is_blank(path) else "",
+                    company=company,
+                )
+                # Postings with no id would all share one key, so they merge on the job's.
+                by_id[job["id"] if is_blank(pid) else pid] = job
+            total = declared_total(data.get("count") or total, received, PAGE)
+            start += received
+            if received < PAGE or start >= total or start > 2000:
                 break
     return list(by_id.values())
