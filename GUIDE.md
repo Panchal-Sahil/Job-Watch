@@ -66,6 +66,12 @@ Fetching 696 boards (up to 32 at a time)...
   ...
   [ 12/696] Some Company                     ERROR: HTTP 403
 
+  1 board(s) failed: Some Company
+
+  2 board(s) came back short:
+    ~ Accenture: read 18,947 of about 39,393
+    ~ Acme: read 2,000 of an unknown total, stopped at the page limit
+
   3 new matching job(s):
 
   • Software Developer Intern
@@ -79,6 +85,18 @@ How to read it:
 - The numbered lines are progress — how many jobs each board returned (before filtering).
 - An `ERROR:` line means that one board failed (site down, blocked, changed). **One bad
   board never stops the run** — the others still work.
+- A board that **came back short** was only partly read: the site said it had more
+  postings than jobwatch got. Its matches are still shown (and marked seen as usual), so
+  a partial read is better than nothing, but you may be missing some of its jobs. Each
+  line says how much was read:
+  - `read 20 of 39` — the site declared 39 postings and 20 came back.
+  - `of about 39,393` — the site's total is its own estimate, not an exact count.
+  - `of an unknown total, stopped at the page limit` — jobwatch stops paging at a fixed
+    limit to guard against a site that never ends, and more pages were left.
+  - `2 of them unreadable` — rows arrived that jobwatch couldn't read as postings.
+
+  Boards read in full print nothing extra. A board that declares postings but returns
+  none counts as failed, not short. Both blocks also go in the saved log.
 - The block at the bottom is the payoff: **new jobs that matched your filters**, since the
   last time you ran it.
 
@@ -159,6 +177,8 @@ python3 probe.py https://job-boards.greenhouse.io/anthropic --add
 `--add` does a safety check first: it fetches the board **exactly the way jobwatch will**,
 and only writes it into `config.json` if that fetch **succeeds**. A reachable board with
 zero open jobs right now still gets added (with a note); a board that errors is refused.
+A board that came back short (see §3) is still added, and probe prints how much of it was
+read, e.g. `The board came back short: read 20 of 39. Adding it anyway.`
 It also drops the new entry into the right place in the file (grouped with other boards of
 the same type).
 
@@ -343,7 +363,7 @@ normal run: your filters and `query_terms` apply, and the matches get marked see
 ### Checking an adapter change didn't break other boards
 
 `snapshot.py` records, for every selected board, each job's id and location (plus the
-board's fetch error, if it failed). Take one before your change and one after, then diff
+board's fetch error, if it failed, and how much of it was read, if it came back short). Take one before your change and one after, then diff
 them:
 
 ```bash
@@ -356,7 +376,9 @@ python3 snapshot.py --diff before.json after.json
 The diff prints one block per board: job counts, ids only in one snapshot, ids whose
 location changed (first 5; `--examples N` for more), and blank/total locations on each
 side. A board that failed to fetch on one side shows its error, and its ids aren't
-compared. Both modes are read-only: they never touch `seen.json` or `config.json`. Without
+compared. A side that came back short is marked on the board's line, e.g.
+`(short before: read 20 of 39)`, so ids missing from a short read aren't mistaken for
+removed jobs. Snapshots taken before this was recorded read as `unknown`. Both modes are read-only: they never touch `seen.json` or `config.json`. Without
 `-o`, snapshots go to `output/snapshot/`.
 
 Two snapshots can differ even without a code change: boards add and drop postings, and
@@ -390,6 +412,11 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
    fails the board. When paging, count a page's rows before `drop_nulls`, and read the
    site's total with `declared_total` (`adapters/common.py`).
    Together these keep one odd posting from costing you the whole board.
+
+   A paged adapter also reports how much of the board it read with `report_read`
+   (`adapters/common.py`): distinct postings received, the site's latest total, rows it
+   couldn't read, and whether a page limit stopped it. That's what puts a board in the
+   "came back short" block instead of passing a partial read off as the whole board.
 
    `adapters/adp.py` is the example to copy. Shared helpers (`HTTP`, `HEADERS`,
    `BROWSER_UA`, `_slug_from_url`) live in `adapters/common.py`.

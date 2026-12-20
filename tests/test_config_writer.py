@@ -121,12 +121,45 @@ class TestVerify(ConfigWriterCase):
         with mock.patch.object(common, "DELAY_SCALE", common.DELAY_SCALE), \
              mock.patch.object(jobwatch.workday_mod, "POD_LIMIT", jobwatch.workday_mod.POD_LIMIT), \
              mock.patch.dict(jobwatch.ADAPTERS, {"fake": lambda b: got.update(b) or [{}]}):
-            n, error = probe._verify({"name": "Acme", "type": "fake", "url": "https://x"})
+            result = probe._verify({"name": "Acme", "type": "fake", "url": "https://x"})
             self.assertEqual(common.DELAY_SCALE, 0.9)
             self.assertEqual(jobwatch.workday_mod.POD_LIMIT, 2)
-        self.assertEqual((n, error), (1, None))
+        self.assertEqual((len(result.jobs), result.error), (1, None))
         self.assertEqual(got["query"], ["intern"])
         self.assertFalse(got["title_ok"]("Senior Manager"))
+
+
+class TestAddShortBoard(ConfigWriterCase):
+    """probe --add still adds a board that came back short, and says how short."""
+
+    def test_short_board_is_added_and_its_gap_printed(self):
+        import contextlib
+        import io
+        from unittest import mock
+        import jobwatch
+        from adapters import common
+        from probe import cli
+        from probe.result import DetectionResult
+        old = {"name": "Old", "type": "greenhouse", "url": "https://gh"}
+        self.path.write_text('{\n  "request_delay_scale": 0, "workday_pod_limit": 1,\n'
+                             '  "boards": [\n' + probe._format_entry(old) + '\n  ]\n}')
+        entry = {"name": "Acme", "type": "fake", "url": "https://x"}
+
+        def fake(board):
+            common.report_read(board, read=20, total=39)
+            return [{}] * 20
+
+        out = io.StringIO()
+        with mock.patch.object(common, "DELAY_SCALE", common.DELAY_SCALE), \
+             mock.patch.object(jobwatch.workday_mod, "POD_LIMIT", jobwatch.workday_mod.POD_LIMIT), \
+             mock.patch.dict(jobwatch.ADAPTERS, {"fake": fake}), \
+             mock.patch.object(cli, "probe", lambda url: DetectionResult(
+                 type="fake", confidence="high", config=dict(entry))), \
+             contextlib.redirect_stdout(out):
+            status = cli._handle_one("https://x", None, do_add=True)
+        self.assertEqual(self.read_boards(), [old, entry])
+        self.assertIn("came back short: read 20 of 39", out.getvalue())
+        self.assertIn("read 20 of 39", status)  # the summary, which goes in probe's log
 
 if __name__ == "__main__":
     unittest.main()

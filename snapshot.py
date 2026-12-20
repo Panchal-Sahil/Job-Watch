@@ -12,7 +12,7 @@ import argparse
 import json
 import sys
 from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -55,7 +55,8 @@ def _unique(boards):
 
 def take_snapshot(boards, fetch, *, workers, on_board=None):
     """Fetch `boards` with jobwatch's scheduling and concurrency, and return
-    {"boards": {key: {"type", "url", "error", "jobs": {job id: location}}}}.
+    {"boards": {key: {"type", "url", "error", "short", "jobs": {job id: location}}}}.
+    `short` is the board's Shortfall as a dict, or None when it was read in full.
 
     `fetch` is make_fetcher's fetch_board; a board's error is recorded, not raised.
     `on_board` is passed through to jobwatch.fetch_boards(), with the key as the name.
@@ -73,6 +74,7 @@ def take_snapshot(boards, fetch, *, workers, on_board=None):
                                            on_board=on_board):
         out[result.name] = {
             "type": b.get("type"), "url": b.get("url"), "error": result.error,
+            "short": asdict(result.shortfall) if result.shortfall else None,
             "jobs": {} if result.error else {j["id"]: j["location"] for j in result.jobs}}
     return {"boards": out}
 
@@ -83,6 +85,19 @@ def _locations(board):
     if board is None or board["error"]:
         return None
     return {i: loc or "" for i, loc in board["jobs"].items()}
+
+
+UNKNOWN = "unknown"  # a side whose file predates the "short" field
+
+
+def _short(board):
+    """A board snapshot's Shortfall, None when it was read in full (or is absent), or
+    UNKNOWN when its file is older than the field."""
+    if board is None:
+        return None
+    if "short" not in board:
+        return UNKNOWN
+    return board["short"] and jobwatch.Shortfall(**board["short"])
 
 
 @dataclass
@@ -100,6 +115,8 @@ class BoardDiff:
     added: list = field(default_factory=list)     # ids only in after
     removed: list = field(default_factory=list)   # ids only in before
     changed: list = field(default_factory=list)   # [(id, old location, new location)]
+    short_before: object = None   # Shortfall, None (read in full) or UNKNOWN
+    short_after: object = None
 
     @property
     def unchanged(self):
@@ -113,7 +130,8 @@ def diff_snapshots(before, after):
     for key in sorted(set(before["boards"]) | set(after["boards"])):
         b, a = before["boards"].get(key), after["boards"].get(key)
         d = BoardDiff(key=key, missing="before" if b is None else "after" if a is None else None,
-                      error_before=b and b["error"], error_after=a and a["error"])
+                      error_before=b and b["error"], error_after=a and a["error"],
+                      short_before=_short(b), short_after=_short(a))
         old, new = _locations(b), _locations(a)
         if old is not None:
             d.count_before, d.blank_before = len(old), sum(map(is_blank, old.values()))
@@ -138,11 +156,24 @@ def _ids(ids, examples):
     return f"{shown}, ... {more} more" if more > 0 else shown
 
 
+def _short_mark(d):
+    """"  (short after: read 20 of 39; before: unknown)", or "" when neither side was
+    short. An unknown side is named only next to a short one."""
+    sides = (("before", d.short_before), ("after", d.short_after))
+    marks = [f"short {side}: {jobwatch.gap_text(s)}" for side, s in sides
+             if isinstance(s, jobwatch.Shortfall)]
+    if not marks:
+        return ""
+    marks += [f"{side}: unknown" for side, s in sides if s == UNKNOWN]
+    return f"  ({'; '.join(marks)})"
+
+
 def diff_lines(diffs, examples=5):
     """The diff report: one block per board, then a tally. `examples` caps the ids
     and location changes listed per board."""
     lines, unchanged, failed = [], 0, 0
     for d in diffs:
+        head = len(lines)  # the board's first line, which carries its short mark
         if d.missing:
             present = "after" if d.missing == "before" else "before"
             count, blank = ((d.count_after, d.blank_after) if present == "after"
@@ -175,6 +206,7 @@ def diff_lines(diffs, examples=5):
                 lines.append(f"  ~ {len(d.changed)} location(s) changed"
                              + (f", first {examples}:" if more > 0 else ":"))
                 lines += [f"      {i}: {old!r} -> {new!r}" for i, old, new in d.changed[:examples]]
+        lines[head] += _short_mark(d)
     changed = len(diffs) - unchanged - failed
     lines += ["", f"{len(diffs)} board(s): {unchanged} unchanged, {changed} changed, "
                   f"{failed} failed"]
@@ -226,7 +258,13 @@ def main(argv=None, config_path=CONFIG_PATH):
         out = OUTPUT_DIR / f"snapshot-{stamp}.json"
     write_atomic(out, json.dumps(snap, indent=2, sort_keys=True) + "\n")
     failed = sum(1 for b in snap["boards"].values() if b["error"])
-    print(f"Saved to {out}" + (f"  ({failed} board(s) failed to fetch)" if failed else ""))
+    short = sum(1 for b in snap["boards"].values() if b["short"])
+    notes = []
+    if failed:
+        notes.append(f"{failed} board(s) failed to fetch")
+    if short:
+        notes.append(f"{short} board(s) came back short")
+    print(f"Saved to {out}" + (f"  ({', '.join(notes)})" if notes else ""))
 
 
 if __name__ == "__main__":

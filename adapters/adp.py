@@ -13,13 +13,20 @@ asks for, and its `$skip` is 1-based (`$skip=0` silently drops a row).
 (probe pins those when it finds an ADP link embedded in a company's own page).
 The shared host can't supply a company name, so give each board a `"name"`:
 without one, `company` is blank.
+
+The read is reported (common.report_read) against the latest `meta.totalNumber`,
+counting distinct `itemID`s: a posting added mid-read pushes a row onto the next
+page twice. A row that isn't a posting object counts as received but unreadable.
+`_PAGE_CAP` guards against a server that never stops; hitting it with pages left is
+reported, not silent.
 """
 
 import html
 import re
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from adapters.common import BROWSER_UA, HTTP, TIMEOUT, declared_total, polite_sleep
+from adapters.common import (BROWSER_UA, HTTP, TIMEOUT, declared_total, polite_sleep,
+                             report_read)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 _BASE = "https://workforcenow.adp.com/mascsr/default"
@@ -63,6 +70,13 @@ def _location(req):
     return join_places(" ; ", dict.fromkeys(names))
 
 
+def _distinct(reqs):
+    """How many postings `reqs` holds, as ADP identifies them: by `itemID`. A row read
+    twice (postings shift between pages) counts once; a row without one counts alone."""
+    items = [str(r["itemID"]) for r in reqs if not is_blank(r.get("itemID"))]
+    return len(set(items)) + len(reqs) - len(items)
+
+
 def fetch_adp(board):
     cid, cc_id, lang = _board_params(board)
     company = board.get("name", "")
@@ -70,7 +84,7 @@ def fetch_adp(board):
     if cc_id:
         base_q["ccId"] = cc_id
 
-    reqs, skip, total = [], 1, None
+    reqs, unreadable, skip, total, declared, limit = [], 0, 1, None, None, False
     for _ in range(_PAGE_CAP):
         # Built by hand: requests would encode `$top` as `%24top`.
         url = f"{_API}?{urlencode(base_q)}&$top={_PAGE_SIZE}&$skip={skip}"
@@ -78,15 +92,22 @@ def fetch_adp(board):
         r.raise_for_status()
         data = r.json()
         received = len(data["jobRequisitions"])
-        reqs.extend(drop_nulls(data)["jobRequisitions"])
+        rows = [req for req in drop_nulls(data)["jobRequisitions"] if isinstance(req, dict)]
+        unreadable += received - len(rows)
+        reqs.extend(rows)
         # The latest total: postings can be added during the read. A page without one
         # keeps the total before it.
-        declared = (data.get("meta") or {}).get("totalNumber")
+        declared = (data.get("meta") or {}).get("totalNumber") or declared
         total = declared_total(declared or total, received, _PAGE_SIZE)
         skip += received
         if not received or skip > total:
             break
         polite_sleep(0.5)
+    else:
+        limit = True  # the cap stopped it with pages left
+
+    report_read(board, read=_distinct(reqs) + unreadable, total=declared or None,
+                unreadable=unreadable, limit=limit)
 
     jobs = []
     for req in reqs:

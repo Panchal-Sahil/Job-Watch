@@ -46,10 +46,22 @@ class TestTakeSnapshot(unittest.TestCase):
         snap = snapshot.take_snapshot(boards, fetch, workers=2)
         self.assertEqual(snap["boards"]["Acme"],
                          {"type": "successfactors", "url": "https://a", "error": None,
-                          "jobs": {"a:1": "Toronto, ON", "a:2": ""}})
+                          "short": None, "jobs": {"a:1": "Toronto, ON", "a:2": ""}})
         self.assertEqual(snap["boards"]["Bust"],
                          {"type": "successfactors", "url": "https://b",
-                          "error": "HTTP 503", "jobs": {}})
+                          "error": "HTTP 503", "short": None, "jobs": {}})
+
+    def test_stores_how_much_of_a_short_board_was_read(self):
+        boards = [{"name": "Acme", "type": "adp", "url": "https://a"}]
+
+        def fetch(board):
+            return jobwatch.BoardResult(board["name"], [posting("a:1")],
+                                        shortfall=jobwatch.Shortfall(read=1, total=3))
+
+        snap = snapshot.take_snapshot(boards, fetch, workers=1)
+        self.assertEqual(snap["boards"]["Acme"]["short"],
+                         {"read": 1, "total": 3, "estimate": False, "unreadable": 0,
+                          "limit": False})
 
     def test_boards_sharing_a_name_get_distinct_keys(self):
         """config.json has these: one name on two ATS types, and one board listed
@@ -157,6 +169,52 @@ class TestDiffSnapshots(unittest.TestCase):
         self.assertFalse(gone.unchanged or new.unchanged)
         self.assertTrue(kept.unchanged)
         self.assertIsNone(kept.missing)
+
+
+def short(read, total, **kw):
+    """A snapshot's "short" field."""
+    return {"read": read, "total": total, "estimate": False, "unreadable": 0,
+            "limit": False, **kw}
+
+
+class TestShortSides(unittest.TestCase):
+    """A snapshot says whether each board came back short; a file from before that
+    field existed reads as "unknown"."""
+
+    def _boards(self, before_short, after_short):
+        before, after = snap(Acme={"1": "Toronto"}), snap(Acme={"1": "Toronto"})
+        for side, value in ((before, before_short), (after, after_short)):
+            if value != "absent":
+                side["boards"]["Acme"]["short"] = value
+        return before, after
+
+    def test_marks_the_short_side(self):
+        [d] = snapshot.diff_snapshots(*self._boards(short(1, 3), None))
+        self.assertEqual(d.short_before, jobwatch.Shortfall(read=1, total=3))
+        self.assertIsNone(d.short_after)
+        self.assertEqual(snapshot.diff_lines([d])[0],
+                         "Acme: unchanged, 1 jobs, blank 0/1  (short before: read 1 of 3)")
+
+    def test_older_file_reads_as_unknown(self):
+        [d] = snapshot.diff_snapshots(*self._boards("absent", short(1, 3, estimate=True)))
+        self.assertEqual(d.short_before, "unknown")
+        self.assertEqual(snapshot.diff_lines([d])[0],
+                         "Acme: unchanged, 1 jobs, blank 0/1  "
+                         "(short after: read 1 of about 3; before: unknown)")
+
+    def test_nothing_is_marked_when_neither_side_was_short(self):
+        for before in ("absent", None):
+            with self.subTest(before=before):
+                [d] = snapshot.diff_snapshots(*self._boards(before, None))
+                self.assertEqual(snapshot.diff_lines([d])[0],
+                                 "Acme: unchanged, 1 jobs, blank 0/1")
+
+    def test_changed_board_is_marked_too(self):
+        before, after = self._boards(None, short(1, 2))
+        after["boards"]["Acme"]["jobs"] = {"2": "Ottawa"}
+        lines = snapshot.diff_lines(snapshot.diff_snapshots(before, after))
+        self.assertEqual(lines[0], "Acme: 1 -> 1 jobs, blank 0/1 -> 0/1  "
+                                   "(short after: read 1 of 2)")
 
 
 class TestDiffLines(unittest.TestCase):

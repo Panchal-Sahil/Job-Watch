@@ -28,7 +28,8 @@ from adapters import (adp, ashby, avature, bamboohr, dayforce, eightfold, gem, g
                       radancy, recruitee, ripplematch, rippling, smartrecruiters, successfactors,
                       taleo, teamtailor, ukg, workable, workday, yello,
                       zohorecruit)
-from tests import fakehttp
+import jobwatch
+from tests import fakehttp, faults
 from tests.fakehttp import FakeRequests, jresp
 
 REQUIRED_KEYS = {"id", "title", "location", "posted", "url", "company"}
@@ -3175,6 +3176,74 @@ class TestADP(AdapterTestCase):
         with self.assertRaises(ValueError):
             self.run_adapter(adp, adp.fetch_adp,
                              {"url": "https://workforcenow.adp.com/x.html"}, [])
+
+
+class TestADPShortfall(unittest.TestCase):
+    """What ADP reports about how much of a board it read, through make_fetcher's
+    fetch_board: the jobs it got, and a shortfall only when the read came up short."""
+
+    BOARD = {"name": "Acme", "type": "adp", "cid": "c1", "url": "https://acme.com/careers"}
+
+    @staticmethod
+    def _req(n):
+        return {"itemID": f"item-{n}", "requisitionTitle": f"Job {n}",
+                "customFieldGroup": {"stringFields": [
+                    {"nameCode": {"codeValue": "ExternalJobID"}, "stringValue": str(n)}]}}
+
+    def _fetch(self, pages, total):
+        """`pages`: {1-based $skip: rows}. A $skip not listed gets an empty page."""
+        def page(url, **kw):
+            skip = int(url.rsplit("$skip=", 1)[1])
+            return jresp(payload={"jobRequisitions": pages.get(skip, []),
+                                  "meta": {"totalNumber": total}})
+        return faults.fetch_offline(self.BOARD, [("GET", "job-requisitions", page)])
+
+    def test_empty_later_pages_keep_the_jobs_and_report_the_gap(self):
+        result = self._fetch({1: [self._req(i) for i in range(20)]}, total=39)
+        self.assertIsNone(result.error)
+        self.assertEqual(len(result.jobs), 20)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=20, total=39))
+
+    def test_full_read_reports_nothing(self):
+        result = self._fetch({1: [self._req(i) for i in range(20)],
+                              21: [self._req(20)]}, total=21)
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (21, None, None))
+
+    def test_a_posting_read_twice_counts_once(self):
+        """A posting added mid-read pushes the last row of page 1 onto page 2, so page 2
+        repeats it: 21 rows arrive, but only 20 distinct postings of the 21."""
+        result = self._fetch({1: [self._req(i) for i in range(20)],
+                              21: [self._req(19)]}, total=21)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=20, total=21))
+
+    def test_declared_postings_but_none_returned_fails(self):
+        result = self._fetch({}, total=12)
+        self.assertEqual(result.jobs, [])
+        self.assertEqual(result.error, "declares 12 postings but returned none")
+
+    def test_empty_board_without_a_total_is_a_quiet_success(self):
+        result = self._fetch({}, total=None)
+        self.assertEqual((result.jobs, result.error, result.shortfall), ([], None, None))
+
+    def test_page_limit_with_pages_remaining_is_reported(self):
+        pages = {1 + 20 * p: [self._req(20 * p + i) for i in range(20)] for p in range(3)}
+        with mock.patch.object(adp, "_PAGE_CAP", 2):
+            result = self._fetch(pages, total=60)
+        self.assertEqual(len(result.jobs), 40)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=40, total=60, limit=True))
+
+    def test_page_limit_on_the_last_page_is_not_a_gap(self):
+        pages = {1 + 20 * p: [self._req(20 * p + i) for i in range(20)] for p in range(2)}
+        with mock.patch.object(adp, "_PAGE_CAP", 2):
+            result = self._fetch(pages, total=40)
+        self.assertEqual((len(result.jobs), result.shortfall), (40, None))
+
+    def test_unreadable_row_is_reported_as_unreadable_not_as_a_missed_page(self):
+        rows = [self._req(i) for i in range(19)] + ["not a posting", None]
+        result = self._fetch({1: rows[:20], 21: rows[20:]}, total=21)
+        self.assertIsNone(result.error)
+        self.assertEqual(len(result.jobs), 19)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=21, total=21, unreadable=2))
 
 
 class TestTaleoEnterprise(AdapterTestCase):

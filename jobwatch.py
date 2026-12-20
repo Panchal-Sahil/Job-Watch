@@ -7,7 +7,7 @@ import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import zip_longest
 from pathlib import Path
@@ -107,12 +107,58 @@ def load_json(path, default):
     return default
 
 
+@dataclass(frozen=True)
+class Shortfall:
+    """What an adapter reported about how much of a board it read (see
+    common.report_read for the fields)."""
+    read: int
+    total: int = None
+    estimate: bool = False
+    unreadable: int = 0
+    limit: bool = False
+
+    @property
+    def short(self):
+        """Fewer postings than the site declared, rows that couldn't be read, or a
+        page limit that stopped the read early."""
+        return (self.limit or self.unreadable > 0
+                or (self.total is not None and self.read < self.total))
+
+
+def _shortfall(reports):
+    """The board's Shortfall from its adapter's reports, or None when it was read in
+    full. A search run once per keyword reports each run: the board is short when any
+    run came up short against its own total, and the numbers add up."""
+    if not any(r.short for r in reports):
+        return None
+    totals = [r.total for r in reports]
+    return Shortfall(read=sum(r.read for r in reports),
+                     total=None if None in totals else sum(totals),
+                     estimate=any(r.estimate for r in reports),
+                     unreadable=sum(r.unreadable for r in reports),
+                     limit=any(r.limit for r in reports))
+
+
+def gap_text(shortfall):
+    """A short board's gap in words: "read 18,947 of about 39,393"."""
+    s = shortfall
+    of = "an unknown total" if s.total is None else f"{'about ' if s.estimate else ''}{s.total:,}"
+    text = f"read {s.read:,} of {of}"
+    if s.unreadable:
+        text += f", {s.unreadable:,} of them unreadable"
+    if s.limit:
+        text += ", stopped at the page limit"
+    return text
+
+
 @dataclass
 class BoardResult:
-    """What one board's fetch came back with. `jobs` is empty when `error` is set."""
+    """What one board's fetch came back with. `jobs` is empty when `error` is set;
+    `shortfall` is set only when the board came back short."""
     name: str
     jobs: list
     error: str = None
+    shortfall: Shortfall = None
 
 
 def make_fetcher(config):
@@ -124,6 +170,10 @@ def make_fetcher(config):
 
     The returned fetch_board never raises, and fills config-level defaults into the
     board dict: `query` (from `query_terms`), `resolve_multi_location`, `title_ok`.
+    It also hands each fetch its own `report_read` callable (common.report_read), so
+    boards fetched at the same time can't report into each other. A board that came
+    back short keeps its jobs and gets a `shortfall`; one that declares postings but
+    returns none fails.
     """
     common.DELAY_SCALE = config["request_delay_scale"]
     workday_mod.POD_LIMIT = config["workday_pod_limit"]
@@ -144,8 +194,19 @@ def make_fetcher(config):
         adapter = ADAPTERS.get(kind)
         if not adapter:
             return BoardResult(name, [], f"no adapter for type '{kind}'")
+        # Made here, per fetch: in `defaults` it would be shared by concurrent boards.
+        reports = []
+
+        def report_read(**read):
+            reports.append(Shortfall(**read))
+
         try:
-            return BoardResult(name, adapter({**defaults, **board}))
+            jobs = adapter({**defaults, **board, "report_read": report_read})
+            shortfall = _shortfall(reports)
+            if shortfall and shortfall.total and not shortfall.read:
+                return BoardResult(name, [], f"declares {shortfall.total:,} postings "
+                                             "but returned none")
+            return BoardResult(name, jobs, shortfall=shortfall)
         except Exception as e:
             return BoardResult(name, [], str(e))
 
@@ -213,6 +274,7 @@ class RunResult:
     new_jobs: list   # unseen jobs to show, sorted by (company, title)
     failed: list     # [(board name, error)], sorted
     seen: set        # seen ids to persist after this run
+    short: list = field(default_factory=list)  # [(board name, Shortfall)], sorted
 
 
 def fetch_boards(boards, fetch, *, workers, on_board=None):
@@ -249,11 +311,13 @@ def choose_jobs(results, seen, filters, *, raw=False):
     a filter later still surfaces what it used to hide. `raw` shows every new job
     and marks nothing seen: it's a read-only look. `seen` itself is not mutated.
     """
-    seen_after, shown, new_jobs, failed = set(seen), set(), [], []
+    seen_after, shown, new_jobs, failed, short = set(seen), set(), [], [], []
     for _board, result in results:
         if result.error:
             failed.append((result.name, result.error))
             continue
+        if result.shortfall:
+            short.append((result.name, result.shortfall))
         for job in result.jobs:
             if job["id"] in seen or job["id"] in shown:
                 continue
@@ -264,7 +328,8 @@ def choose_jobs(results, seen, filters, *, raw=False):
                     seen_after.add(job["id"])
 
     new_jobs.sort(key=lambda j: (j["company"], j["title"]))
-    return RunResult(new_jobs=new_jobs, failed=sorted(failed), seen=seen_after)
+    return RunResult(new_jobs=new_jobs, failed=sorted(failed), seen=seen_after,
+                     short=sorted(short, key=lambda s: s[0]))
 
 
 def run(boards, fetch, seen, filters, *, workers, raw=False, on_board=None):
@@ -285,6 +350,15 @@ def report_lines(result):
                   f"    {job['url']}",
                   ""]
     return lines
+
+
+def short_lines(result):
+    """The short-board block, unindented; [] when every board was read in full. Shared
+    by stdout and the saved log."""
+    if not result.short:
+        return []
+    return ([f"{len(result.short)} board(s) came back short:"]
+            + [f"  ~ {name}: {gap_text(gap)}" for name, gap in result.short])
 
 
 def main():
@@ -320,6 +394,12 @@ def main():
         print(f"\n  {len(result.failed)} board(s) failed: "
               f"{', '.join(n for n, _ in result.failed)}")
 
+    short = short_lines(result)
+    if short:
+        print()
+        for line in short:
+            print(f"  {line}")
+
     body = report_lines(result)
     print()
     for line in body:
@@ -340,6 +420,8 @@ def main():
     if result.failed:
         lines.append(f"\n{len(result.failed)} board(s) failed:")
         lines += [f"  ! {name}: {error}" for name, error in result.failed]
+    if short:
+        lines += [""] + short
     lines += [""] + body
 
     out_path.write_text("\n".join(lines) + "\n")

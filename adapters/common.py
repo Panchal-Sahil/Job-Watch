@@ -83,6 +83,23 @@ def declared_total(value, received, page_size):
     return received
 
 
+def report_read(board, *, read, total, estimate=False, unreadable=0, limit=False):
+    """Tell the board fetch function how much of the board was read; nothing happens when
+    the adapter is called without one. A paged adapter calls this once it has stopped:
+
+      - `read`: distinct postings received, counted as the site identifies them, before
+        the adapter filters any out. Unreadable rows count here too.
+      - `total`: the latest total the site declared, or None when it declared none.
+      - `estimate`: whether that total is the site's estimate rather than a count.
+      - `unreadable`: rows received that the adapter couldn't read.
+      - `limit`: a fixed page limit stopped the read while more pages remained.
+
+    A search run more than once (one per keyword) reports each run; the reports add up."""
+    report = board.get("report_read")
+    if report:
+        report(read=read, total=total, estimate=estimate, unreadable=unreadable, limit=limit)
+
+
 def _slug_from_url(url, fallback_field, board):
     """Last non-empty path segment, or board[fallback_field] if set."""
     if board.get(fallback_field):
