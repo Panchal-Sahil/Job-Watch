@@ -14,6 +14,9 @@ its own:
   - Then read a field with `x.get(key) or {}` (or `or []`, `or ""`), not
     `x.get(key, {})`. That default only covers a missing key, and some sites send
     "", [] or false for an object, list or text with nothing in it.
+  - When parsing HTML, write each pattern so it still matches an empty field, and look
+    for a posting's fields only inside that posting. Otherwise a posting with an empty
+    field is dropped, or takes the next posting's value and hides it.
   - Join the parts of a location with `join_places`.
   - Give `make_job` the id prefix and the site's own id separately, and None for a
     posting that has no id. Set locations from the listing first; any lookup

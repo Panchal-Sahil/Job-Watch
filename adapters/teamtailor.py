@@ -15,6 +15,7 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
 from adapters.common import HEADERS, HTTP, TIMEOUT
+from adapters.record import join_places, make_job
 
 _TT = "{https://teamtailor.com/locations}"
 _FEED_HEADERS = {"User-Agent": HEADERS["User-Agent"],
@@ -30,8 +31,7 @@ def _location(item):
     (`tt:name`, often a street or office name) only when both are blank."""
     places = []
     for loc in item.iter(f"{_TT}location"):
-        place = ", ".join(p for p in (_text(loc, f"{_TT}city"),
-                                      _text(loc, f"{_TT}country")) if p)
+        place = join_places(", ", (_text(loc, f"{_TT}city"), _text(loc, f"{_TT}country")))
         place = place or _text(loc, f"{_TT}name")
         if place and place not in places:
             places.append(place)
@@ -40,7 +40,8 @@ def _location(item):
 
 def _job_key(item, link):
     """The item's guid, else the numeric job id its link starts with
-    (/jobs/8879726-<title slug>: the slug changes when a job is renamed)."""
+    (/jobs/8879726-<title slug>: the slug changes when a job is renamed), else the
+    link itself. Blank when the item has neither."""
     m = re.search(r"/jobs/(\d+)", link)
     return _text(item, "guid") or (m.group(1) if m else link)
 
@@ -63,12 +64,12 @@ def fetch_teamtailor(board):
     jobs = []
     for item in channel.iter("item"):
         link = _text(item, "link")
-        jobs.append({
-            "id": f"teamtailor:{host}:{_job_key(item, link)}",
-            "title": _text(item, "title"),
-            "location": _location(item),
-            "posted": _posted(_text(item, "pubDate")),
-            "url": link or board["url"],
-            "company": company,
-        })
+        jobs.append(make_job(
+            board, f"teamtailor:{host}", _job_key(item, link),
+            title=_text(item, "title"),
+            location=_location(item),
+            posted=_posted(_text(item, "pubDate")),
+            url=link,
+            company=company,
+        ))
     return jobs

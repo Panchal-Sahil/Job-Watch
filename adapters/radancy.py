@@ -6,6 +6,7 @@ import re
 from urllib.parse import urlparse
 
 from adapters.common import BROWSER_UA, HTTP, polite_sleep, TIMEOUT
+from adapters.record import is_blank, make_job
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ def fetch_radancy(board):
 
     # Three template variants: title from data-title / heading / link text;
     # location from a *location* span inside the <a> or in the block after it.
-    anchor_re = re.compile(r'<a\s+([^>]*\bdata-job-id="[^"]+"[^>]*)>(.*?)</a>', re.S)
+    anchor_re = re.compile(r'<a\s+([^>]*\bdata-job-id="[^"]*"[^>]*)>(.*?)</a>', re.S)
     title_re = re.compile(r'class="[^"]*title[^"]*"[^>]*>(.*?)</', re.S)
     # Close on any tag: location is <span> in some templates, <li> in others.
     loc_re = re.compile(r'class="[^"]*location[^"]*"[^>]*>(.*?)</', re.S)
@@ -56,16 +57,18 @@ def fetch_radancy(board):
     page, text = 1, get_page(1)
     declared = _TOTAL_PAGES_RE.search(text)
     limit = int(declared.group(1)) if declared else FALLBACK_PAGES
-    jobs, seen_ids = [], set()
+    jobs, seen_keys = [], set()
     while True:
         new = 0
         matches = list(anchor_re.finditer(text))
         for i, m in enumerate(matches):
             tag, body = m.group(1), m.group(2)
             href, jid = attr(tag, "href"), attr(tag, "data-job-id")
-            if "/job/" not in href or jid in seen_ids:
+            # Some templates link a job twice (Alexion: its title, then "View Role").
+            key = href if is_blank(jid) else jid
+            if "/job/" not in href or key in seen_keys:
                 continue
-            seen_ids.add(jid)
+            seen_keys.add(key)
             new += 1
             tm = title_re.search(body)
             title = (attr(tag, "data-title")
@@ -81,14 +84,13 @@ def fetch_radancy(board):
             if not location:
                 me = loc_el_re.search(body) or loc_el_re.search(after)
                 location = text_of(me.group(2)) if me else ""
-            jobs.append({
-                "id": f"radancy:{host}:{jid}",
-                "title": html.unescape(re.sub(r"\s+", " ", title)).strip(),
-                "location": html.unescape(location),
-                "posted": "",
-                "url": f"https://{host}{href}",
-                "company": company,
-            })
+            jobs.append(make_job(
+                board, f"radancy:{host}", jid,
+                title=html.unescape(re.sub(r"\s+", " ", title)),
+                location=html.unescape(location),
+                url=f"https://{host}{href}",
+                company=company,
+            ))
         # No fresh items guards against a wrong count or jobs vanishing mid-run.
         if new == 0:
             break
