@@ -89,7 +89,7 @@ def fetch_yello(board):
         resp.raise_for_status()
         data = drop_nulls(resp.json())
 
-        postings = list(_postings(data["html"]))
+        postings = list(_postings(data["html"]))  # no fragment at all fails the board
         for slug, title, req_id, posted in postings:
             job = make_job(
                 board, f"yello:{board_id}", req_id,

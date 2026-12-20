@@ -57,7 +57,7 @@ def fetch_radancy(board):
     page, text = 1, get_page(1)
     declared = _TOTAL_PAGES_RE.search(text)
     limit = int(declared.group(1)) if declared else FALLBACK_PAGES
-    jobs, seen = [], set()
+    jobs, seen_keys = [], set()
     while True:
         new = 0
         matches = list(anchor_re.finditer(text))
@@ -66,9 +66,9 @@ def fetch_radancy(board):
             href, jid = attr(tag, "href"), attr(tag, "data-job-id")
             # Some templates link a job twice (Alexion: its title, then "View Role").
             key = href if is_blank(jid) else jid
-            if "/job/" not in href or key in seen:
+            if "/job/" not in href or key in seen_keys:
                 continue
-            seen.add(key)
+            seen_keys.add(key)
             new += 1
             tm = title_re.search(body)
             title = (attr(tag, "data-title")

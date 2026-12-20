@@ -60,7 +60,7 @@ _ROW_RE = re.compile(r'<tr[^>]*>(.*?)</tr>', re.DOTALL)
 _ROW_LINK_RE = re.compile(
     r'<a[^>]+data-map="job-detail-link"[^>]+href="([^"]*)"[^>]*>([^<]*)'
 )
-_ROW_LOC_RE = re.compile(r'<td[^>]*>\s*([^<\n]+?)\s*</td>')
+_ROW_LOC_RE = re.compile(r'<td[^>]*>\s*([^<\n]*?)\s*</td>')
 
 _NEXT_RE = re.compile(r'paginationNextLink.*?href="([^"]+)"', re.DOTALL)
 
@@ -112,7 +112,7 @@ def _parse_articles(html, host, company, board):
         city_m = _CITY_RE.search(body)
         if city_m:
             found = (city_m, _STATE_RE.search(body), _COUNTRY_RE.search(body))
-            location = join_places(', ', (unescape(m.group(1)) for m in found if m))
+            location = join_places(', ', (unescape(place.group(1)) for place in found if place))
         else:
             loc_m = _LOC_PLAIN_RE.search(body)
             location = unescape(loc_m.group(1)) if loc_m else ""

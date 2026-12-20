@@ -44,7 +44,8 @@ def fetch_zohorecruit(board):
     if not company:
         mm = _META_RE.search(page)
         if mm:
-            meta = drop_nulls(json.loads(html.unescape(mm.group(1) or mm.group(2) or "{}"))) or {}
+            blob = html.unescape(mm.group(1) or mm.group(2) or "{}")
+            meta = drop_nulls(json.loads(blob)) or {}
             org = meta.get("org_info") or {}
             company = org.get("company_name")
         if not company:

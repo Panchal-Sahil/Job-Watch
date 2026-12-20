@@ -298,6 +298,13 @@ class TestAvatureRecords(unittest.TestCase):
                                       "avature:jobs.acme.com:Intern|Ottawa"])
                     self.assertEqual({j["url"] for j in jobs}, {link})
 
+    def test_empty_location_cell_is_not_read_from_the_next_one(self):
+        """National Bank's next cell is "Hybrid", which no location filter would pass."""
+        page = ('<tr><th><a data-map="job-detail-link" href="https://jobs.acme.com/J/11111">Intern'
+                '</a></th><td></td><td>\n Hybrid\n</td></tr>')
+        [job] = fetch_offline(self.BOARD, [("GET", "acme", jresp(text=page))]).jobs
+        self.assertEqual((job["id"], job["location"]), ("avature:jobs.acme.com:11111", ""))
+
     def test_empty_link_is_not_read_from_the_next_one(self):
         """An article has other links in it (Apply), which aren't the posting's title."""
         page = ('<article class="article article--result"><h3 class="article__header__text__title">'
