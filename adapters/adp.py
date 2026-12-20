@@ -78,8 +78,9 @@ def fetch_adp(board):
         r.raise_for_status()
         data = r.json()
         received = len(data["jobRequisitions"])
-        data = drop_nulls(data)
-        reqs.extend(data["jobRequisitions"])
+        reqs.extend(drop_nulls(data)["jobRequisitions"])
+        # The latest total: postings can be added during the read. A page without one
+        # keeps the total before it.
         declared = (data.get("meta") or {}).get("totalNumber")
         total = declared_total(declared or total, received, _PAGE_SIZE)
         skip += received

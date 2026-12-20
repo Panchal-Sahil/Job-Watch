@@ -513,6 +513,18 @@ class TestADPRecords(unittest.TestCase):
                 self.assertEqual([j["id"] for j in result.jobs],
                                  [f"adp:c1:i{i}" for i in range(25)])
 
+    def test_reads_up_to_the_latest_total_declared(self):
+        reqs = [self._req(f"Job {i}", item=f"i{i}") for i in range(45)]
+        for totals in ([45, None, None], [40, 45, 45]):
+            with self.subTest(totals=totals):
+                def page(url, **kw):
+                    start = int(url.rsplit("$skip=", 1)[1]) - 1
+                    return jresp(payload={"jobRequisitions": reqs[start:start + 20],
+                                          "meta": {"totalNumber": totals[start // 20]}})
+                result = fetch_offline(self.BOARD, [("GET", "job-requisitions", page)])
+                self.assertIsNone(result.error)
+                self.assertEqual(len(result.jobs), 45)
+
     def test_list_holding_only_an_empty_entry_is_an_empty_list(self):
         for empty in ("", [], False):
             with self.subTest(value=empty):
