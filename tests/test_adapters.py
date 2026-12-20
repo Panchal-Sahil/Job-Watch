@@ -4090,6 +4090,9 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
     # A job link the row pattern can't read: no heading closes it.
     GARBLED = (f'<div><a href="{TestTaleoBusinessEdition.BASE}/viewRequisition?org=CNLLTD'
                '&cws=42&rid=77" class="viewJobLink">Broken</a></div>')
+    # The jobs either side of a broken link, read in full (#137).
+    NEIGHBOURS = [("taleo:tre.tbe.taleo.net:CNLLTD:1", "Job 1", "Chalk River, ON", "2026-12-14"),
+                  ("taleo:tre.tbe.taleo.net:CNLLTD:3", "Job 3", "Chalk River, ON", "2026-12-14")]
 
     def rows(self, *ids):
         return [self.BE._row(str(i), f"Job {i}", "Chalk River, ON", "Term", "14/12/2026")
@@ -4130,6 +4133,27 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
                 self.assertEqual(len(result.jobs), 2)
                 self.assertEqual(result.shortfall,
                                  jobwatch.Shortfall(read=3, total=total, unreadable=1))
+
+    def assert_broken_link_costs_no_neighbour(self, rows):
+        """Jobs 1 and 3 read in full around the unreadable link between them."""
+        result = self._fetch(self.BE._first(rows, total=3))
+        self.assertIsNone(result.error)
+        self.assertEqual([(j["id"], j["title"], j["location"], j["posted"]) for j in result.jobs],
+                         self.NEIGHBOURS)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=3, total=3, unreadable=1))
+
+    def test_a_job_link_in_another_heading_does_not_take_the_next_title(self):
+        """Job 2's link closes with </h3>: its title must not run on to job 3's </h4>."""
+        one, two, three = self.rows(1, 2, 3)
+        two = two.replace("<h4", "<h3").replace("</h4>", "</h3>")
+        self.assert_broken_link_costs_no_neighbour([one, two, three])
+
+    def test_a_job_link_in_a_div_is_not_a_cell_of_the_row_before(self):
+        """The broken link sits in a <div> straight after job 1's cells (inside job 1's
+        head-info, the one place a <div> can follow them): job 1 keeps its columns."""
+        one, three = self.rows(1, 3)
+        one = one.replace("</div>\n<!--/.accordion", self.GARBLED + "</div>\n<!--/.accordion", 1)
+        self.assert_broken_link_costs_no_neighbour([one, three])
 
     def test_declared_postings_but_none_returned_fails(self):
         result = self._fetch(self.BE._first([], total=4))
