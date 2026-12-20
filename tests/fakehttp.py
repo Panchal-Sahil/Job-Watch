@@ -6,7 +6,9 @@ go through `requests.Session().get(...)`, so a fake Session that returns scripte
 responses lets us pin behavior without hitting the network.
 """
 
+import contextlib
 import json as _json
+from unittest import mock
 
 
 class FakeResponse:
@@ -132,3 +134,21 @@ def jresp(payload=None, text="", status=200, headers=None):
     """A static JSON/text response usable directly as a route target (no lambda —
     FakeRequests returns non-callable targets as-is, so kwargs don't matter)."""
     return FakeResponse(status=status, text=text, payload=payload, headers=headers)
+
+
+@contextlib.contextmanager
+def offline(module, rules, default=None):
+    """Patch an adapter module's network access onto one FakeRequests, and no-op sleep.
+
+    Adapters reach the network through adapters.common's shared `HTTP` session, or a
+    per-board one from `new_session()`; which of the two a module imports depends on
+    whether it needs its own cookie jar, and successfactors still imports `requests`
+    itself for RequestException. Patch whichever names this module actually has."""
+    fake = FakeRequests(rules, default=default)
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(mock.patch("time.sleep", lambda *a, **k: None))
+        for name, value in (("HTTP", fake), ("new_session", fake.Session),
+                            ("requests", fake)):
+            if hasattr(module, name):
+                stack.enter_context(mock.patch.object(module, name, value))
+        yield fake

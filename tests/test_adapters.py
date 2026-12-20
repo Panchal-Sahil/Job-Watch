@@ -14,7 +14,6 @@ scripts responses by (method, url-substring), and assert:
 `time.sleep` is no-opped so the polite inter-page delays don't slow the suite.
 """
 
-import contextlib
 import json
 import os
 import sys
@@ -39,18 +38,7 @@ class AdapterTestCase(unittest.TestCase):
     """Base: patch an adapter module's `requests`, no-op sleep, assert the contract."""
 
     def run_adapter(self, module, fetch, board, rules, default=None):
-        fake = FakeRequests(rules, default=default)
-        with contextlib.ExitStack() as stack:
-            stack.enter_context(mock.patch("time.sleep", lambda *a, **k: None))
-            # Adapters reach the network through adapters.common's shared `HTTP`
-            # session, or a per-board one from `new_session()`; which of the two a
-            # module imports depends on whether it needs its own cookie jar, and
-            # successfactors still imports `requests` itself for RequestException.
-            # Patch whichever names this module actually has, all onto one fake.
-            for name, value in (("HTTP", fake), ("new_session", fake.Session),
-                                ("requests", fake)):
-                if hasattr(module, name):
-                    stack.enter_context(mock.patch.object(module, name, value))
+        with fakehttp.offline(module, rules, default) as fake:
             jobs = fetch(board)
         return jobs, fake
 

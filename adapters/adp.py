@@ -20,6 +20,7 @@ import re
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from adapters.common import BROWSER_UA, HTTP, TIMEOUT, polite_sleep
+from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 _BASE = "https://workforcenow.adp.com/mascsr/default"
 _API = f"{_BASE}/careercenter/public/events/staffing/v1/job-requisitions"
@@ -46,20 +47,19 @@ def _board_params(board):
     return cid, pick("ccId"), pick("lang") or "en_US"
 
 
+# The helpers below read a requisition that has been through drop_nulls.
+
 def _string_field(req, code):
-    for f in (req.get("customFieldGroup") or {}).get("stringFields") or []:
-        if (f.get("nameCode") or {}).get("codeValue") == code:
-            return (f.get("stringValue") or "").strip()
+    for f in req.get("customFieldGroup", {}).get("stringFields", []):
+        if f.get("nameCode", {}).get("codeValue") == code:
+            return f.get("stringValue", "").strip()
     return ""
 
 
 def _location(req):
-    seen = []
-    for loc in req.get("requisitionLocations") or []:
-        name = ((loc.get("nameCode") or {}).get("shortName") or "").strip()
-        if name and name not in seen:
-            seen.append(name)
-    return " ; ".join(seen)
+    names = (loc.get("nameCode", {}).get("shortName", "").strip()
+             for loc in req.get("requisitionLocations", []))
+    return join_places(" ; ", dict.fromkeys(names))
 
 
 def fetch_adp(board):
@@ -75,10 +75,12 @@ def fetch_adp(board):
         url = f"{_API}?{urlencode(base_q)}&$top=20&$skip={skip}"
         r = HTTP.get(url, headers=_HEADERS, timeout=TIMEOUT)
         r.raise_for_status()
-        data = r.json()
-        page = data.get("jobRequisitions") or []
+        data = drop_nulls(r.json())
+        page = data.get("jobRequisitions", [])
         reqs.extend(page)
-        total = (data.get("meta") or {}).get("totalNumber") or 0
+        total = data.get("meta", {}).get("totalNumber", 0)
+        # A dropped null row leaves this short, so the next page re-reads a row
+        # (same id, so it shows once). Assuming full pages could skip one instead.
         skip += len(page)
         if not page or skip > total:
             break
@@ -86,18 +88,17 @@ def fetch_adp(board):
 
     jobs = []
     for req in reqs:
-        ext_id = _string_field(req, "ExternalJobID")
-        key = ext_id or req.get("itemID", "")
+        key = _string_field(req, "ExternalJobID") or req.get("itemID")
         link_q = dict(base_q, jobId=key)
         link_q.pop("locale")
-        jobs.append({
-            "id": f"adp:{cid}:{key}",
-            "title": html.unescape(req.get("requisitionTitle") or "").strip(),
-            "location": _location(req),
-            "posted": (req.get("postDate") or "")[:10],
-            "url": f"{_JOB_PAGE}?{urlencode(link_q)}",
-            "company": company,
-        })
+        jobs.append(make_job(
+            board, f"adp:{cid}", key,
+            title=html.unescape(req.get("requisitionTitle", "")),
+            location=_location(req),
+            posted=req.get("postDate", "")[:10],
+            url=f"{_JOB_PAGE}?{urlencode(link_q)}" if not is_blank(key) else "",
+            company=company,
+        ))
     return jobs
 
 

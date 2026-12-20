@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 from adapters import common
 from adapters import ADAPTERS
 from adapters import workday as workday_mod
+from adapters.record import is_blank
 from runtime import run_cli, write_atomic
 
 HERE = Path(__file__).resolve().parent
@@ -70,12 +71,6 @@ def _title_matches(title, filters):
     return True
 
 
-def _location_blank(location):
-    """Blank, whitespace-only or missing (an adapter's null): the job has no
-    location to filter or print."""
-    return not (location or "").strip()
-
-
 def matches(job, filters):
     # Original case: plain keywords match case-insensitively, `re:` ones don't.
     loc = job["location"]
@@ -85,7 +80,7 @@ def matches(job, filters):
 
     # Nothing to place: the posting names no location anywhere. Show it rather
     # than drop it unseen; report_lines tags it "[location unknown]".
-    if _location_blank(loc):
+    if is_blank(loc):
         return True
 
     # location_none with location_rescue: drop foreign postings but rescue
@@ -284,7 +279,7 @@ def report_lines(result):
         return ["No new matching jobs."]
     lines = [f"{len(result.new_jobs)} new matching job(s):", ""]
     for job in result.new_jobs:
-        where = "[location unknown]" if _location_blank(job["location"]) else job["location"]
+        where = "[location unknown]" if is_blank(job["location"]) else job["location"]
         lines += [f"• {job['title']}",
                   f"    {job['company']} — {where}  ({job['posted']})",
                   f"    {job['url']}",
