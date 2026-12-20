@@ -73,7 +73,7 @@ def _postings(fragment):
                req_id.group(1) if req_id else "", posted.group(1) if posted else "")
 
 
-def _declared_total(count_text):
+def _job_total(count_text):
     """The job total in page 1's display_count_text, or None when it holds none (it
     can be missing, or -1 as on later pages)."""
     m = _COUNT_TEXT.match(count_text) if isinstance(count_text, str) else None
@@ -118,7 +118,7 @@ def fetch_yello(board):
         resp.raise_for_status()
         data = drop_nulls(resp.json())
         if page == 1:
-            total = _declared_total(data.get("display_count_text"))
+            total = _job_total(data.get("display_count_text"))
 
         postings = list(_postings(data["html"]))  # no fragment at all fails the board
         rows += [{"slug": slug} for slug, *_ in postings]

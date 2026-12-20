@@ -67,8 +67,8 @@ def fetch_radancy(board):
     page, text = 1, get_page(1)
     declared = _TOTAL_PAGES_RE.search(text)
     last_page = int(declared.group(1)) if declared else FALLBACK_PAGES
-    total = _TOTAL_JOBS_RE.search(text)
-    total = int(total.group(1)) if total else None
+    declared_jobs = _TOTAL_JOBS_RE.search(text)
+    total = int(declared_jobs.group(1)) if declared_jobs else None
     jobs, seen_keys, unreadable_keys = [], set(), set()
     stopped_at, at_limit = None, False
     while True:

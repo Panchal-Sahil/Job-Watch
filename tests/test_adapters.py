@@ -2315,17 +2315,17 @@ class TestRadancyShortfall(unittest.TestCase):
         return (f'<a data-job-id="{jid}" href="{href or f"/job/{jid}"}">Job {jid}</a>'
                 '<span class="job-location">Remote</span>')
 
-    def _fetch(self, pages, declared=None, jobs=None, results=None):
+    def _fetch(self, pages, declared=None, job_total=None, results_total=None):
         """`pages` maps a page number to its anchors (a list of job ids or HTML), or to
         an HTTP status. A page not listed has no jobs. `declared` is the page count;
-        `jobs` and `results` are the job total and the total with content pages
-        (data-total-job-results, data-total-results), each left out when None."""
+        `job_total` and `results_total` are the job total and the total with content
+        pages (data-total-job-results, data-total-results), each left out when None."""
         def route(url, **kw):
             got = pages.get(int(parse_qs(urlparse(url).query)["p"][0]), [])
             if isinstance(got, int):
                 return jresp(status=got)
             attrs = "".join(f' data-{name}="{value}"' for name, value in (
-                ("total-results", results), ("total-job-results", jobs),
+                ("total-results", results_total), ("total-job-results", job_total),
                 ("total-pages", declared)) if value is not None)
             section = f'<section id="search-results"{attrs}>' if attrs else "<section>"
             rows = "".join(a if a.startswith("<") else self.anchor(a) for a in got)
@@ -2392,43 +2392,43 @@ class TestRadancyShortfall(unittest.TestCase):
         self.assertIn("503", result.error)
 
     def test_a_full_read_of_the_declared_job_total_reports_nothing(self):
-        result = self._fetch({1: ["J1", "J2"], 2: ["J3"]}, declared=2, jobs=3, results=3)
+        result = self._fetch({1: ["J1", "J2"], 2: ["J3"]}, declared=2, job_total=3, results_total=3)
         self.assertEqual((len(result.jobs), result.error, result.shortfall), (3, None, None))
 
     def test_the_total_with_content_pages_is_not_the_job_total(self):
         """McKesson (2026-12): data-total-results="779" counts 65 content pages too
         (data-total-content-results); data-total-job-results="714" is what a full read
         gets."""
-        result = self._fetch({1: ["J1", "J2"], 2: ["J3"]}, declared=2, jobs=3, results=5)
+        result = self._fetch({1: ["J1", "J2"], 2: ["J3"]}, declared=2, job_total=3, results_total=5)
         self.assertEqual((len(result.jobs), result.shortfall), (3, None))
 
     def test_fewer_jobs_than_the_declared_job_total_is_reported(self):
-        result = self._fetch({1: ["J1", "J2"], 2: ["J3"]}, declared=2, jobs=6, results=6)
+        result = self._fetch({1: ["J1", "J2"], 2: ["J3"]}, declared=2, job_total=6, results_total=6)
         self.assertEqual(len(result.jobs), 3)
         self.assertEqual(result.shortfall, jobwatch.Shortfall(read=3, total=6))
         self.assertEqual(jobwatch.gap_text(result.shortfall), "read 3 of 6")
 
     def test_a_declared_job_total_with_an_early_stop_reports_both(self):
-        result = self._fetch({1: ["J1", "J2"]}, declared=3, jobs=6)
+        result = self._fetch({1: ["J1", "J2"]}, declared=3, job_total=6)
         self.assertEqual(result.shortfall,
                          jobwatch.Shortfall(read=2, total=6, stopped_at=2, pages=3))
         self.assertEqual(jobwatch.gap_text(result.shortfall),
                          "read 2 of 6, stopped at page 2 of 3")
 
     def test_only_a_total_with_content_pages_leaves_the_job_total_unknown(self):
-        result = self._fetch({1: ["J1", "J2"]}, declared=3, results=9)
+        result = self._fetch({1: ["J1", "J2"]}, declared=3, results_total=9)
         self.assertEqual(result.shortfall, jobwatch.Shortfall(read=2, stopped_at=2, pages=3))
 
     def test_jobs_outside_a_search_declaring_zero_are_no_gap(self):
         """Moodys (2026-12): an empty category's section declares 0, and the page's
         other job links (another module) are still read."""
-        result = self._fetch({1: ["J1", "J2"]}, declared=1, jobs=0, results=0)
+        result = self._fetch({1: ["J1", "J2"]}, declared=1, job_total=0, results_total=0)
         self.assertEqual((len(result.jobs), result.error, result.shortfall), (2, None, None))
 
     def test_a_declared_job_total_but_no_jobs_fails(self):
         for declared in (1, 3):
             with self.subTest(declared=declared):
-                result = self._fetch({}, declared=declared, jobs=5, results=5)
+                result = self._fetch({}, declared=declared, job_total=5, results_total=5)
                 self.assertEqual((result.jobs, result.error),
                                  ([], "declares 5 postings but returned none"))
 
@@ -3650,12 +3650,10 @@ class TestYelloShortfall(unittest.TestCase):
             rows, more = got
             payload = {
                 "html": "".join(r if isinstance(r, str) else self.posting(r) for r in rows),
-                "count_on_page": len(rows), "more_requisitions": more,
-                "display_count_text": -1}
-            if n == 0:
-                payload.pop("display_count_text")
-                if count_text is not None:
-                    payload["display_count_text"] = count_text
+                "count_on_page": len(rows), "more_requisitions": more}
+            text = count_text if n == 0 else -1
+            if text is not None:
+                payload["display_count_text"] = text
             return jresp(payload=payload)
         return faults.fetch_offline(self.BOARD, [
             ("GET", "/job_boards/B1/search", search),
