@@ -1,14 +1,19 @@
-"""Radancy / TalentBrew career site adapter."""
+"""Radancy / TalentBrew career site adapter.
+
+The read is reported (common.report_read), counting postings by job id (or link, for
+one without). The site declares no job total, only a page count, so the report says
+which page stopped the read: a page with no new jobs before the last declared one
+(`stopped_at`), or the fixed page limit on a site that declares no count (`limit`).
+A job anchor without a job link can't be read, and is reported as unreadable unless
+its job was read from another link.
+"""
 
 import html
-import logging
 import re
 from urllib.parse import urlparse
 
-from adapters.common import BROWSER_UA, HTTP, polite_sleep, TIMEOUT
+from adapters.common import BROWSER_UA, HTTP, polite_sleep, report_read, TIMEOUT
 from adapters.record import is_blank, make_job
-
-log = logging.getLogger(__name__)
 
 # Page limit for a results page that declares no page count, so a broken page
 # can't loop forever. A declared count is followed with no cap on top of it.
@@ -21,7 +26,7 @@ def fetch_radancy(board):
     """Radancy / TalentBrew. Server-rendered HTML, paginated with `?p=N`.
 
     Page 1 declares the board's page count (`data-total-pages`); every page up to
-    it is fetched. Without one, paging stops at FALLBACK_PAGES and says so.
+    it is fetched. Without one, paging stops at FALLBACK_PAGES and reports it.
     """
     parsed = urlparse(board["url"])
     host = parsed.netloc
@@ -57,7 +62,8 @@ def fetch_radancy(board):
     page, text = 1, get_page(1)
     declared = _TOTAL_PAGES_RE.search(text)
     limit = int(declared.group(1)) if declared else FALLBACK_PAGES
-    jobs, seen_keys = [], set()
+    jobs, seen_keys, unreadable_keys = [], set(), set()
+    stopped_at = None
     while True:
         new = 0
         matches = list(anchor_re.finditer(text))
@@ -66,7 +72,10 @@ def fetch_radancy(board):
             href, jid = attr(tag, "href"), attr(tag, "data-job-id")
             # Some templates link a job twice (Alexion: its title, then "View Role").
             key = href if is_blank(jid) else jid
-            if "/job/" not in href or key in seen_keys:
+            if "/job/" not in href:
+                unreadable_keys.add(key)
+                continue
+            if key in seen_keys:
                 continue
             seen_keys.add(key)
             new += 1
@@ -93,14 +102,17 @@ def fetch_radancy(board):
             ))
         # No fresh items guards against a wrong count or jobs vanishing mid-run.
         if new == 0:
+            if declared and page < limit:
+                stopped_at = page
             break
         if page >= limit:
-            if not declared:
-                log.warning("radancy %s: no declared page count; stopped at the "
-                            "%d-page limit, later jobs may be missing",
-                            company, FALLBACK_PAGES)
             break
         page += 1
         polite_sleep(0.3)
         text = get_page(page)
+
+    unreadable = len(unreadable_keys - seen_keys)
+    report_read(board, read=len(seen_keys) + unreadable, total=None, unreadable=unreadable,
+                limit=not declared and page >= limit and new > 0,
+                stopped_at=stopped_at, pages=limit if stopped_at else None)
     return jobs

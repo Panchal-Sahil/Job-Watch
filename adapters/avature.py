@@ -17,14 +17,22 @@ The board 'url' is the full search URL with any pre-configured filter params
 server-side. There is no keyword search: `query` is ignored. A first page with no
 jobs that isn't a job listing at all (a login or application portal) raises,
 so the board shows as failed instead of silently empty.
+
+The read is reported (common.report_read), counting postings by job id. The portal
+declares no job total, so the report only says whether the page limit (_PAGE_CAP)
+stopped the read with a Next link left, and how many results had no title link to
+read a job from.
 """
 
 import re
 from html import unescape
 from urllib.parse import urljoin, urlparse
 
-from adapters.common import BROWSER_UA, HTTP, TIMEOUT
+from adapters.common import BROWSER_UA, HTTP, report_read, TIMEOUT
 from adapters.record import is_blank, join_places, make_job
+
+# Pages read at most, so a portal whose Next link never runs out can't loop forever.
+_PAGE_CAP = 200
 
 _ART_RE = re.compile(
     r'<article[^>]*article--result[^>]*>(.*?)</article>', re.DOTALL
@@ -101,11 +109,13 @@ def _id_from_url(url):
 
 
 def _parse_articles(html, host, company, board):
-    jobs = []
+    """(jobs, unreadable): the page's results, and how many had no title link."""
+    jobs, unreadable = [], 0
     for m in _ART_RE.finditer(html):
         body = m.group(1)
         title_m = _TITLE_RE.search(body)
         if not title_m:
+            unreadable += 1
             continue
         url = unescape(title_m.group(1))
 
@@ -125,7 +135,7 @@ def _parse_articles(html, host, company, board):
             url=url,
             company=company,
         ))
-    return jobs
+    return jobs, unreadable
 
 
 def _parse_rows(html, host, company, board):
@@ -173,15 +183,18 @@ def fetch_avature(board):
     seen_ids = set()
     jobs = []
     page_url = url
+    unreadable, limit = 0, False
 
-    for page_no in range(200):
+    for page_no in range(_PAGE_CAP):
         r = HTTP.get(page_url, headers={"User-Agent": BROWSER_UA}, timeout=TIMEOUT)
         r.raise_for_status()
         html = r.text
 
         if "article--result" in html:
-            page_jobs = _parse_articles(html, host, company, board)
+            page_jobs, garbled = _parse_articles(html, host, company, board)
+            unreadable += garbled
         else:
+            # A <tr> without a job link is a header row, not a posting.
             page_jobs = _parse_rows(html, host, company, board)
 
         if page_no == 0 and not page_jobs:
@@ -196,5 +209,9 @@ def fetch_avature(board):
         if not next_m:
             break
         page_url = urljoin(url, unescape(next_m.group(1)))
+    else:
+        limit = True  # the cap stopped it with a Next link left
 
+    report_read(board, read=len(seen_ids) + unreadable, total=None, unreadable=unreadable,
+                limit=limit)
     return jobs

@@ -455,6 +455,31 @@ class TestMakeFetcher(unittest.TestCase):
                 result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
                 self.assertEqual((result.error, result.shortfall), (error, None))
 
+    def test_an_early_stop_is_reported(self):
+        def fake(board):
+            common.report_read(board, read=14, total=None, stopped_at=2, pages=3)
+            return [posting("f:1")]
+
+        with mock.patch.dict(jobwatch.ADAPTERS, {"fake": fake}):
+            result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
+        self.assertEqual((result.error, result.shortfall),
+                         (None, jobwatch.Shortfall(read=14, stopped_at=2, pages=3)))
+
+    def test_an_early_stop_with_no_readable_posting_fails(self):
+        """A site that says there's more (pages declared, or more postings to come) but
+        sends no posting it can read fails, like one that declares a total."""
+        for unreadable, pages, error in (
+                (0, 3, "declares 3 pages but returned no postings"),
+                (2, None, "says more postings remain but returned none")):
+            def fake(board):
+                common.report_read(board, read=unreadable, total=None, unreadable=unreadable,
+                                   stopped_at=1, pages=pages)
+                return []
+
+            with self.subTest(pages=pages), mock.patch.dict(jobwatch.ADAPTERS, {"fake": fake}):
+                result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
+                self.assertEqual((result.jobs, result.error), ([], error))
+
     def test_unreadable_rows_on_a_full_read_are_reported_but_not_short(self):
         def fake(board):
             common.report_read(board, read=21, total=21, unreadable=2)
@@ -705,6 +730,10 @@ class TestShortfallShort(unittest.TestCase):
     def test_a_page_limit_is_short_whatever_the_gap(self):
         self.assertTrue(jobwatch.Shortfall(read=397, total=398, limit=True).short)
 
+    def test_pages_that_run_out_early_are_short_with_no_total(self):
+        self.assertTrue(jobwatch.Shortfall(read=14, stopped_at=2, pages=3).short)
+        self.assertTrue(jobwatch.Shortfall(read=50, stopped_at=3).short)
+
     def test_a_board_with_only_a_tiny_gap_reports_nothing(self):
         def fake(board):
             common.report_read(board, read=397, total=398)
@@ -731,6 +760,23 @@ class TestGapText(unittest.TestCase):
     def test_unreadable_rows_without_a_total_claim_no_total(self):
         self.assertEqual(jobwatch.gap_text(jobwatch.Shortfall(read=21, unreadable=2)),
                          "21 received, 2 couldn't be read")
+
+    def test_a_page_limit_without_a_total(self):
+        self.assertEqual(jobwatch.gap_text(jobwatch.Shortfall(read=41, limit=True)),
+                         "read 41 of an unknown total, stopped at the page limit")
+
+    def test_pages_that_ran_out_before_the_declared_page_count(self):
+        self.assertEqual(jobwatch.gap_text(jobwatch.Shortfall(read=14, stopped_at=2, pages=3)),
+                         "read 14 of an unknown total, stopped at page 2 of 3")
+
+    def test_pages_that_ran_out_while_the_site_said_more_remained(self):
+        self.assertEqual(jobwatch.gap_text(jobwatch.Shortfall(read=50, stopped_at=3)),
+                         "read 50 of an unknown total, stopped at page 3 with more left")
+
+    def test_an_early_stop_with_unreadable_rows_still_names_the_gap(self):
+        self.assertEqual(
+            jobwatch.gap_text(jobwatch.Shortfall(read=14, unreadable=1, stopped_at=2, pages=3)),
+            "read 14 of an unknown total, 1 of them unreadable, stopped at page 2 of 3")
 
 
 class TestMain(unittest.TestCase):

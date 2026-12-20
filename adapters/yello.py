@@ -9,14 +9,25 @@ or several comma-joined offices). That is one request per job, so only jobs whos
 title the advisory `title_ok` says could pass the filters are looked up; the rest
 keep a blank location. So does a posting with no req id, which the lookup needs to
 tell the two spans apart.
+
+The read is reported (common.report_read), counting postings by their page's slug.
+The board declares no job total, so the report says whether an empty page came back
+while more_requisitions said more remain (`stopped_at`), or the page limit
+(_PAGE_CAP) stopped the read with more left. A page's count_on_page beyond the
+postings parsed from its fragment counts as unreadable.
 """
 
 import re
 from html import unescape
 from urllib.parse import urlparse
 
-from adapters.common import HEADERS, HTTP, TIMEOUT, fill_blank_locations, polite_sleep
+from adapters.common import (HEADERS, HTTP, TIMEOUT, distinct_postings, fill_blank_locations,
+                             polite_sleep, report_read)
 from adapters.record import drop_nulls, is_blank, make_job
+
+# Pages read at most (25 postings each), so a board that always says more remain
+# can't loop forever. EY Global, the biggest seen, had 73.
+_PAGE_CAP = 400
 
 # A posting in the fragment: its title link, then its req id and posting date, which are
 # only looked for up to the next posting's link.
@@ -77,9 +88,9 @@ def fetch_yello(board):
     company = board.get("name", board_id)
     search_url = f"{origin}/job_boards/{board_id}/search"
 
-    jobs, with_page = [], []
-    page = 1
-    while True:
+    jobs, with_page, rows = [], [], []
+    unreadable, limit, stopped_at = 0, False, None
+    for page in range(1, _PAGE_CAP + 1):
         resp = HTTP.get(
             search_url,
             params={"query": "", "filters": "[]", "page_number": page},
@@ -90,6 +101,7 @@ def fetch_yello(board):
         data = drop_nulls(resp.json())
 
         postings = list(_postings(data["html"]))  # no fragment at all fails the board
+        rows += [{"slug": slug} for slug, *_ in postings]
         for slug, title, req_id, posted in postings:
             job = make_job(
                 board, f"yello:{board_id}", req_id,
@@ -105,11 +117,18 @@ def fetch_yello(board):
         count = data.get("count_on_page")
         if is_blank(count):
             count = len(postings)
-        if not data.get("more_requisitions") or count == 0:
+        unreadable += max(0, count - len(postings))
+        if not data.get("more_requisitions"):
             break
-        page += 1
+        if count == 0:
+            stopped_at = page  # more said to remain, but none came
+            break
         polite_sleep(1)
+    else:
+        limit = True  # the cap stopped it with more left
 
+    report_read(board, read=distinct_postings(rows, "slug") + unreadable, total=None,
+                unreadable=unreadable, limit=limit, stopped_at=stopped_at)
     # These ids end in the req id, which the job page lists before the location.
     fill_blank_locations(board, with_page, lambda job: _job_page_location(
         job["url"], job["id"].rsplit(":", 1)[1]))

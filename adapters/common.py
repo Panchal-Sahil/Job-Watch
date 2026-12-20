@@ -101,7 +101,8 @@ def distinct_postings(rows, key):
     return len(set(ids)) + len(rows) - len(ids)
 
 
-def report_read(board, *, read, total, estimate=False, unreadable=0, limit=False):
+def report_read(board, *, read, total, estimate=False, unreadable=0, limit=False,
+                stopped_at=None, pages=None):
     """Tell the board fetch function how much of the board was read; nothing happens when
     the adapter is called without one. A paged adapter calls this once it has stopped:
 
@@ -112,11 +113,17 @@ def report_read(board, *, read, total, estimate=False, unreadable=0, limit=False
       - `unreadable`: rows received that the adapter couldn't read.
       - `limit`: a fixed page limit stopped the read while more pages remained (as
         Workday's 2,000-posting cap does).
+      - `stopped_at`: the page that came back with no new postings before the end the
+        site declared (a page count, or a flag saying more remain), or None when paging
+        reached that end. Use it when the site declares no total to compare against.
+      - `pages`: the page count the site declared, when `stopped_at` is set and it
+        declared one.
 
     A search run more than once (one per keyword) reports each run; the reports add up."""
     report = board.get("report_read")
     if report:
-        report(read=read, total=total, estimate=estimate, unreadable=unreadable, limit=limit)
+        report(read=read, total=total, estimate=estimate, unreadable=unreadable, limit=limit,
+               stopped_at=stopped_at, pages=pages)
 
 
 def _slug_from_url(url, fallback_field, board):
