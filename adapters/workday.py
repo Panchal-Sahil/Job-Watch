@@ -32,7 +32,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
-from adapters.common import HEADERS, HTTP, polite_sleep, TIMEOUT
+from adapters.common import declared_total, HEADERS, HTTP, polite_sleep, TIMEOUT
 from adapters.record import drop_nulls, join_places, make_job
 
 # Workday collapses multi-office postings into "2 Locations" placeholders.
@@ -318,7 +318,7 @@ def fetch_workday(board):
         data = resp.json()
         # Paging reads the rows as sent: an empty row, dropped below, was still a row.
         pages = [data.get("jobPostings", [])]
-        total = data.get("total") or 0  # missing, null or "" all read as none
+        total = declared_total(data.get("total"), len(pages[0]), _PAGE_LIMIT)
 
         if pages[0] and total >= _CAP:
             pages = _fetch_capped(_pool_for(host), endpoint, data)

@@ -205,7 +205,8 @@ class TestPagingPastEmptyRows(unittest.TestCase):
              "phenom": (100, ("refineSearch", "totalHits")),
              "smartrecruiters": (100, ("totalFound",)),
              "successfactors": (10, ("totalJobs",)),
-             "ukg": (100, ("totalCount",))}
+             "ukg": (100, ("totalCount",)),
+             "workday": (20, ("list", "total"))}
 
     def _fetch(self, kind, rows, total):
         """The board with `rows` ahead of the sample's own postings."""
@@ -481,23 +482,11 @@ class TestWorkdayRecords(unittest.TestCase):
         self.assertIsNone(result.error)
         return result.jobs
 
-    def _rows(self):
-        return SAMPLES["workday"].rows_in(SAMPLES["workday"].payload)
-
-    def test_page_0_of_empty_rows_does_not_end_the_board(self):
-        """An empty row is dropped, but page 0 still had rows, so the later pages are read."""
-        dev, qa = self._rows()[:2]
-        for empty in (None, "", [], False):
-            with self.subTest(empty=empty):
-                jobs = self._jobs(*[empty] * 20, dev, qa)
-                self.assertEqual([j["title"] for j in jobs], ["Dev Intern", "QA Intern"])
-
-    def test_total_sent_as_empty_reads_page_0_alone(self):
-        """As a missing total does today: no fan-out, and no failed board."""
+    def test_short_page_0_with_a_total_sent_as_empty_is_the_whole_board(self):
+        dev = SAMPLES["workday"].rows_in(SAMPLES["workday"].payload)[0]
         for total in ("", [], False):
             with self.subTest(total=total):
-                jobs = self._jobs(self._rows()[0], total=total)
-                self.assertEqual([j["id"] for j in jobs], ["acme:R101"])
+                self.assertEqual([j["id"] for j in self._jobs(dev, total=total)], ["acme:R101"])
 
     def test_pathless_posting_keys_on_its_listed_title_and_location(self):
         """No path, so no detail lookup and no link: the key is the trimmed listed title

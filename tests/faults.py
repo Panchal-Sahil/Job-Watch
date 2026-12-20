@@ -777,10 +777,9 @@ def _workday():
     return Sample(
         board={"name": "Acme", "type": "workday",
                "url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"},
-        # The last posting has a blank location, so its detail is always read.
-        payload={"list": {"total": 3, "jobPostings": [posting(1, "Dev Intern", "Toronto"),
-                                                      posting(2, "QA Intern", "Ottawa"),
-                                                      posting(3, "Data Intern", "")]},
+        # The second posting has a blank location, so its detail is always read.
+        payload={"list": {"total": 2, "jobPostings": [posting(1, "Dev Intern", "Toronto"),
+                                                      posting(2, "QA Intern", "")]},
                  "detail": {"jobPostingInfo": {
                      "location": "Boston", "additionalLocations": ["New York"],
                      "jobRequisitionLocation": {"descriptor": "Boston",
