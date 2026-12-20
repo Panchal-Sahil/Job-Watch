@@ -4,6 +4,7 @@ Everything goes through the board fetch function that make_fetcher builds, with 
 site's response scripted by the fake HTTP layer, and checks the jobs that come out.
 """
 
+import copy
 import os
 import sys
 import unittest
@@ -14,7 +15,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import jobwatch
 from adapters.common import fill_blank_locations
 from adapters.record import drop_nulls, join_places, make_job
-from tests.faults import adp_rules, fetch_offline
+from tests.faults import (SAMPLES, adp_rules, fetch_offline, greenhouse_rules,
+                          lost_postings)
 from tests.fakehttp import jresp
 
 
@@ -56,6 +58,16 @@ class TestRecords(unittest.TestCase):
         self.assertEqual(job, {"id": "demo:acme:7", "title": "", "location": "Toronto",
                                "posted": "", "url": "https://demo/careers", "company": "Acme"})
 
+    def test_empty_value_of_another_kind_is_blank(self):
+        """Some sites send false or [] for text they don't have. It isn't shown."""
+        for empty in (False, [], {}):
+            with self.subTest(value=empty):
+                [job] = self._fetch({"id": empty, "title": "Dev", "link": empty,
+                                     "posted": empty, "places": [empty, "Toronto"]})
+                self.assertEqual(job, {"id": "demo:acme:Dev|Toronto", "title": "Dev",
+                                       "location": "Toronto", "posted": "",
+                                       "url": "https://demo/careers", "company": "Acme"})
+
     def test_site_id_is_kept_as_given(self):
         """seen.json holds these, so a valid id is never cleaned up; 0 is an id too."""
         jobs = self._fetch({"id": "R-1 "}, {"id": 0})
@@ -93,6 +105,107 @@ class TestBlankLocationLookup(unittest.TestCase):
         with mock.patch("time.sleep"):
             fill_blank_locations({}, jobs, lambda job: "Toronto")
         self.assertEqual([j["location"] for j in jobs], ["Toronto", "Ottawa"])
+
+
+class TestPostingsWithoutAnId(unittest.TestCase):
+    """Each type's sample with every id field taken out of its postings."""
+
+    ID_FIELDS = {"ashby": ["id"], "bamboohr": ["id"], "gem": ["id", "extId"],
+                 "greenhouse": ["id"], "lever": ["id"], "pinpoint": ["id"],
+                 "recruitee": ["id"], "rippling": ["uuid"], "workable": ["shortcode"]}
+    LINK_IS_BUILT_FROM_THE_ID = {"bamboohr", "gem"}
+
+    def test_each_is_shown_with_a_link_that_works(self):
+        for kind, fields in self.ID_FIELDS.items():
+            with self.subTest(type=kind):
+                sample = SAMPLES[kind]
+                payload = copy.deepcopy(sample.payload)
+                rows = sample.rows_in(payload)
+                for row in rows:
+                    for field in fields:
+                        del row[field]
+                result = fetch_offline(sample.board, sample.serve(payload))
+                self.assertIsNone(result.error)
+
+                shown = jobwatch.choose_jobs([(sample.board, result)], set(), {}).new_jobs
+                self.assertLessEqual({"Dev Intern", "QA Intern"}, {j["title"] for j in shown})
+                self.assertEqual(len(shown), len(rows))
+                if kind in self.LINK_IS_BUILT_FROM_THE_ID:
+                    self.assertEqual({j["url"] for j in shown}, {sample.board["url"]})
+                else:  # the site gives the link itself
+                    self.assertEqual(len({j["url"] for j in shown}), len(rows))
+
+
+class TestEmptyValueOfAnotherKind(unittest.TestCase):
+    def test_costs_no_other_posting(self):
+        """Some sites send "", [] or false for an object, list or text with nothing in
+        it. Dropping nulls doesn't cover those."""
+        for kind in TestPostingsWithoutAnId.ID_FIELDS:
+            for value in ("", [], False):
+                with self.subTest(type=kind, value=value):
+                    self.assertEqual(lost_postings(SAMPLES[kind], value), [])
+
+
+class TestMissingJobList(unittest.TestCase):
+    def test_fails_the_board(self):
+        """A response with no job list is a real failure, not a board with no jobs."""
+        for kind in ("ashby", "bamboohr", "gem", "greenhouse", "workable"):
+            sample = SAMPLES[kind]
+            payload = copy.deepcopy(sample.payload)
+            parent = payload
+            for step in sample.rows[:-1]:
+                parent = parent[step]
+            parent[sample.rows[-1]] = None
+            with self.subTest(type=kind):
+                self.assertTrue(fetch_offline(sample.board, sample.serve(payload)).error)
+
+
+class TestAshbyRecords(unittest.TestCase):
+    def test_blank_main_location_leaves_no_separator(self):
+        board = SAMPLES["ashby"].board
+        for blank in ("", None):
+            [job] = fetch_offline(board, [("GET", "api.ashbyhq.com", jresp(payload={"jobs": [
+                {"id": "a1", "title": "Dev Intern", "location": blank,
+                 "secondaryLocations": [{"location": "Toronto"}]}]}))]).jobs
+            self.assertEqual(job["location"], "Toronto")
+
+
+class TestGreenhouseRecords(unittest.TestCase):
+    def test_no_detail_request_for_a_posting_without_an_id(self):
+        """The detail URL ends in the posting's id, which a fallback id is not."""
+        asked = []
+
+        def detail(url, **kw):
+            asked.append(url.rsplit("/", 1)[1])
+            return jresp(payload={"offices": [{"name": "Boston"}]})
+
+        payload = {"detail": None, "list": {"jobs": [
+            {"title": "Co-op: Data", "location": {"name": None}},
+            {"id": 7, "title": "Dev Intern", "location": {"name": None}}]}}
+        rules = [("GET", "/v1/boards/acme/jobs/", detail), *greenhouse_rules(payload)]
+        jobs = fetch_offline(SAMPLES["greenhouse"].board, rules).jobs
+        self.assertEqual([j["location"] for j in jobs], ["", "Boston"])
+        self.assertEqual(asked, ["7"])
+
+
+class TestLinksBuiltFromAMissingField(unittest.TestCase):
+    """Recruitee and Pinpoint build a link when the site leaves it out. With nothing
+    to build it from, it is the board's, not a link that goes nowhere."""
+
+    def _url(self, kind, **row):
+        sample = SAMPLES[kind]
+        [job] = fetch_offline(sample.board, sample.serve({sample.rows[0]: [row]})).jobs
+        return job["url"]
+
+    def test_recruitee(self):
+        self.assertEqual(self._url("recruitee", id=1, title="Dev"), "https://acme.recruitee.com/")
+        self.assertEqual(self._url("recruitee", title="Dev", slug="dev"),
+                         "https://acme.recruitee.com/o/dev")
+
+    def test_pinpoint(self):
+        self.assertEqual(self._url("pinpoint", id=1, title="Dev"), "https://acme.pinpointhq.com/")
+        self.assertEqual(self._url("pinpoint", title="Dev", path="/en/p1"),
+                         "https://acme.pinpointhq.com/en/p1")
 
 
 class TestADPRecords(unittest.TestCase):

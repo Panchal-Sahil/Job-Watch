@@ -3,6 +3,7 @@
 from urllib.parse import urlparse
 
 from adapters.common import HEADERS, HTTP, TIMEOUT, _slug_from_url, name_from_slug
+from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 QUERY = """query JobBoardList($boardId: String!) {
   oatsExternalJobPostings(boardId: $boardId) {
@@ -23,26 +24,21 @@ def fetch_gem(board):
     }], headers=HEADERS, timeout=TIMEOUT)
     resp.raise_for_status()
 
-    data = resp.json()[0]["data"]
+    data = drop_nulls(resp.json())[0]["data"]
 
     board_info = data.get("jobBoardExternal") or {}
     company = board_info.get("teamDisplayName") or company
 
     jobs = []
     for p in data["oatsExternalJobPostings"]["jobPostings"]:
-        locs = p.get("locations") or []
-        location = " ; ".join(loc["name"] for loc in locs if loc.get("name"))
-
-        ext_id = p.get("extId") or p["id"]
-
-        jobs.append({
-            "id": f"gem:{slug}:{ext_id}",
-            "title": (p.get("title") or "").strip(),
-            "location": location,
-            "posted": "",
-            "url": f"https://jobs.gem.com/{slug}/{ext_id}",
-            "company": company,
-        })
+        ext_id = p.get("extId") or p.get("id")
+        jobs.append(make_job(
+            board, f"gem:{slug}", ext_id,
+            title=p.get("title"),
+            location=join_places(" ; ", (loc.get("name") for loc in p.get("locations") or [])),
+            url=f"https://jobs.gem.com/{slug}/{ext_id}" if not is_blank(ext_id) else "",
+            company=company,
+        ))
     return jobs
 
 

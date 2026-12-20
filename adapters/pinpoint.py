@@ -17,6 +17,7 @@ import re
 from urllib.parse import urlparse
 
 from adapters.common import HEADERS, HTTP, TIMEOUT
+from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 
 def _clean(value):
@@ -33,11 +34,8 @@ def _location(posting):
     often the country ('India - Resident - Pune') or remote work. A posting with
     no location at all is 'Remote' when its workplace type says so."""
     loc = posting.get("location") or {}
-    parts = []
-    for part in (_clean(loc.get("city")), _clean(loc.get("province"))):
-        if part and part not in parts:
-            parts.append(part)
-    place = ", ".join(parts)
+    parts = (_clean(loc.get("city")), _clean(loc.get("province")))
+    place = join_places(", ", dict.fromkeys(parts))
     label = _clean(loc.get("name"))
     if label and _words(label) - _words(place):
         return f"{place} ({label})" if place else label
@@ -51,13 +49,13 @@ def fetch_pinpoint(board):
     resp = HTTP.get(f"{origin}/postings.json", headers=HEADERS, timeout=TIMEOUT)
     resp.raise_for_status()
     jobs = []
-    for posting in resp.json().get("data") or []:
-        jobs.append({
-            "id": f"pinpoint:{host}:{posting['id']}",
-            "title": _clean(posting.get("title")),
-            "location": _location(posting),
-            "posted": "",
-            "url": posting.get("url") or f"{origin}{posting.get('path') or ''}",
-            "company": board.get("name") or host,
-        })
+    for posting in drop_nulls(resp.json()).get("data") or []:
+        path = posting.get("path")
+        jobs.append(make_job(
+            board, f"pinpoint:{host}", posting.get("id"),
+            title=posting.get("title"),
+            location=_location(posting),
+            url=posting.get("url") or (f"{origin}{path}" if not is_blank(path) else ""),
+            company=board.get("name") or host,
+        ))
     return jobs
