@@ -117,6 +117,15 @@ class TestBlankLocationLookup(unittest.TestCase):
         self.assertEqual([j["location"] for j in jobs], ["Toronto", "Ottawa"])
 
 
+def _parent(row, path):
+    """(the dict holding a field, the field's name) for a field path in `row`, where
+    "response.id" is `row["response"]["id"]`."""
+    *steps, field = path.split(".")
+    for step in steps:
+        row = row[step]
+    return row, field
+
+
 class TestPostingsWithoutAnId(unittest.TestCase):
     """Each type's sample with every id field taken out of its postings."""
 
@@ -127,11 +136,13 @@ class TestPostingsWithoutAnId(unittest.TestCase):
                  "radancy": ["id"], "teamtailor": ["guid", "link"], "yello": ["req_id"],
                  "zohorecruit": ["id"], "dayforce": ["jobPostingId"], "oracle": ["Id"],
                  "ripplematch": ["id"], "smartrecruiters": ["id"], "ukg": ["Id"],
-                 "phenom": ["jobId", "jobSeqNo"], "eightfold": ["id"], "icims": ["id"]}
+                 "phenom": ["jobId", "jobSeqNo"], "eightfold": ["id"], "icims": ["id"],
+                 "successfactors": ["response.id"], "successfactors classic": ["id"],
+                 "taleo": ["id"], "taleo business-edition": ["rid"]}
     # Avature and Teamtailor are here because the link is also where they look for an id.
     NO_LINK_WITHOUT_THE_ID = {"avature", "bamboohr", "dayforce", "gem", "icims", "jazzhr",
-                              "jobvite", "oracle", "smartrecruiters", "teamtailor", "ukg",
-                              "zohorecruit"}
+                              "jobvite", "oracle", "smartrecruiters", "successfactors",
+                              "taleo", "taleo business-edition", "teamtailor", "ukg", "zohorecruit"}
 
     def test_each_is_shown_with_a_link_that_works(self):
         for kind, fields in self.ID_FIELDS.items():
@@ -140,11 +151,12 @@ class TestPostingsWithoutAnId(unittest.TestCase):
                 payload = copy.deepcopy(sample.payload)
                 rows = sample.rows_in(payload)
                 for row in rows:
-                    for field in fields:
+                    for path in fields:
+                        holder, field = _parent(row, path)
                         if sample.empty is None:
-                            del row[field]
+                            del holder[field]
                         else:  # rendered into a page, so it's there but empty
-                            row[field] = sample.empty
+                            holder[field] = sample.empty
                 result = fetch_offline(sample.board, sample.serve(payload))
                 self.assertIsNone(result.error)
 
@@ -162,7 +174,7 @@ class TestMissingJobList(unittest.TestCase):
         """A response with no job list is a real failure, not a board with no jobs."""
         for kind in ("adp", "ashby", "bamboohr", "dayforce", "eightfold", "gem", "greenhouse",
                      "icims careers-home", "oracle", "phenom", "ripplematch",
-                     "smartrecruiters", "ukg", "workable", "zohorecruit"):
+                     "smartrecruiters", "successfactors", "ukg", "workable", "zohorecruit"):
             sample = SAMPLES[kind]
             payload = copy.deepcopy(sample.payload)
             parent = payload
@@ -190,6 +202,7 @@ class TestPagingPastEmptyRows(unittest.TestCase):
              "oracle": (200, ("items", 0, "TotalJobsCount")),
              "phenom": (100, ("refineSearch", "totalHits")),
              "smartrecruiters": (100, ("totalFound",)),
+             "successfactors": (10, ("totalJobs",)),
              "ukg": (100, ("totalCount",))}
 
     def _fetch(self, kind, rows, total):
@@ -415,6 +428,46 @@ class TestICIMSRecords(unittest.TestCase):
                 [job] = fetch_offline(sample.board, sample.serve(payload)).jobs
                 self.assertEqual((job["id"], job["url"]),
                                  ("icims:careers.acme.com:|", sample.board["url"]))
+
+
+class TestSuccessFactorsRecords(unittest.TestCase):
+    def _jobs(self, *responses):
+        sample = SAMPLES["successfactors"]
+        payload = {"totalJobs": len(responses),
+                   "jobSearchResult": [{"response": r} for r in responses]}
+        result = fetch_offline(sample.board, sample.serve(payload))
+        self.assertIsNone(result.error)
+        return result.jobs
+
+    def test_board_with_a_posting_without_an_id_returns_all_its_postings(self):
+        jobs = self._jobs({"id": 7, "unifiedStandardTitle": "Dev Intern",
+                           "jobLocationShort": "Toronto, ON"},
+                          {"unifiedStandardTitle": "QA Intern", "jobLocationShort": "Ottawa, ON"})
+        self.assertEqual([(j["id"], j["url"]) for j in jobs], [
+            ("sf:careers.acme.com:7", "https://careers.acme.com/job/Dev%20Intern/7-en_US"),
+            ("sf:careers.acme.com:QA Intern|Ottawa, ON", SAMPLES["successfactors"].board["url"])])
+
+    def test_null_in_a_location_list_is_not_written_as_none(self):
+        [job] = self._jobs({"id": 7, "unifiedStandardTitle": "Dev Intern",
+                            "jobLocationShort": ["Toronto, ON", None, "Remote, CA"]})
+        self.assertEqual(job["location"], "Toronto, ON; Remote, CA")
+
+    def test_filters_read_from_the_page_go_back_as_the_page_wrote_them(self):
+        """They are sent to the site, so drop_nulls must not touch them."""
+        facets = {"custCountryRegion": ["Canada", None], "dept": None, "custArea": []}
+        landing = ("<script>var appParams = {locale: \"en_US\", categoryId: \"\", "
+                   f"facetFilters: '{json.dumps(facets)}'}};</script>")
+        bodies = []
+
+        def page(url, data, **kw):
+            bodies.append(json.loads(data))
+            return jresp(payload=SAMPLES["successfactors"].payload)
+
+        result = fetch_offline(SAMPLES["successfactors"].board, [
+            ("POST", "/services/recruiting/v1/jobs", page),
+            ("GET", "careers.acme.com/search", jresp(text=landing))])
+        self.assertIsNone(result.error)
+        self.assertEqual(bodies[0]["facetFilters"], facets)
 
 
 class TestLinksBuiltFromAMissingField(unittest.TestCase):

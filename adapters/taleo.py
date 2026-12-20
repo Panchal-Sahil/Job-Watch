@@ -8,7 +8,8 @@ careers page in front of the tenant (e.g. jobs.arup.com) needs the tenant pinned
 `"host": "<tenant>.taleo.net"`; probe does this. The section comes from
 `"section"`, else the URL's /careersection/<section>/, else the tenant's redirect
 to its default section. Each section picks its own columns, so a job's location
-and posting date are found by their shape, not by position.
+and posting date are found by their shape, not by position. A job is found by the
+run of id fields it opens with, which a posting with no id leaves empty.
 
 Business Edition: the same `taleo` type, chosen when the URL is on
 *.tbe.taleo.net. The board URL must be the career website's, carrying the pod path
@@ -31,6 +32,7 @@ from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
 from adapters.common import (BROWSER_UA, HTTP, name_from_slug, new_session, polite_sleep,
                             TIMEOUT)
+from adapters.record import make_job
 
 # The career section's own list call. Unlike the REST job board it needs no portal
 # number, and it still answers when the section's search page redirects elsewhere.
@@ -80,11 +82,18 @@ def _records(fields):
     """Split a flat field run into jobs. Each section configures its own columns,
     so a job is found by the run it opens with: id, title, id, title, then the id
     five more times."""
-    starts = [i for i in range(len(fields) - _ID_RUN + 1)
-              if fields[i].isdigit() and fields[i + 2] == fields[i]
-              and fields[i + 1] == fields[i + 3]
-              and all(f == fields[i] for f in fields[i + 4:i + _ID_RUN])]
+    starts = [i for i in range(len(fields) - _ID_RUN + 1) if _opens_job(fields, i)]
     return [fields[s:e] for s, e in zip(starts, starts[1:] + [len(fields)])]
+
+
+def _opens_job(fields, i):
+    """Whether the id run starts at `i`. A posting with no id leaves all seven id
+    fields empty; it needs a title then, to tell it from a run of empty columns."""
+    jid, title = fields[i], fields[i + 1]
+    if not (jid.isdigit() or (jid == "" and title and title not in _BOOL)):
+        return False
+    return (fields[i + 2] == jid and fields[i + 3] == title
+            and all(f == jid for f in fields[i + 4:i + _ID_RUN]))
 
 
 def _location(rest):
@@ -126,7 +135,7 @@ def _resolve_section(host):
     return m.group(1)
 
 
-def _fetch_enterprise(host, section, company):
+def _fetch_enterprise(board, host, section, company):
     url = f"https://{host}/careersection/{section}/jobsearch.ajax"
     jobs, seen, page = [], set(), 1
     while True:
@@ -145,17 +154,16 @@ def _fetch_enterprise(host, section, company):
             break
         for rec in records:
             jid, rest = rec[0], rec[_ID_RUN:]
-            if jid in seen:
+            job = make_job(
+                board, f"taleo:{host}", jid, title=_decode(rec[1]), location=_location(rest),
+                posted=_posted(rest),
+                url=(f"https://{host}/careersection/{section}/jobdetail.ftl?job={jid}&lang=en"
+                     if jid else ""),
+                company=company)
+            if job["id"] in seen:
                 continue
-            seen.add(jid)
-            jobs.append({
-                "id": f"taleo:{host}:{jid}",
-                "title": _decode(rec[1]),
-                "location": _location(rest),
-                "posted": _posted(rest),
-                "url": f"https://{host}/careersection/{section}/jobdetail.ftl?job={jid}&lang=en",
-                "company": company,
-            })
+            seen.add(job["id"])
+            jobs.append(job)
         if page * size >= total:
             break
         page += 1
@@ -211,9 +219,10 @@ def _parse_date(text, fmt):
         return ""
 
 
-def _fetch_business(url, company):
+def _fetch_business(board, company):
     """A Business Edition career website. The search POST opens a session; each
     page then names the next one in its `jscroll-next` link, until none is left."""
+    url = board["url"]
     parsed = urlparse(url)
     host, query = parsed.netloc, parse_qs(parsed.query)
     pod = parsed.path.strip("/").split("/")[0]
@@ -240,18 +249,17 @@ def _fetch_business(url, company):
                 cells = [""] * width
             href = html.unescape(href)
             rid = parse_qs(urlparse(href).query).get("rid", [""])[0]
-            if not rid or rid in seen:
+            job = make_job(
+                board, f"taleo:{host}:{org}", rid, title=_text(title),
+                location=cells[loc_col] if loc_col is not None else "",
+                posted=_parse_date(cells[date_col], date_fmt) if date_col is not None else "",
+                url=href if rid else "",  # without its rid the link opens no job
+                company=company)
+            if job["id"] in seen:
                 continue
-            seen.add(rid)
+            seen.add(job["id"])
             added += 1
-            jobs.append({
-                "id": f"taleo:{host}:{org}:{rid}",
-                "title": _text(title),
-                "location": cells[loc_col] if loc_col is not None else "",
-                "posted": _parse_date(cells[date_col], date_fmt) if date_col is not None else "",
-                "url": href,
-                "company": company,
-            })
+            jobs.append(job)
         nxt = _TBE_NEXT.search(r.text)
         if not nxt or not added:
             break
@@ -267,13 +275,13 @@ def fetch_taleo(board):
     """Enterprise career sections, or a Business Edition career website when the
     board URL is on *.tbe.taleo.net."""
     if _is_business_edition(board["url"]):  # the URL carries pod, org and cws
-        return _fetch_business(board["url"], board.get("name", urlparse(board["url"]).netloc))
+        return _fetch_business(board, board.get("name", urlparse(board["url"]).netloc))
     parsed = urlparse(board["url"])
     host = board.get("host") or parsed.netloc
     company = board.get("name", host)
     m = _SECTION_PATH.search(parsed.path)
     section = board.get("section") or (m.group(1) if m else None) or _resolve_section(host)
-    return _fetch_enterprise(host, section, company)
+    return _fetch_enterprise(board, host, section, company)
 
 
 def probe_entry(url, page_html, slug, on_ats):

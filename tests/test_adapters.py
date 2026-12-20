@@ -1632,9 +1632,9 @@ class TestSuccessFactorsModern(AdapterTestCase):
         self.assertEqual(self._ids(self._fetch_pages(route)), list(range(25)))
 
     def test_page0_jobs_without_total_fails_the_board(self):
-        """Without totalJobs there is no bound to page to, so the board can't be
-        known complete."""
-        with self.assertRaisesRegex(RuntimeError, "totalJobs"):
+        """Without totalJobs a full page 0 has no bound to page to, so the board
+        can't be known complete."""
+        with self.assertRaisesRegex(ValueError, "no total"):
             self._fetch_pages(lambda url, **kw: jresp(
                 payload={"jobSearchResult": [self._item(i) for i in range(10)]}))
 
