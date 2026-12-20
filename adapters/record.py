@@ -20,18 +20,18 @@ def drop_nulls(data):
     return data
 
 
-def is_blank(text):
-    """Empty, whitespace-only or None."""
-    return not (text or "").strip()
+def _text(value):
+    return "" if value is None else str(value).strip()
+
+
+def is_blank(value):
+    """Empty, whitespace-only or None. The number 0 isn't blank: it can be an id."""
+    return not _text(value)
 
 
 def join_places(separator, places):
     """The non-blank `places`, trimmed and joined, so a blank one leaves no separator."""
-    return separator.join(p.strip() for p in places if not is_blank(p))
-
-
-def _text(value):
-    return "" if value is None else str(value).strip()
+    return separator.join(_text(p) for p in places if not is_blank(p))
 
 
 def make_job(board, prefix, site_id, *, title, location="", posted="", url="", company=""):
@@ -43,7 +43,7 @@ def make_job(board, prefix, site_id, *, title, location="", posted="", url="", c
     pass the location the site listed and do any lookup afterwards, where it can't move
     the id. A missing `url` becomes the board's."""
     title, location = _text(title), _text(location)
-    key = f"{title}|{location}" if _text(site_id) == "" else site_id
+    key = f"{title}|{location}" if is_blank(site_id) else site_id
     return {
         "id": f"{prefix}:{key}",
         "title": title,

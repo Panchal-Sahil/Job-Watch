@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import jobwatch
 from adapters.common import fill_blank_locations
 from adapters.record import drop_nulls, join_places, make_job
-from tests.faults import fetch_offline
+from tests.faults import adp_rules, fetch_offline
 from tests.fakehttp import jresp
 
 
@@ -104,12 +104,8 @@ class TestADPRecords(unittest.TestCase):
                 "requisitionLocations": [{"nameCode": {"shortName": place}}]}
 
     def _fetch(self, reqs):
-        """The board served as ADP does: 20 rows a page from a 1-based `$skip`."""
-        def serve(url, **kw):
-            skip = int(url.rsplit("$skip=", 1)[1])
-            return jresp(payload={"jobRequisitions": reqs[skip - 1:skip + 19],
-                                  "meta": {"totalNumber": len(reqs)}})
-        return fetch_offline(self.BOARD, [("GET", "job-requisitions", serve)])
+        return fetch_offline(self.BOARD, adp_rules({"jobRequisitions": reqs,
+                                                    "meta": {"totalNumber": len(reqs)}}))
 
     def test_two_postings_without_an_id_are_both_shown(self):
         result = self._fetch([self._req("Dev Intern"), self._req("QA Intern")])
@@ -117,6 +113,11 @@ class TestADPRecords(unittest.TestCase):
         self.assertEqual([j["title"] for j in chosen.new_jobs], ["Dev Intern", "QA Intern"])
         # No id, so no link to the posting itself.
         self.assertEqual({j["url"] for j in chosen.new_jobs}, {"https://acme.com/careers"})
+
+    def test_whitespace_only_id_is_no_id(self):
+        [job] = self._fetch([self._req("Dev Intern", item=" ")]).jobs
+        self.assertEqual(job["id"], "adp:c1:Dev Intern|Toronto, ON, CA")
+        self.assertEqual(job["url"], "https://acme.com/careers")
 
     def test_null_row_does_not_cost_the_board_any_posting(self):
         """Rows are addressed by position, so a dropped null must not shift the next

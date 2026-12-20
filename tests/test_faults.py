@@ -78,7 +78,7 @@ class TestLostPostings(unittest.TestCase):
             return [("GET", "x", jresp(text="".join(
                 f"<li id={r['id']}><b>{r['title']}</b></li>" for r in rows)))]
 
-        lost = self._lost(fetch_fragile_html, self.ROWS, (), serve, hole="")
+        lost = self._lost(fetch_fragile_html, self.ROWS, (), serve, empty="")
         self.assertEqual(lost, ["(0, 'title'): lost or changed x:2"])
 
     def test_rejects_a_sample_the_adapter_cannot_read_whole(self):

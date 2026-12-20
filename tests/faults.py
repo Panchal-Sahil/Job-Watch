@@ -37,14 +37,14 @@ class Sample:
 
     `payload` is the response as data and `serve(payload)` the FakeRequests rules that
     answer with it. `rows` is the path to the list of postings inside `payload`, e.g.
-    ("data", "jobs"). For JSON, leave `hole` as None: each value and list entry is
+    ("data", "jobs"). For JSON, leave `empty` as None: each value and list entry is
     nulled in turn. For HTML or XML, make `payload` the fields that `serve` renders
-    into the page and set `hole=""`: each field is left empty in turn."""
+    into the page and set `empty=""`: each field is left empty in turn."""
     board: dict
     payload: object
     rows: tuple
     serve: object
-    hole: object = None
+    empty: object = None
 
     def faults(self):
         """(path, payload with that path knocked out) for every field. The list of
@@ -56,9 +56,9 @@ class Sample:
             parent = broken
             for step in path[:-1]:
                 parent = parent[step]
-            if self.hole is not None and isinstance(parent[path[-1]], (dict, list)):
+            if self.empty is not None and isinstance(parent[path[-1]], (dict, list)):
                 continue
-            parent[path[-1]] = self.hole
+            parent[path[-1]] = self.empty
             yield path, broken
 
     def row_of(self, path):
@@ -116,6 +116,15 @@ def unaccounted(adapters, samples, not_moved):
     return problems
 
 
+def adp_rules(payload):
+    """Serve `payload` as ADP does: 20 rows a page from a 1-based `$skip`."""
+    def page(url, **kw):
+        skip = int(url.rsplit("$skip=", 1)[1])
+        rows = payload["jobRequisitions"][skip - 1:skip + 19]
+        return fakehttp.jresp(payload={**payload, "jobRequisitions": rows})
+    return [("GET", "job-requisitions", page)]
+
+
 def _adp():
     def req(n, title, places):
         return {"itemID": f"item-{n}", "requisitionTitle": title,
@@ -125,19 +134,12 @@ def _adp():
                     {"nameCode": {"codeValue": "ExternalJobID"}, "stringValue": f"60000{n}"}]},
                 "requisitionLocations": [{"nameCode": {"shortName": p}} for p in places]}
 
-    def serve(payload):
-        def page(url, **kw):  # 20 rows from a 1-based $skip, as ADP serves them
-            skip = int(url.rsplit("$skip=", 1)[1])
-            rows = payload["jobRequisitions"][skip - 1:skip + 19]
-            return fakehttp.jresp(payload={**payload, "jobRequisitions": rows})
-        return [("GET", "job-requisitions", page)]
-
     return Sample(
         board={"name": "Acme", "type": "adp", "cid": "c1", "url": "https://acme.com/careers"},
         payload={"jobRequisitions": [req(1, "Dev Intern", ["Toronto, ON, CA", "Remote, CA"]),
                                      req(2, "QA Intern", ["Ottawa, ON, CA", "Remote, CA"])],
                  "meta": {"startSequence": 1, "totalNumber": 2}},
-        rows=("jobRequisitions",), serve=serve)
+        rows=("jobRequisitions",), serve=adp_rules)
 
 
 SAMPLES = {

@@ -20,7 +20,7 @@ import re
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from adapters.common import BROWSER_UA, HTTP, TIMEOUT, polite_sleep
-from adapters.record import drop_nulls, join_places, make_job
+from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 _BASE = "https://workforcenow.adp.com/mascsr/default"
 _API = f"{_BASE}/careercenter/public/events/staffing/v1/job-requisitions"
@@ -46,6 +46,8 @@ def _board_params(board):
         raise ValueError(f"ADP board has no cid: {board.get('url')}")
     return cid, pick("ccId"), pick("lang") or "en_US"
 
+
+# The helpers below read a requisition that has been through drop_nulls.
 
 def _string_field(req, code):
     for f in req.get("customFieldGroup", {}).get("stringFields", []):
@@ -94,7 +96,7 @@ def fetch_adp(board):
             title=html.unescape(req.get("requisitionTitle", "")),
             location=_location(req),
             posted=req.get("postDate", "")[:10],
-            url=f"{_JOB_PAGE}?{urlencode(link_q)}" if key else "",
+            url=f"{_JOB_PAGE}?{urlencode(link_q)}" if not is_blank(key) else "",
             company=company,
         ))
     return jobs
