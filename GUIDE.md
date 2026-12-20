@@ -363,8 +363,8 @@ normal run: your filters and `query_terms` apply, and the matches get marked see
 ### Checking an adapter change didn't break other boards
 
 `snapshot.py` records, for every selected board, each job's id and location (plus the
-board's fetch error, if it failed, and how much of it was read, if it came back short). Take one before your change and one after, then diff
-them:
+board's fetch error, if it failed, and how much of it was read, if it came back short).
+Take one before your change and one after, then diff them:
 
 ```bash
 python3 snapshot.py --type successfactors -o before.json   # same --type / --board as jobwatch
@@ -378,8 +378,9 @@ location changed (first 5; `--examples N` for more), and blank/total locations o
 side. A board that failed to fetch on one side shows its error, and its ids aren't
 compared. A side that came back short is marked on the board's line, e.g.
 `(short before: read 20 of 39)`, so ids missing from a short read aren't mistaken for
-removed jobs. Snapshots taken before this was recorded read as `unknown`. Both modes are read-only: they never touch `seen.json` or `config.json`. Without
-`-o`, snapshots go to `output/snapshot/`.
+removed jobs. Snapshots taken before this was recorded read as `unknown`. Both modes
+are read-only: they never touch `seen.json` or `config.json`. Without `-o`, snapshots go
+to `output/snapshot/`.
 
 Two snapshots can differ even without a code change: boards add and drop postings, and
 some return a different set from one fetch to the next. Take "after" soon after

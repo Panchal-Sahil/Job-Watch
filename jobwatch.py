@@ -197,11 +197,11 @@ def make_fetcher(config):
         # Made here, per fetch: in `defaults` it would be shared by concurrent boards.
         reports = []
 
-        def report_read(**read):
-            reports.append(Shortfall(**read))
+        def collect(**fields):
+            reports.append(Shortfall(**fields))
 
         try:
-            jobs = adapter({**defaults, **board, "report_read": report_read})
+            jobs = adapter({**defaults, **board, "report_read": collect})
             shortfall = _shortfall(reports)
             if shortfall and shortfall.total and not shortfall.read:
                 return BoardResult(name, [], f"declares {shortfall.total:,} postings "
