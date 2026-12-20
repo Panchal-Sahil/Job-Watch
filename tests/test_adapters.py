@@ -2672,6 +2672,63 @@ class TestAvature(AdapterTestCase):
             [("GET", "careers.acme.com", jresp(text=page))])
         self.assertEqual(jobs[0]["location"], "Toronto, Canada")
 
+    def _field_locations(self, *field_sets, subtitle=""):
+        """Locations of one article per item of `field_sets`, each item the HTML
+        inside its list-item-location span (or None for no such span)."""
+        def article(i, fields):
+            html = self._subtitle_article(str(60000 + i), subtitle)
+            if fields is None:
+                return html
+            return html.replace(
+                '</article>', f'<span class="list-item-location">{fields}</span></article>')
+        page = "".join(article(i, f) for i, f in enumerate(field_sets))
+        jobs, _ = self.run_adapter(
+            avature, avature.fetch_avature,
+            {"name": "Acme", "url": "https://careers.acme.com/en_US/careers"},
+            [("GET", "careers.acme.com", jresp(text=page))])
+        self.assert_contract(jobs)
+        self.assertEqual(jobs[0]["id"], "avature:careers.acme.com:60000")
+        return [j["location"] for j in jobs]
+
+    STATE = '<span class="list-item-jobState">Ontario</span>'
+    COUNTRY = '<span class="list-item-jobCountry">Canada</span>'
+    SEP = '<span class="separator">, </span>'
+
+    def test_empty_or_missing_city_keeps_state_and_country(self):
+        # #123: the state and country were read only when the city had text.
+        locs = self._field_locations(
+            f'<span class="list-item-jobCity"></span>{self.SEP}'
+            f'{self.STATE}{self.SEP}{self.COUNTRY}',
+            f'{self.STATE}{self.SEP}{self.COUNTRY}',
+            f'<span class="list-item-jobCity"> </span>{self.SEP}'
+            f'{self.STATE}{self.SEP}{self.COUNTRY}')
+        self.assertEqual(locs, ["Ontario, Canada"] * 3)
+
+    def test_state_or_country_alone(self):
+        locs = self._field_locations(
+            f'<span class="list-item-jobCity"></span>{self.SEP}{self.STATE}',
+            self.COUNTRY,
+            f'<span class="list-item-jobCity"> </span>{self.SEP}'
+            f'<span class="list-item-jobState"> </span>{self.SEP}{self.COUNTRY}')
+        self.assertEqual(locs, ["Ontario", "Canada", "Canada"])
+
+    def test_no_location_fields_falls_back_to_text_then_subtitle(self):
+        subtitle = '<span> Mexico · Guanajuato · Leon </span>'
+        locs = self._field_locations(
+            'Remote, Canada',
+            f'<span class="list-item-jobCity"> </span>{self.SEP}'
+            '<span class="list-item-jobCountry"></span>',
+            None,
+            subtitle=subtitle)
+        self.assertEqual(locs, ["Remote, Canada"] + ["Mexico, Guanajuato, Leon"] * 2)
+
+    def test_location_fields_decoded_once(self):
+        locs = self._field_locations(
+            '<span class="list-item-jobState">Qu&eacute;bec</span>'
+            '<span class="list-item-jobCountry">A &amp;amp; B</span>',
+            'Saint-J&eacute;r&ocirc;me &amp;amp; area')
+        self.assertEqual(locs, ["Québec, A &amp; B", "Saint-Jérôme &amp; area"])
+
     @staticmethod
     def _portal_page(name, url_path, page, body):
         return (
