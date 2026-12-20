@@ -122,14 +122,16 @@ class Shortfall:
     estimate: bool = False
     unreadable: int = 0
     limit: bool = False
+    stopped_at: int = None
+    pages: int = None
 
     @property
     def short(self):
         """Fewer postings received than the site declared, beyond a tiny gap
-        (IGNORED_GAP), or a page limit that stopped the read with pages left.
-        Unreadable rows count as received: they're reported (see _shortfall), but
-        never as a gap."""
-        if self.limit:
+        (IGNORED_GAP), a page limit that stopped the read with pages left, or pages
+        that ran out before the end the site declared. Unreadable rows count as
+        received: they're reported (see _shortfall), but never as a gap."""
+        if self.limit or self.stopped_at is not None:
             return True
         gap = 0 if self.total is None else self.total - self.read
         return gap > 0 and not (gap <= IGNORED_GAP and gap < IGNORED_GAP_SHARE * self.total)
@@ -139,21 +141,47 @@ def _shortfall(reports):
     """The board's Shortfall from its adapter's reports, or None when it was read in
     full with every row readable. A search run once per keyword reports each run: the
     board is incomplete when any run came up short against its own total or had
-    unreadable rows, and the numbers add up."""
+    unreadable rows, and the numbers add up. Where pages ran out early, the first run
+    that says so names the page."""
     if not any(r.short or r.unreadable for r in reports):
         return None
     totals = [r.total for r in reports]
+    early = _early_stop(reports)
     return Shortfall(read=sum(r.read for r in reports),
                      total=None if None in totals else sum(totals),
                      estimate=any(r.estimate for r in reports),
                      unreadable=sum(r.unreadable for r in reports),
-                     limit=any(r.limit for r in reports))
+                     limit=any(r.limit for r in reports),
+                     stopped_at=early and early.stopped_at, pages=early and early.pages)
+
+
+def _early_stop(reports):
+    """The first report whose pages ran out early, or None."""
+    return next((r for r in reports if r.stopped_at is not None), None)
+
+
+def _nothing_read(reports):
+    """Why a board with no readable posting failed, or None when nothing arrived and
+    the site declared nothing more to read: an empty board."""
+    declared = sum(r.total or 0 for r in reports)
+    if declared:
+        return f"declares {declared:,} postings but returned none"
+    early = _early_stop(reports)
+    if early and early.pages:
+        return f"declares {early.pages:,} pages but returned no postings"
+    if early:
+        return "says more postings remain but returned none"
+    received = sum(r.read for r in reports)
+    if received:
+        return f"received {received:,} postings but could read none"
+    return None
 
 
 def gap_text(shortfall):
-    """An incomplete board's gap in words: "read 18,947 of about 39,393". A board that
-    missed nothing but had unreadable rows gets words that claim no gap: "all 21
-    received, 2 couldn't be read"."""
+    """An incomplete board's gap in words: "read 18,947 of about 39,393", or "read 14 of
+    an unknown total, stopped at page 2 of 3". A board that missed nothing but had
+    unreadable rows gets words that claim no gap: "all 21 received, 2 couldn't be
+    read"."""
     s = shortfall
     if s.unreadable and not s.short and (s.total is None or s.read >= s.total):
         got = f"{s.read:,} received" if s.total is None else f"all {s.read:,} received"
@@ -164,6 +192,9 @@ def gap_text(shortfall):
         text += f", {s.unreadable:,} of them unreadable"
     if s.limit:
         text += ", stopped at the page limit"
+    if s.stopped_at is not None:
+        text += (f", stopped at page {s.stopped_at:,} of {s.pages:,}" if s.pages
+                 else f", stopped at page {s.stopped_at:,} with more left")
     return text
 
 
@@ -190,7 +221,8 @@ def make_fetcher(config):
     It also hands each fetch its own `report_read` callable (common.report_read), so
     boards fetched at the same time can't report into each other. A board that came
     back short, or with rows it couldn't read, keeps its jobs and gets a `shortfall`;
-    one that declares postings but returns none fails.
+    one that declares postings (or pages, or that more remain), or sends only rows it
+    can't read, but returns none fails.
     """
     common.DELAY_SCALE = config["request_delay_scale"]
     workday_mod.POD_LIMIT = config["workday_pod_limit"]
@@ -220,9 +252,10 @@ def make_fetcher(config):
         try:
             jobs = adapter({**defaults, **board, "report_read": collect})
             # Readable postings, not len(jobs): an adapter may rightly filter them all out.
-            declared = sum(r.total or 0 for r in reports)
-            if declared and not sum(r.read - r.unreadable for r in reports):
-                return BoardResult(name, [], f"declares {declared:,} postings but returned none")
+            if not sum(r.read - r.unreadable for r in reports):
+                error = _nothing_read(reports)
+                if error:
+                    return BoardResult(name, [], error)
             return BoardResult(name, jobs, shortfall=_shortfall(reports))
         except Exception as e:
             return BoardResult(name, [], str(e))

@@ -61,7 +61,7 @@ class TestTakeSnapshot(unittest.TestCase):
         snap = snapshot.take_snapshot(boards, fetch, workers=1)
         self.assertEqual(snap["boards"]["Acme"]["short"],
                          {"read": 1, "total": 3, "estimate": False, "unreadable": 0,
-                          "limit": False})
+                          "limit": False, "stopped_at": None, "pages": None})
 
     def test_boards_sharing_a_name_get_distinct_keys(self):
         """config.json has these: one name on two ATS types, and one board listed
@@ -201,6 +201,15 @@ class TestShortSides(unittest.TestCase):
         self.assertEqual(snapshot.diff_lines([d])[0],
                          "Acme: unchanged, 1 jobs, blank 0/1  "
                          "(incomplete after: read 1 of about 3; before: unknown)")
+
+    def test_an_early_stop_is_marked(self):
+        """`short()` is a file from before the page fields existed; both sides load."""
+        [d] = snapshot.diff_snapshots(*self._boards(short(1, 3),
+                                                    short(14, None, stopped_at=2, pages=3)))
+        self.assertEqual(d.short_after, jobwatch.Shortfall(read=14, stopped_at=2, pages=3))
+        self.assertEqual(snapshot.diff_lines([d])[0],
+                         "Acme: unchanged, 1 jobs, blank 0/1  (incomplete before: read 1 of 3; "
+                         "incomplete after: read 14 of an unknown total, stopped at page 2 of 3)")
 
     def test_unreadable_rows_on_a_full_read_are_marked_without_a_gap(self):
         [d] = snapshot.diff_snapshots(*self._boards(None, short(2, 2, unreadable=1)))

@@ -1694,7 +1694,8 @@ class TestSuccessFactorsModern(AdapterTestCase):
                                                reports)
         self.assertEqual(len(jobs), 10)
         self.assertEqual(reports, [{"read": 10, "total": 20, "estimate": False,
-                                    "unreadable": 0, "limit": False}])
+                                    "unreadable": 0, "limit": False,
+                                    "stopped_at": None, "pages": None}])
 
     def _replicas(self, total=30, size=10):
         """Live CSB sits behind replicas that order the same jobs differently, and
@@ -1763,7 +1764,8 @@ class TestSuccessFactorsModern(AdapterTestCase):
         jobs = self._fetch_pages(route, reports)
         self.assertEqual(len(jobs), 10)
         self.assertEqual(reports, [{"read": 10, "total": 12, "estimate": False,
-                                    "unreadable": 0, "limit": False}])
+                                    "unreadable": 0, "limit": False,
+                                    "stopped_at": None, "pages": None}])
         self.assertEqual(posts, [0, 1] + [0, 1] * (successfactors._MAX_PASSES - 1))
 
     def test_transport_failure_past_page0_fails_the_board(self):
@@ -2268,11 +2270,10 @@ class TestRadancy(AdapterTestCase):
 
     def test_pages_through_every_declared_page(self):
         # 45 declared pages, past the 41-page limit used when no count is declared.
-        with self.assertNoLogs("adapters.radancy", "WARNING"):
-            jobs, fake = self.run_adapter(
-                radancy, radancy.fetch_radancy,
-                {"url": "https://careers.acme.com/search-jobs"},
-                [("GET", "careers.acme.com/search-jobs", self._paged(declared=45))])
+        jobs, fake = self.run_adapter(
+            radancy, radancy.fetch_radancy,
+            {"url": "https://careers.acme.com/search-jobs"},
+            [("GET", "careers.acme.com/search-jobs", self._paged(declared=45))])
         self.assert_contract(jobs)
         self.assertEqual(len(jobs), 45)
         self.assertEqual(self._get_pages(fake), list(range(1, 46)))  # never p=46
@@ -2292,20 +2293,99 @@ class TestRadancy(AdapterTestCase):
         self.assertEqual(len(jobs), 9)
         self.assertEqual(self._get_pages(fake), list(range(1, 11)))
 
-    def test_no_declared_count_ending_early_does_not_warn(self):
-        with self.assertNoLogs("adapters.radancy", "WARNING"):
-            self.test_parses_both_templates_and_stops()
-
-    def test_no_declared_count_stops_at_limit_and_warns(self):
-        with self.assertLogs("adapters.radancy", "WARNING") as logs:
-            jobs, fake = self.run_adapter(
-                radancy, radancy.fetch_radancy,
-                {"url": "https://careers.acme.com/search-jobs", "name": "Acme"},
-                [("GET", "careers.acme.com/search-jobs", self._paged())])
+    def test_no_declared_count_stops_at_the_limit(self):
+        jobs, fake = self.run_adapter(
+            radancy, radancy.fetch_radancy,
+            {"url": "https://careers.acme.com/search-jobs", "name": "Acme"},
+            [("GET", "careers.acme.com/search-jobs", self._paged())])
         self.assertEqual(len(jobs), 41)  # jobs fetched so far still come back
         self.assertEqual(self._get_pages(fake), list(range(1, 42)))
-        self.assertIn("Acme", logs.output[0])
-        self.assertIn("41", logs.output[0])
+
+
+class TestRadancyShortfall(unittest.TestCase):
+    """What a Radancy board reports about how much of it was read, through make_fetcher's
+    fetch_board (#112). It declares no job total; page 1 declares a page count, or, on
+    some templates, nothing, and then paging stops at FALLBACK_PAGES. The read stops at
+    a page with no new jobs."""
+
+    BOARD = {"name": "Acme", "type": "radancy", "url": "https://careers.acme.com/search-jobs"}
+
+    @staticmethod
+    def anchor(jid, href=None):
+        return (f'<a data-job-id="{jid}" href="{href or f"/job/{jid}"}">Job {jid}</a>'
+                '<span class="job-location">Remote</span>')
+
+    def _fetch(self, pages, declared=None):
+        """`pages` maps a page number to its anchors (a list of job ids or HTML), or to
+        an HTTP status. A page not listed has no jobs."""
+        def route(url, **kw):
+            got = pages.get(int(parse_qs(urlparse(url).query)["p"][0]), [])
+            if isinstance(got, int):
+                return jresp(status=got)
+            section = ("<section>" if declared is None
+                       else f'<section id="search-results" data-total-pages="{declared}">')
+            rows = "".join(a if a.startswith("<") else self.anchor(a) for a in got)
+            return jresp(text=f"{section}{rows}</section>")
+        return faults.fetch_offline(self.BOARD, [("GET", "careers.acme.com/search-jobs", route)])
+
+    def test_full_read_reports_nothing(self):
+        for declared in (3, None):
+            with self.subTest(declared=declared):
+                result = self._fetch({1: ["J1", "J2"], 2: ["J3"], 3: ["J4"]}, declared)
+                self.assertEqual((len(result.jobs), result.error, result.shortfall),
+                                 (4, None, None))
+
+    def test_an_empty_page_before_the_last_declared_one_is_reported(self):
+        result = self._fetch({1: ["J1", "J2"]}, declared=3)
+        self.assertEqual((len(result.jobs), result.error), (2, None))
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=2, stopped_at=2, pages=3))
+
+    def test_a_page_of_repeats_before_the_last_declared_one_is_reported(self):
+        result = self._fetch({1: ["J1", "J2"], 2: ["J2"], 3: ["J3"]}, declared=3)
+        self.assertEqual(len(result.jobs), 2)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=2, stopped_at=2, pages=3))
+
+    def test_the_page_limit_without_a_declared_count_is_reported(self):
+        pages = {p: [f"J{p}"] for p in range(1, 10)}
+        with mock.patch.object(radancy, "FALLBACK_PAGES", 3):
+            result = self._fetch(pages)
+        self.assertEqual(len(result.jobs), 3)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=3, limit=True))
+
+    def test_a_declared_count_past_the_page_limit_is_followed_in_full(self):
+        pages = {p: [f"J{p}"] for p in range(1, 6)}
+        with mock.patch.object(radancy, "FALLBACK_PAGES", 3):
+            result = self._fetch(pages, declared=5)
+        self.assertEqual((len(result.jobs), result.shortfall), (5, None))
+
+    def test_unreadable_rows_count_as_received_and_are_reported_apart(self):
+        """A job anchor without a job link can't be read. A second link to a job that
+        was read (a "Save" link) is no unreadable row. 3 received, 1 unreadable, on a
+        board that stops early or one read in full."""
+        page = ["J1", self.anchor("J1", href="#save"), self.anchor("J9", href="#"), "J2"]
+        for declared, shortfall in (
+                (3, jobwatch.Shortfall(read=3, unreadable=1, stopped_at=2, pages=3)),
+                (1, jobwatch.Shortfall(read=3, unreadable=1))):
+            with self.subTest(declared=declared):
+                result = self._fetch({1: page}, declared)
+                self.assertEqual((len(result.jobs), result.error), (2, None))
+                self.assertEqual(result.shortfall, shortfall)
+
+    def test_declared_pages_but_no_jobs_fails(self):
+        result = self._fetch({}, declared=3)
+        self.assertEqual((result.jobs, result.error),
+                         ([], "declares 3 pages but returned no postings"))
+
+    def test_an_empty_board_is_a_quiet_success(self):
+        for declared in (1, 0, None):
+            with self.subTest(declared=declared):
+                result = self._fetch({}, declared=declared)
+                self.assertEqual((result.jobs, result.error, result.shortfall), ([], None, None))
+
+    def test_a_page_request_that_errors_fails_the_board(self):
+        result = self._fetch({1: ["J1"], 2: 503}, declared=3)
+        self.assertEqual(result.jobs, [])
+        self.assertIn("503", result.error)
 
 
 class TestICIMSClassic(AdapterTestCase):
@@ -3042,6 +3122,85 @@ class TestAvature(AdapterTestCase):
         self.assertEqual(jobs, [])
 
 
+class TestAvatureShortfall(unittest.TestCase):
+    """What an Avature portal reports about how much of it was read, through make_fetcher's
+    fetch_board (#112). It declares no job total: paging follows each page's Next link,
+    up to a fixed page limit (_PAGE_CAP)."""
+
+    BOARD = {"name": "Acme", "type": "avature",
+             "url": "https://jobs.acme.com/en_US/careers/SearchJobs/"}
+    # A result the parser can't read: no title link.
+    GARBLED = '<article class="article article--result"><p>Broken</p></article>'
+
+    @staticmethod
+    def article(n):
+        return ('<article class="article article--result">'
+                '<h3 class="article__header__text__title">'
+                f'<a class="link" href="https://jobs.acme.com/en_US/careers/JobDetail/{n}">'
+                f'Job {n}</a></h3><span class="list-item-location">Remote</span></article>')
+
+    def _fetch(self, pages):
+        """`pages` is a list of pages, each a list of job numbers (or HTML). Every page
+        but the last links to the next."""
+        def route(url, **kw):
+            n = int(parse_qs(urlparse(url).query).get("jobOffset", ["0"])[0])
+            rows = "".join(r if isinstance(r, str) else self.article(r) for r in pages[n])
+            nxt = ('<li class="paginationNextLink"><a href="/en_US/careers/SearchJobs/'
+                   f'?jobOffset={n + 1}">Next</a></li>' if n + 1 < len(pages) else "")
+            return jresp(text=f'<div class="section__content__results">{rows}</div>{nxt}')
+        return faults.fetch_offline(self.BOARD, [("GET", "jobs.acme.com", route)])
+
+    def test_full_read_reports_nothing(self):
+        result = self._fetch([[1, 2], [3]])
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (3, None, None))
+
+    def test_the_page_limit_with_a_next_page_left_is_reported(self):
+        with mock.patch.object(avature, "_PAGE_CAP", 2):
+            result = self._fetch([[1, 2], [3, 4], [5]])
+        self.assertEqual(len(result.jobs), 4)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=4, limit=True))
+
+    def test_the_page_limit_on_the_last_page_is_not_a_gap(self):
+        with mock.patch.object(avature, "_PAGE_CAP", 2):
+            result = self._fetch([[1, 2], [3]])
+        self.assertEqual((len(result.jobs), result.shortfall), (3, None))
+
+    def test_a_posting_repeated_on_the_next_page_counts_once(self):
+        result = self._fetch([[1, 2], [2, 3]])
+        self.assertEqual((len(result.jobs), result.shortfall), (3, None))
+
+    def test_unreadable_rows_count_as_received_and_are_reported_apart(self):
+        result = self._fetch([[1, self.GARBLED], [2]])
+        self.assertEqual((len(result.jobs), result.error), (2, None))
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=3, unreadable=1))
+        self.assertFalse(result.shortfall.short)
+
+    def test_unreadable_rows_and_the_page_limit_are_reported_together(self):
+        with mock.patch.object(avature, "_PAGE_CAP", 1):
+            result = self._fetch([[1, self.GARBLED], [2]])
+        self.assertEqual(result.shortfall,
+                         jobwatch.Shortfall(read=2, unreadable=1, limit=True))
+
+    def test_results_that_are_all_unreadable_fail(self):
+        result = self._fetch([[self.GARBLED, self.GARBLED]])
+        self.assertEqual((result.jobs, result.error),
+                         ([], "received 2 postings but could read none"))
+
+    def test_an_empty_board_is_a_quiet_success(self):
+        result = self._fetch([[]])
+        self.assertEqual((result.jobs, result.error, result.shortfall), ([], None, None))
+
+    def test_a_page_request_that_errors_fails_the_board(self):
+        def route(url, **kw):
+            if "jobOffset" in url:
+                return jresp(status=503)
+            return jresp(text=self.article(1) + '<li class="paginationNextLink">'
+                              '<a href="/en_US/careers/SearchJobs/?jobOffset=1">Next</a></li>')
+        result = faults.fetch_offline(self.BOARD, [("GET", "jobs.acme.com", route)])
+        self.assertEqual(result.jobs, [])
+        self.assertIn("503", result.error)
+
+
 class TestJobvite(AdapterTestCase):
     """HTML-scraped Jobvite board at jobs.jobvite.com/<slug>."""
 
@@ -3414,6 +3573,88 @@ class TestYello(AdapterTestCase):
              ("GET", "acme.yello.co/jobs/a1",
               self._detail_page("1", "IRL-Cork, IRL-Dublin, IRL-Galway"))])
         self.assertEqual(jobs[0]["location"], "IRL-Cork, IRL-Dublin, IRL-Galway")
+
+
+class TestYelloShortfall(unittest.TestCase):
+    """What a Yello board reports about how much of it was read, through make_fetcher's
+    fetch_board (#112). It declares no job total: each page says how many postings it
+    holds (`count_on_page`) and whether more remain (`more_requisitions`). Paging stops
+    at a fixed page limit (_PAGE_CAP)."""
+
+    BOARD = {"name": "Acme", "type": "yello", "url": "https://acme.yello.co/job_boards/B1"}
+    # A posting the fragment parser can't read: no title link.
+    GARBLED = '<li class="search-results__item"><div>Broken</div></li>'
+
+    @staticmethod
+    def posting(n):
+        return (f'<li><a class="search-results__req_title" href="/jobs/s{n}?job_board_id=B1">'
+                f'Job {n}</a><div><span>{100 + n}</span></div></li>')
+
+    def _fetch(self, pages):
+        """`pages` is a list of (postings, more): job numbers (or HTML) and the page's
+        more_requisitions flag. count_on_page counts every posting, readable or not. A
+        page past the list is empty, with more_requisitions False; an int in place of a
+        page is an HTTP status."""
+        def search(url, **kw):
+            n = kw["params"]["page_number"] - 1
+            got = pages[n] if n < len(pages) else ([], False)
+            if isinstance(got, int):
+                return jresp(status=got)
+            rows, more = got
+            return jresp(payload={
+                "html": "".join(r if isinstance(r, str) else self.posting(r) for r in rows),
+                "count_on_page": len(rows), "more_requisitions": more})
+        return faults.fetch_offline(self.BOARD, [
+            ("GET", "/job_boards/B1/search", search),
+            ("GET", "/jobs/", jresp(text="<html>no location</html>"))])
+
+    def test_full_read_reports_nothing(self):
+        result = self._fetch([([1, 2], True), ([3], False)])
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (3, None, None))
+
+    def test_an_empty_page_while_more_remain_is_reported(self):
+        result = self._fetch([([1, 2], True), ([], True)])
+        self.assertEqual((len(result.jobs), result.error), (2, None))
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=2, stopped_at=2))
+
+    def test_the_page_limit_with_more_left_is_reported(self):
+        with mock.patch.object(yello, "_PAGE_CAP", 2):
+            result = self._fetch([([1], True), ([2], True), ([3], False)])
+        self.assertEqual(len(result.jobs), 2)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=2, limit=True))
+
+    def test_the_page_limit_on_the_last_page_is_not_a_gap(self):
+        with mock.patch.object(yello, "_PAGE_CAP", 2):
+            result = self._fetch([([1], True), ([2], False)])
+        self.assertEqual((len(result.jobs), result.shortfall), (2, None))
+
+    def test_a_posting_repeated_on_the_next_page_counts_once(self):
+        """A posting added mid-read pushes page 1's last one onto page 2: 3 rows arrive,
+        but they are 2 distinct postings, all of the board."""
+        result = self._fetch([([1, 2], True), ([2], False)])
+        self.assertEqual(result.shortfall, None)
+
+    def test_unreadable_rows_count_as_received_and_are_reported_apart(self):
+        result = self._fetch([([1, self.GARBLED], True), ([2], False)])
+        self.assertEqual((len(result.jobs), result.error), (2, None))
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=3, unreadable=1))
+        self.assertFalse(result.shortfall.short)
+
+    def test_more_postings_said_to_remain_but_none_returned_fails(self):
+        for pages in ([([], True)], [([self.GARBLED], True), ([], True)]):
+            with self.subTest(pages=pages):
+                result = self._fetch(pages)
+                self.assertEqual((result.jobs, result.error),
+                                 ([], "says more postings remain but returned none"))
+
+    def test_an_empty_board_is_a_quiet_success(self):
+        result = self._fetch([([], False)])
+        self.assertEqual((result.jobs, result.error, result.shortfall), ([], None, None))
+
+    def test_a_page_request_that_errors_fails_the_board(self):
+        result = self._fetch([([1], True), 503])
+        self.assertEqual(result.jobs, [])
+        self.assertIn("503", result.error)
 
 
 class TestADP(AdapterTestCase):
