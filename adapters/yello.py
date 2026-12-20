@@ -11,10 +11,16 @@ keep a blank location. So does a posting with no req id, which the lookup needs 
 tell the two spans apart.
 
 The read is reported (common.report_read), counting postings by their page's slug.
-The board declares no job total, so the report says whether an empty page came back
-while more_requisitions said more remain (`stopped_at`), or the page limit
-(_PAGE_CAP) stopped the read with more left. A page's count_on_page beyond the
-postings parsed from its fragment counts as unreadable.
+Page 1 declares the job total in words, as display_count_text ("1812 Results"); later
+pages send -1 there. A page 1 without a number there leaves the total unknown. The
+report also says whether an empty page came back while more_requisitions said more
+remain (`stopped_at`), or the page limit (_PAGE_CAP) stopped the read with more left.
+A page's count_on_page beyond the postings parsed from its fragment counts as
+unreadable.
+
+Rows repeat across pages when the site's ordering shifts mid-read (EY Global,
+2026-12: 1812 rows, 1805 distinct, of "1812 Results"), and the postings they push out
+never arrive. Counting distinct postings against the total reports that gap.
 """
 
 import re
@@ -39,6 +45,9 @@ _POSTED_RE = re.compile(r'search-results__post-time[^>]*>(.*?)</div>', re.S)
 _DETAIL_SPANS = re.compile(r'details-top__title.*?</h1>(.*?)</div>', re.S)
 _SPAN = re.compile(r"<span[^>]*>([^<]*)</span>")
 
+# The job total leading page 1's display_count_text: "1812 Results", "1,812 Results".
+_COUNT_TEXT = re.compile(r"\s*(\d[\d,]*)\b")
+
 _HEADERS = {**HEADERS, "Accept": "application/json"}
 # The job page is content-negotiated: a JSON Accept (HEADERS' default) gets `{}`.
 _PAGE_HEADERS = {"User-Agent": HEADERS["User-Agent"], "Accept": "text/html"}
@@ -62,6 +71,13 @@ def _postings(fragment):
         req_id, posted = _REQ_ID_RE.search(rest), _POSTED_RE.search(rest)
         yield (link.group(1), unescape(link.group(2)),
                req_id.group(1) if req_id else "", posted.group(1) if posted else "")
+
+
+def _job_total(count_text):
+    """The job total in page 1's display_count_text, or None when it holds none (it
+    can be missing, or -1 as on later pages)."""
+    m = _COUNT_TEXT.match(count_text) if isinstance(count_text, str) else None
+    return int(m.group(1).replace(",", "")) if m else None
 
 
 def _job_page_location(url, req_id):
@@ -89,7 +105,7 @@ def fetch_yello(board):
     search_url = f"{origin}/job_boards/{board_id}/search"
 
     jobs, with_page, rows = [], [], []
-    unreadable, limit, stopped_at = 0, False, None
+    unreadable, limit, stopped_at, total = 0, False, None, None
     for page in range(1, _PAGE_CAP + 1):
         if page > 1:
             polite_sleep(1)
@@ -101,6 +117,8 @@ def fetch_yello(board):
         )
         resp.raise_for_status()
         data = drop_nulls(resp.json())
+        if page == 1:
+            total = _job_total(data.get("display_count_text"))
 
         postings = list(_postings(data["html"]))  # no fragment at all fails the board
         rows += [{"slug": slug} for slug, *_ in postings]
@@ -128,7 +146,7 @@ def fetch_yello(board):
     else:
         limit = True  # the cap stopped it with more left
 
-    report_read(board, read=distinct_postings(rows, "slug") + unreadable, total=None,
+    report_read(board, read=distinct_postings(rows, "slug") + unreadable, total=total,
                 unreadable=unreadable, limit=limit, stopped_at=stopped_at)
     # These ids end in the req id, which the job page lists before the location.
     fill_blank_locations(board, with_page, lambda job: _job_page_location(

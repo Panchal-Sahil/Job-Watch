@@ -1,8 +1,11 @@
 """Radancy / TalentBrew career site adapter.
 
 The read is reported (common.report_read), counting postings by job id (or link, for
-one without). The site declares no job total, only a page count, so the report says
-which page stopped the read: a page with no new jobs before the last declared one
+one without), against the job total page 1 declares (`data-total-job-results`). Not
+`data-total-results` beside it: that also counts the site's content pages
+(`data-total-content-results`; McKesson, 2026-12: 779 = 714 jobs + 65). A template
+without the attribute leaves the total unknown. The report also says which page
+stopped the read: a page with no new jobs before the last declared one
 (`stopped_at`), or the fixed page limit on a site that declares no count (`limit`).
 A job anchor without a job link can't be read, and is reported as unreadable unless
 its job was read from another link.
@@ -20,6 +23,8 @@ from adapters.record import is_blank, make_job
 FALLBACK_PAGES = 41
 # <section id="search-results" ... data-total-pages="146" ...> on page 1.
 _TOTAL_PAGES_RE = re.compile(r'\bdata-total-pages="(\d+)"')
+# Beside it: data-total-job-results="2237", the job total.
+_TOTAL_JOBS_RE = re.compile(r'\bdata-total-job-results="(\d+)"')
 
 
 def fetch_radancy(board):
@@ -62,6 +67,8 @@ def fetch_radancy(board):
     page, text = 1, get_page(1)
     declared = _TOTAL_PAGES_RE.search(text)
     last_page = int(declared.group(1)) if declared else FALLBACK_PAGES
+    declared_jobs = _TOTAL_JOBS_RE.search(text)
+    total = int(declared_jobs.group(1)) if declared_jobs else None
     jobs, seen_keys, unreadable_keys = [], set(), set()
     stopped_at, at_limit = None, False
     while True:
@@ -113,7 +120,7 @@ def fetch_radancy(board):
         text = get_page(page)
 
     unreadable = len(unreadable_keys - seen_keys)
-    report_read(board, read=len(seen_keys) + unreadable, total=None, unreadable=unreadable,
+    report_read(board, read=len(seen_keys) + unreadable, total=total, unreadable=unreadable,
                 limit=at_limit, stopped_at=stopped_at,
                 pages=last_page if stopped_at is not None else None)
     return jobs

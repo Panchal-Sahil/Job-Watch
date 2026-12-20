@@ -2304,9 +2304,9 @@ class TestRadancy(AdapterTestCase):
 
 class TestRadancyShortfall(unittest.TestCase):
     """What a Radancy board reports about how much of it was read, through make_fetcher's
-    fetch_board (#112). It declares no job total; page 1 declares a page count, or, on
-    some templates, nothing, and then paging stops at FALLBACK_PAGES. The read stops at
-    a page with no new jobs."""
+    fetch_board (#112, #142). Page 1 declares a job total and a page count, or, on some
+    templates, nothing, and then paging stops at FALLBACK_PAGES. The read stops at a
+    page with no new jobs."""
 
     BOARD = {"name": "Acme", "type": "radancy", "url": "https://careers.acme.com/search-jobs"}
 
@@ -2315,15 +2315,19 @@ class TestRadancyShortfall(unittest.TestCase):
         return (f'<a data-job-id="{jid}" href="{href or f"/job/{jid}"}">Job {jid}</a>'
                 '<span class="job-location">Remote</span>')
 
-    def _fetch(self, pages, declared=None):
+    def _fetch(self, pages, declared=None, job_total=None, results_total=None):
         """`pages` maps a page number to its anchors (a list of job ids or HTML), or to
-        an HTTP status. A page not listed has no jobs."""
+        an HTTP status. A page not listed has no jobs. `declared` is the page count;
+        `job_total` and `results_total` are the job total and the total with content
+        pages (data-total-job-results, data-total-results), each left out when None."""
         def route(url, **kw):
             got = pages.get(int(parse_qs(urlparse(url).query)["p"][0]), [])
             if isinstance(got, int):
                 return jresp(status=got)
-            section = ("<section>" if declared is None
-                       else f'<section id="search-results" data-total-pages="{declared}">')
+            attrs = "".join(f' data-{name}="{value}"' for name, value in (
+                ("total-results", results_total), ("total-job-results", job_total),
+                ("total-pages", declared)) if value is not None)
+            section = f'<section id="search-results"{attrs}>' if attrs else "<section>"
             rows = "".join(a if a.startswith("<") else self.anchor(a) for a in got)
             return jresp(text=f"{section}{rows}</section>")
         return faults.fetch_offline(self.BOARD, [("GET", "careers.acme.com/search-jobs", route)])
@@ -2386,6 +2390,47 @@ class TestRadancyShortfall(unittest.TestCase):
         result = self._fetch({1: ["J1"], 2: 503}, declared=3)
         self.assertEqual(result.jobs, [])
         self.assertIn("503", result.error)
+
+    def test_a_full_read_of_the_declared_job_total_reports_nothing(self):
+        result = self._fetch({1: ["J1", "J2"], 2: ["J3"]}, declared=2, job_total=3, results_total=3)
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (3, None, None))
+
+    def test_the_total_with_content_pages_is_not_the_job_total(self):
+        """McKesson (2026-12): data-total-results="779" counts 65 content pages too
+        (data-total-content-results); data-total-job-results="714" is what a full read
+        gets."""
+        result = self._fetch({1: ["J1", "J2"], 2: ["J3"]}, declared=2, job_total=3, results_total=5)
+        self.assertEqual((len(result.jobs), result.shortfall), (3, None))
+
+    def test_fewer_jobs_than_the_declared_job_total_is_reported(self):
+        result = self._fetch({1: ["J1", "J2"], 2: ["J3"]}, declared=2, job_total=6, results_total=6)
+        self.assertEqual(len(result.jobs), 3)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=3, total=6))
+        self.assertEqual(jobwatch.gap_text(result.shortfall), "read 3 of 6")
+
+    def test_a_declared_job_total_with_an_early_stop_reports_both(self):
+        result = self._fetch({1: ["J1", "J2"]}, declared=3, job_total=6)
+        self.assertEqual(result.shortfall,
+                         jobwatch.Shortfall(read=2, total=6, stopped_at=2, pages=3))
+        self.assertEqual(jobwatch.gap_text(result.shortfall),
+                         "read 2 of 6, stopped at page 2 of 3")
+
+    def test_only_a_total_with_content_pages_leaves_the_job_total_unknown(self):
+        result = self._fetch({1: ["J1", "J2"]}, declared=3, results_total=9)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=2, stopped_at=2, pages=3))
+
+    def test_jobs_outside_a_search_declaring_zero_are_no_gap(self):
+        """Moodys (2026-12): an empty category's section declares 0, and the page's
+        other job links (another module) are still read."""
+        result = self._fetch({1: ["J1", "J2"]}, declared=1, job_total=0, results_total=0)
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (2, None, None))
+
+    def test_a_declared_job_total_but_no_jobs_fails(self):
+        for declared in (1, 3):
+            with self.subTest(declared=declared):
+                result = self._fetch({}, declared=declared, job_total=5, results_total=5)
+                self.assertEqual((result.jobs, result.error),
+                                 ([], "declares 5 postings but returned none"))
 
 
 class TestICIMSClassic(AdapterTestCase):
@@ -3577,9 +3622,10 @@ class TestYello(AdapterTestCase):
 
 class TestYelloShortfall(unittest.TestCase):
     """What a Yello board reports about how much of it was read, through make_fetcher's
-    fetch_board (#112). It declares no job total: each page says how many postings it
-    holds (`count_on_page`) and whether more remain (`more_requisitions`). Paging stops
-    at a fixed page limit (_PAGE_CAP)."""
+    fetch_board (#112, #142). Page 1 declares the job total in words
+    (`display_count_text`, "1812 Results"); later pages send -1 there. Each page says
+    how many postings it holds (`count_on_page`) and whether more remain
+    (`more_requisitions`). Paging stops at a fixed page limit (_PAGE_CAP)."""
 
     BOARD = {"name": "Acme", "type": "yello", "url": "https://acme.yello.co/job_boards/B1"}
     # A posting the fragment parser can't read: no title link.
@@ -3590,20 +3636,25 @@ class TestYelloShortfall(unittest.TestCase):
         return (f'<li><a class="search-results__req_title" href="/jobs/s{n}?job_board_id=B1">'
                 f'Job {n}</a><div><span>{100 + n}</span></div></li>')
 
-    def _fetch(self, pages):
+    def _fetch(self, pages, count_text=None):
         """`pages` is a list of (postings, more): job numbers (or HTML) and the page's
         more_requisitions flag. count_on_page counts every posting, readable or not. A
         page past the list is empty, with more_requisitions False; an int in place of a
-        page is an HTTP status."""
+        page is an HTTP status. `count_text` is page 1's display_count_text (left out
+        when None); later pages send -1, as the live site does."""
         def search(url, **kw):
             n = kw["params"]["page_number"] - 1
             got = pages[n] if n < len(pages) else ([], False)
             if isinstance(got, int):
                 return jresp(status=got)
             rows, more = got
-            return jresp(payload={
+            payload = {
                 "html": "".join(r if isinstance(r, str) else self.posting(r) for r in rows),
-                "count_on_page": len(rows), "more_requisitions": more})
+                "count_on_page": len(rows), "more_requisitions": more}
+            text = count_text if n == 0 else -1
+            if text is not None:
+                payload["display_count_text"] = text
+            return jresp(payload=payload)
         return faults.fetch_offline(self.BOARD, [
             ("GET", "/job_boards/B1/search", search),
             ("GET", "/jobs/", jresp(text="<html>no location</html>"))])
@@ -3655,6 +3706,46 @@ class TestYelloShortfall(unittest.TestCase):
         result = self._fetch([([1], True), 503])
         self.assertEqual(result.jobs, [])
         self.assertIn("503", result.error)
+
+    def test_a_full_read_of_the_declared_total_reports_nothing(self):
+        result = self._fetch([([1, 2], True), ([3], False)], count_text="3 Results")
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (3, None, None))
+
+    def test_fewer_distinct_postings_than_the_declared_total_is_reported(self):
+        """EY Global (2026-12): rows repeat across pages as the ordering shifts, so the
+        postings they push out never arrive. 3 rows, 2 distinct, of 3 declared."""
+        result = self._fetch([([1, 2], True), ([2], False)], count_text="3 Results")
+        self.assertEqual(len(result.jobs), 3)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=2, total=3))
+        self.assertEqual(jobwatch.gap_text(result.shortfall), "read 2 of 3")
+
+    def test_a_total_with_a_thousands_separator_is_read(self):
+        result = self._fetch([([1, 2], False)], count_text="1,812 Results")
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=2, total=1812))
+
+    def test_a_missing_or_unreadable_total_is_unknown_and_does_not_fail(self):
+        for count_text in (None, -1, "", "Results", [], "-1 Results"):
+            with self.subTest(count_text=count_text):
+                result = self._fetch([([1, 2], True), ([], True)], count_text=count_text)
+                self.assertEqual((len(result.jobs), result.error), (2, None))
+                self.assertEqual(result.shortfall, jobwatch.Shortfall(read=2, stopped_at=2))
+
+    def test_a_declared_total_with_an_early_stop_reports_both(self):
+        result = self._fetch([([1, 2], True), ([], True)], count_text="5 Results")
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=2, total=5, stopped_at=2))
+        self.assertEqual(jobwatch.gap_text(result.shortfall),
+                         "read 2 of 5, stopped at page 2 with more left")
+
+    def test_a_declared_total_but_no_postings_fails(self):
+        for more in (False, True):
+            with self.subTest(more=more):
+                result = self._fetch([([], more)], count_text="5 Results")
+                self.assertEqual((result.jobs, result.error),
+                                 ([], "declares 5 postings but returned none"))
+
+    def test_an_empty_board_declaring_zero_is_a_quiet_success(self):
+        result = self._fetch([([], False)], count_text="0 Results")
+        self.assertEqual((result.jobs, result.error, result.shortfall), ([], None, None))
 
 
 class TestADP(AdapterTestCase):

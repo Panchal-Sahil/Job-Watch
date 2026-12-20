@@ -101,8 +101,8 @@ How to read it:
     estimate is too low to say how many were left, the total reads `an unknown total`.
   - `stopped at page 2 of 3` — a page came back with no new postings before the last
     page the site declared. `stopped at page 3 with more left` is the same for a site
-    that only says whether more remain. Such sites declare no job total, so it reads
-    `an unknown total`.
+    that only says whether more remain. The total is the site's job total, as in
+    `read 14 of 45, stopped at page 2 of 3`, or `an unknown total` when it declares none.
   - `2 of them unreadable` — of the rows that did arrive, 2 couldn't be read as postings.
   - `all 21 received, 2 couldn't be read` — nothing was missed, but 2 of the rows
     couldn't be read, so those 2 jobs are lost.

@@ -400,7 +400,8 @@ def _radancy():
     # Each job is linked twice, as on Alexion's board.
     def serve(payload):
         return [("GET", "careers.acme.com/search-jobs", fakehttp.jresp(text=(
-            f'<section id="search-results" data-total-pages="{payload["pages"]}">' + "".join(
+            f'<section id="search-results" data-total-job-results="{payload["total"]}" '
+            f'data-total-pages="{payload["pages"]}">' + "".join(
                 f'<a href="{r["link"]}" data-job-id="{r["id"]}"><h2 class="job-title">'
                 f'{r["title"]}</h2><span class="job-location">{r["location"]}</span></a>'
                 f'<a href="{r["link"]}" data-job-id="{r["id"]}"><span>View Role</span></a>'
@@ -412,8 +413,9 @@ def _radancy():
 
     return Sample(
         board={"name": "Acme", "type": "radancy", "url": "https://careers.acme.com/search-jobs"},
-        payload={"pages": "1", "jobs": [posting(1, "Dev Intern", "Toronto, Ontario"),
-                                        posting(2, "QA Intern", "Ottawa, Ontario")]},
+        payload={"total": "2", "pages": "1",
+                 "jobs": [posting(1, "Dev Intern", "Toronto, Ontario"),
+                          posting(2, "QA Intern", "Ottawa, Ontario")]},
         rows=("jobs",), serve=serve, empty="")
 
 
@@ -439,7 +441,8 @@ def yello_rules(payload):
 def _yello():
     return Sample(
         board={"name": "Acme", "type": "yello", "url": "https://acme.yello.co/job_boards/B1"},
-        payload={"count_on_page": 2, "more_requisitions": False, "jobs": [
+        payload={"count_on_page": 2, "more_requisitions": False,
+                 "display_count_text": "2 Results", "jobs": [
             {"slug": "o8Guf6", "title": "Dev Intern", "req_id": "1771604", "posted": "NEW",
              "location": "CAN-Toronto"},
             {"slug": "E42oZS", "title": "QA Intern", "req_id": "1771580", "posted": "2d",
