@@ -58,6 +58,16 @@ class TestRecords(unittest.TestCase):
         self.assertEqual(job, {"id": "demo:acme:7", "title": "", "location": "Toronto",
                                "posted": "", "url": "https://demo/careers", "company": "Acme"})
 
+    def test_empty_value_of_another_kind_is_blank(self):
+        """Some sites send false or [] for text they don't have. It isn't shown."""
+        for empty in (False, [], {}):
+            with self.subTest(value=empty):
+                [job] = self._fetch({"id": empty, "title": "Dev", "link": empty,
+                                     "posted": empty, "places": [empty, "Toronto"]})
+                self.assertEqual(job, {"id": "demo:acme:Dev|Toronto", "title": "Dev",
+                                       "location": "Toronto", "posted": "",
+                                       "url": "https://demo/careers", "company": "Acme"})
+
     def test_site_id_is_kept_as_given(self):
         """seen.json holds these, so a valid id is never cleaned up; 0 is an id too."""
         jobs = self._fetch({"id": "R-1 "}, {"id": 0})

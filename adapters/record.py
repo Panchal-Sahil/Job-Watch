@@ -21,11 +21,16 @@ def drop_nulls(data):
 
 
 def _text(value):
-    return "" if value is None else str(value).strip()
+    """`value` as trimmed text. None, False and an empty list or object are "": a site
+    can send any of them for text it doesn't have. The number 0 is "0"."""
+    if value is None or value is False or value == [] or value == {}:
+        return ""
+    return str(value).strip()
 
 
 def is_blank(value):
-    """Empty, whitespace-only or None. The number 0 isn't blank: it can be an id."""
+    """Whether `value` has no text: empty, whitespace-only, None, False or an empty
+    list or object. The number 0 isn't blank: it can be an id."""
     return not _text(value)
 
 
