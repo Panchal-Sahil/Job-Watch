@@ -88,12 +88,13 @@ def fetch_phenom(board):
                 # Phenom sites fronting Workday: use Workday ID format for cross-adapter dedup.
                 ap = urlparse(apply)
                 on_workday = "myworkdayjobs.com" in ap.netloc
+                prefix = ap.netloc.split(".")[0] if on_workday else f"phenom:{host}"
                 # Multi-location postings carry the primary city in
                 # cityStateCountry and every city in multi_location.
                 locs = [l for l in p.get("multi_location") or []
                         if isinstance(l, str) and not is_blank(l)]
                 job = make_job(
-                    board, ap.netloc.split(".")[0] if on_workday else f"phenom:{host}", jid,
+                    board, prefix, jid,
                     title=html.unescape(p.get("title") or ""),
                     location=join_places("; ", locs) if len(locs) > 1 else (
                         p.get("cityStateCountry") or p.get("cityState") or p.get("location")),

@@ -623,7 +623,8 @@ def icims_rules(rows):
 
 def _icims():
     return Sample(
-        board={"name": "Acme", "type": "icims", "url": "https://careers-acme.icims.com/jobs/search"},
+        board={"name": "Acme", "type": "icims",
+               "url": "https://careers-acme.icims.com/jobs/search"},
         payload=[{"id": "1001", "title": "Dev Intern", "location": "Toronto, ON",
                   "posted": "12/1/2026 2:33 PM"},
                  {"id": "1002", "title": "QA Intern", "location": "Ottawa, ON",

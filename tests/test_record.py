@@ -130,7 +130,8 @@ class TestPostingsWithoutAnId(unittest.TestCase):
                  "phenom": ["jobId", "jobSeqNo"], "eightfold": ["id"], "icims": ["id"]}
     # Avature and Teamtailor are here because the link is also where they look for an id.
     NO_LINK_WITHOUT_THE_ID = {"avature", "bamboohr", "dayforce", "gem", "icims", "jazzhr",
-                              "jobvite", "oracle", "smartrecruiters", "teamtailor", "ukg", "zohorecruit"}
+                              "jobvite", "oracle", "smartrecruiters", "teamtailor", "ukg",
+                              "zohorecruit"}
 
     def test_each_is_shown_with_a_link_that_works(self):
         for kind, fields in self.ID_FIELDS.items():
@@ -160,7 +161,8 @@ class TestMissingJobList(unittest.TestCase):
     def test_fails_the_board(self):
         """A response with no job list is a real failure, not a board with no jobs."""
         for kind in ("adp", "ashby", "bamboohr", "dayforce", "eightfold", "gem", "greenhouse",
-                     "icims careers-home", "oracle", "phenom", "ripplematch", "smartrecruiters", "ukg", "workable", "zohorecruit"):
+                     "icims careers-home", "oracle", "phenom", "ripplematch",
+                     "smartrecruiters", "ukg", "workable", "zohorecruit"):
             sample = SAMPLES[kind]
             payload = copy.deepcopy(sample.payload)
             parent = payload
@@ -363,7 +365,8 @@ class TestPhenomRecords(unittest.TestCase):
 
     def test_repeat_under_another_id_format_is_one_posting(self):
         """They merge on the site's own id, which is the same in both formats."""
-        jobs = self._jobs({"jobId": "R1", "title": "Dev", "applyUrl": "https://careers.acme.com/R1"},
+        jobs = self._jobs({"jobId": "R1", "title": "Dev",
+                           "applyUrl": "https://careers.acme.com/R1"},
                           {"jobId": "R1", "title": "Dev",
                            "applyUrl": "https://acme.wd5.myworkdayjobs.com/site/job/R1"})
         self.assertEqual([j["id"] for j in jobs], ["acme:R1"])
