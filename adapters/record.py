@@ -6,9 +6,19 @@ the whole program means by a blank location.
 """
 
 
+def _is_empty_entry(value):
+    """Whether a list entry holds nothing: null, "", [] or false. Not 0, which can be
+    an id, and not {}, which is a posting with no fields."""
+    return value is None or value is False or value == "" or value == []
+
+
 def drop_nulls(data):
-    """Decoded JSON without its null object keys and null list entries, so a null and
-    a missing key read the same. Returns a copy.
+    """Decoded JSON without its null object keys, so a null and a missing key read the
+    same, and without its empty list entries (null, "", [] or false), so a list of
+    objects holds no stand-in for one. Returns a copy.
+
+    An object field sent as "", [] or false stays: read it with `x.get(key) or {}`. A
+    list can come back shorter than the site sent it, so don't read it by position.
 
     For what a site sent: `drop_nulls(resp.json())`, or `drop_nulls(json.loads(blob))`
     for JSON embedded in a page. Not for JSON that is sent back to a site, which has
@@ -16,7 +26,7 @@ def drop_nulls(data):
     if isinstance(data, dict):
         return {k: drop_nulls(v) for k, v in data.items() if v is not None}
     if isinstance(data, list):
-        return [drop_nulls(v) for v in data if v is not None]
+        return [v for v in map(drop_nulls, data) if not _is_empty_entry(v)]
     return data
 
 

@@ -2,7 +2,7 @@
 
 Runs every registered adapter that has moved onto adapters/record.py against its
 sample response (tests/faults.py) with each field knocked out in turn, and, for JSON,
-with each object field sent as an empty value of another kind.
+with each field and list entry sent as an empty value of another kind.
 """
 
 import os
@@ -30,7 +30,7 @@ class TestEveryAdapter(unittest.TestCase):
 
     def test_empty_value_of_another_kind_costs_no_other_posting(self):
         """Some sites send "", [] or false for an object, list or text with nothing in
-        it. Dropping nulls doesn't cover those. An HTML or XML sample has no such values."""
+        it, as a field or as a list entry. An HTML or XML sample has no such values."""
         for kind, sample in SAMPLES.items():
             if sample.empty is not None:
                 continue
@@ -74,15 +74,24 @@ class TestLostPostings(unittest.TestCase):
 
     ROWS = [{"id": "1", "title": "Dev"}, {"id": "2", "title": "QA"}]
 
-    def _lost(self, fetch, payload, rows, serve, **kw):
+    def _lost(self, fetch, payload, rows, serve, value=None, **kw):
         with mock.patch.dict(ADAPTERS, {"fragile": fetch}):
-            return lost_postings(Sample({"type": "fragile"}, payload, rows, serve, **kw))
+            return lost_postings(Sample({"type": "fragile"}, payload, rows, serve, **kw), value)
 
     def test_catches_an_adapter_that_crashes_on_a_null(self):
         lost = self._lost(fetch_fragile_json, {"jobs": self.ROWS}, ("jobs",),
                           lambda payload: [("GET", "x", jresp(payload=payload))])
         self.assertEqual(len(lost), 4)  # each null row, and each null title
         self.assertIn("('jobs', 1, 'title'): board failed", "\n".join(lost))
+
+    def test_catches_an_adapter_that_crashes_on_an_empty_list_entry(self):
+        for value in ("", [], False):
+            with self.subTest(value=value):
+                lost = "\n".join(self._lost(
+                    fetch_fragile_json, {"jobs": self.ROWS}, ("jobs",),
+                    lambda payload: [("GET", "x", jresp(payload=payload))], value))
+                for row in (0, 1):
+                    self.assertIn(f"('jobs', {row}): board failed", lost)
 
     def test_catches_markup_where_an_empty_field_swallows_the_next_posting(self):
         def serve(rows):
