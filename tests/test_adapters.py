@@ -1362,6 +1362,20 @@ class TestWorkdayCap(AdapterTestCase):
         self.assertTrue(all(b["offset"] < self.CAP for b in bodies),
                         "an offset past the cap only re-reads page 0")
 
+    def test_empty_rows_on_a_capped_board_cost_no_posting(self):
+        """Merging the slices read each row as a posting, so one null row failed the
+        board. Empty rows are dropped there, as they are on a board under the cap."""
+        postings = [(i, {"jobFamilyGroup": ["eng" if i % 2 else "ops"]}) for i in range(2500)]
+        route = self._server(postings)
+
+        def with_empty_rows(url, **kw):
+            payload = route(url, **kw).json()
+            return jresp(payload={**payload,
+                                  "jobPostings": [None, "", [], False, *payload["jobPostings"]]})
+
+        jobs, _ = self._fetch(with_empty_rows)
+        self._assert_all_once(jobs, 2500)
+
     def test_board_under_the_cap_sends_todays_requests(self):
         """1999 postings is one unfaceted query, paged as before: a board under
         the cap must cost nothing extra, even though facets are on offer."""

@@ -244,7 +244,7 @@ def _fetch_capped(pool, endpoint, root):
     can narrow is read as far as the cap allows. A slice's page 0 holds postings
     its sub-slices return again, so each posting is kept once (by
     `externalPath`, or its title and bullets when it has none) before anything
-    spends a detail lookup on it."""
+    spends a detail lookup on it. Empty rows are dropped there, as drop_nulls does."""
     pages, leaves = [], []
     level = [({}, root, _board_size(root.get("facets", [])))]
     while level:
@@ -265,7 +265,7 @@ def _fetch_capped(pool, endpoint, root):
             for offset in range(_PAGE_LIMIT, total, _PAGE_LIMIT)]
     pages.extend(pool.map(lambda job: _fetch_page(endpoint, job[1], job[0]), rest))
     unique = {}
-    for p in (p for postings in pages for p in postings):
+    for p in drop_nulls([p for postings in pages for p in postings]):
         key = p.get("externalPath") or (p.get("title"), tuple(p.get("bulletFields") or ()))
         unique.setdefault(key, p)
     return [list(unique.values())]
