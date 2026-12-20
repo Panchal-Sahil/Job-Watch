@@ -7,7 +7,8 @@ The fragment carries no location at all; only the job's own page names it, as a
 <span> after the req-id <span> under the <h1> title (EY Global: "CAN-Waterloo",
 or several comma-joined offices). That is one request per job, so only jobs whose
 title the advisory `title_ok` says could pass the filters are looked up; the rest
-keep a blank location.
+keep a blank location. So does a posting with no req id, which the lookup needs to
+tell the two spans apart.
 """
 
 import re
@@ -15,14 +16,13 @@ from html import unescape
 from urllib.parse import urlparse
 
 from adapters.common import HEADERS, HTTP, TIMEOUT, fill_blank_locations, polite_sleep
+from adapters.record import drop_nulls, is_blank, make_job
 
-_JOB_RE = re.compile(
-    r'href="/jobs/([^?"]+)\?job_board_id=[^"]*"[^>]*>'
-    r'(.*?)</a>.*?'
-    r'<div>\s*<span>(\d+)</span>\s*</div>.*?'
-    r'search-results__post-time[^>]*>(.*?)</div>',
-    re.S,
-)
+# A posting in the fragment: its title link, then its req id and posting date, which are
+# only looked for up to the next posting's link.
+_LINK_RE = re.compile(r'href="/jobs/([^?"]*)\?job_board_id=[^"]*"[^>]*>(.*?)</a>', re.S)
+_REQ_ID_RE = re.compile(r'<div>\s*<span>(\d+)</span>\s*</div>')
+_POSTED_RE = re.compile(r'search-results__post-time[^>]*>(.*?)</div>', re.S)
 
 # The spans under the job page's <h1>: the req id, then the location.
 _DETAIL_SPANS = re.compile(r'details-top__title.*?</h1>(.*?)</div>', re.S)
@@ -39,6 +39,18 @@ def _parse_board_url(url):
     segs = [s for s in p.path.split("/") if s]
     board_id = segs[-1] if segs else ""
     return origin, board_id
+
+
+def _postings(fragment):
+    """(slug, title, req id, posted) for each posting in a search fragment, the last two
+    "" when it has none."""
+    links = list(_LINK_RE.finditer(fragment))
+    ends = [m.start() for m in links[1:]] + [len(fragment)]
+    for link, end in zip(links, ends):
+        rest = fragment[link.end():end]
+        req_id, posted = _REQ_ID_RE.search(rest), _POSTED_RE.search(rest)
+        yield (link.group(1), unescape(link.group(2)),
+               req_id.group(1) if req_id else "", posted.group(1) if posted else "")
 
 
 def _job_page_location(url, req_id):
@@ -65,7 +77,7 @@ def fetch_yello(board):
     company = board.get("name", board_id)
     search_url = f"{origin}/job_boards/{board_id}/search"
 
-    jobs = []
+    jobs, with_page = [], []
     page = 1
     while True:
         resp = HTTP.get(
@@ -75,25 +87,30 @@ def fetch_yello(board):
             timeout=TIMEOUT,
         )
         resp.raise_for_status()
-        data = resp.json()
+        data = drop_nulls(resp.json())
 
-        for slug, raw_title, req_id, posted in _JOB_RE.findall(data.get("html", "")):
-            title = unescape(raw_title).strip()
-            jobs.append({
-                "id": f"yello:{board_id}:{req_id}",
-                "title": title,
-                "location": "",
-                "posted": posted.strip(),
-                "url": f"{origin}/jobs/{slug}?job_board_id={board_id}",
-                "company": company,
-            })
+        postings = list(_postings(data["html"]))
+        for slug, title, req_id, posted in postings:
+            job = make_job(
+                board, f"yello:{board_id}", req_id,
+                title=title,
+                posted=posted,
+                url=f"{origin}/jobs/{slug}?job_board_id={board_id}" if slug else "",
+                company=company,
+            )
+            jobs.append(job)
+            if slug and req_id:
+                with_page.append(job)
 
-        if not data.get("more_requisitions") or data.get("count_on_page", 0) == 0:
+        count = data.get("count_on_page")
+        if is_blank(count):
+            count = len(postings)
+        if not data.get("more_requisitions") or count == 0:
             break
         page += 1
         polite_sleep(1)
 
-    # The id ends in the req id, which the job page lists before the location.
-    fill_blank_locations(board, jobs, lambda job: _job_page_location(
+    # These ids end in the req id, which the job page lists before the location.
+    fill_blank_locations(board, with_page, lambda job: _job_page_location(
         job["url"], job["id"].rsplit(":", 1)[1]))
     return jobs

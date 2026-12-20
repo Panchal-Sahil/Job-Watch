@@ -5,7 +5,8 @@ There is no public JSON API; jobs come from the listing HTML table.
 
 Row IDs encode the posting timestamp: row_job_YYYYMMDDHHMMSS_<internalid>.
 The short alphanumeric job slug (e.g. hKQA66W5Ad) from the detail URL is
-used as the stable dedup key.
+used as the stable dedup key. The patterns also match a field left empty, so a
+posting with no slug or timestamp is still read.
 """
 
 import re
@@ -13,13 +14,14 @@ from html import unescape
 from urllib.parse import urlparse
 
 from adapters.common import BROWSER_UA, HTTP, TIMEOUT
+from adapters.record import make_job
 
 
 _ROW = re.compile(
-    r'<tr\s+id="row_job_(\d{14})_[^"]*"[^>]*>(.*?)</tr>', re.DOTALL
+    r'<tr\s+id="row_job_(\d{14}|)_[^"]*"[^>]*>(.*?)</tr>', re.DOTALL
 )
 _LINK = re.compile(
-    r'<a\s+class="job_title_link"\s+href="/apply/jobs/details/(\w+)[^"]*">([^<]+)</a>'
+    r'<a\s+class="job_title_link"\s+href="/apply/jobs/details/(\w*)[^"]*">([^<]*)</a>'
 )
 _LOC = re.compile(r'</td>\s*<td[^>]*>\s*(.*?)\s*</td>', re.DOTALL)
 
@@ -41,19 +43,17 @@ def fetch_jazzhr(board):
     jobs = []
     for m in _ROW.finditer(r.text):
         ts, body = m.group(1), m.group(2)
-        posted = f"{ts[:4]}-{ts[4:6]}-{ts[6:8]}"
         lm = _LINK.search(body)
         loc_m = _LOC.search(body)
         if not lm:
             continue
-        slug, title = lm.group(1), unescape(lm.group(2).strip())
-        location = loc_m.group(1).strip() if loc_m else ""
-        jobs.append({
-            "id": f"jazzhr:{tenant}:{slug}",
-            "title": title,
-            "location": location,
-            "posted": posted,
-            "url": f"https://{host}/apply/jobs/details/{slug}",
-            "company": company,
-        })
+        slug = lm.group(1)
+        jobs.append(make_job(
+            board, f"jazzhr:{tenant}", slug,
+            title=unescape(lm.group(2)),
+            location=unescape(loc_m.group(1)) if loc_m else "",
+            posted=f"{ts[:4]}-{ts[4:6]}-{ts[6:8]}" if ts else "",
+            url=f"https://{host}/apply/jobs/details/{slug}" if slug else "",
+            company=company,
+        ))
     return jobs

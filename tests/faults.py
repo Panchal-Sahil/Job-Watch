@@ -7,6 +7,8 @@ one at a time and reports what that cost the board; tests/test_faults.py runs it
 
 import contextlib
 import copy
+import html
+import json
 import sys
 from dataclasses import dataclass
 from unittest import mock
@@ -292,23 +294,177 @@ def _workable():
         rows=("jobs",), serve=_serving("GET", "api/v1/widget/accounts/acme"))
 
 
+def _jazzhr():
+    def serve(rows):
+        return [("GET", "acme.applytojob.com/apply/jobs", fakehttp.jresp(text="".join(
+            f'<tr id="row_job_{r["stamp"]}_AB{n}" class="resumator_even_row"><td>'
+            f'<a class="job_title_link" href="/apply/jobs/details/{r["slug"]}?&">{r["title"]}</a>'
+            '<br /><span class="resumator_department">Engineering</span></td>'
+            f'<td>\n\t{r["location"]}\t</td></tr>' for n, r in enumerate(rows))))]
+
+    return Sample(
+        board={"name": "Acme", "type": "jazzhr", "url": "https://acme.applytojob.com/apply"},
+        payload=[{"slug": "hKQA66W5Ad", "title": "Dev Intern", "location": "Toronto, ON, Canada",
+                  "stamp": "20260710175648"},
+                 {"slug": "XcUOPF2PGf", "title": "QA Intern", "location": "Ottawa, ON, Canada",
+                  "stamp": "20260601120000"}],
+        rows=(), serve=serve, empty="")
+
+
+def _jobvite():
+    def serve(rows):
+        return [("GET", "jobs.jobvite.com/acme", fakehttp.jresp(text="".join(
+            f'<tr><td class="jv-job-list-name"><a href="/acme/job/{r["id"]}">{r["title"]}</a></td>'
+            f'<td class="jv-job-list-location">\n  {r["city"]},\n  {r["state"]}\n</td></tr>'
+            for r in rows)))]
+
+    return Sample(
+        board={"name": "Acme", "type": "jobvite", "url": "https://jobs.jobvite.com/acme"},
+        payload=[{"id": "oLwqAfw1", "title": "Dev Intern", "city": "Toronto", "state": "ON"},
+                 {"id": "oUvqAfw9", "title": "QA Intern", "city": "Ottawa", "state": "ON"}],
+        rows=(), serve=serve, empty="")
+
+
+def _teamtailor():
+    def item(r):
+        return (f'<item><title>{r["title"]}</title><pubDate>{r["posted"]}</pubDate>'
+                f'<link>{r["link"]}</link><guid>{r["guid"]}</guid><tt:locations><tt:location>'
+                f'<tt:name>{r["office"]}</tt:name><tt:city>{r["city"]}</tt:city>'
+                f'<tt:country>{r["country"]}</tt:country></tt:location></tt:locations></item>')
+
+    def serve(payload):
+        return [("GET", "careers.acme.com/jobs.rss", fakehttp.jresp(text=(
+            '<rss version="2.0" xmlns:tt="https://teamtailor.com/locations"><channel>'
+            f'<title>{payload["title"]}</title>{"".join(map(item, payload["items"]))}'
+            '</channel></rss>')))]
+
+    def posting(n, title, city):
+        return {"guid": f"7db923f7-{n}", "title": title, "office": "Head Office", "city": city,
+                "country": "Canada", "posted": "Mon, 14 Dec 2026 10:21:11 +0100",
+                "link": f"https://careers.acme.com/jobs/887972{n}-role"}
+
+    return Sample(
+        board={"type": "teamtailor", "url": "https://careers.acme.com/jobs"},
+        payload={"title": "Acme", "items": [posting(1, "Dev Intern", "Toronto"),
+                                            posting(2, "QA Intern", "Ottawa")]},
+        rows=("items",), serve=serve, empty="")
+
+
+def _zohorecruit():
+    def serve(payload):
+        return [("GET", "acme.zohorecruit.com/jobs/Careers", fakehttp.jresp(text="".join(
+            f'<input type="hidden" value="{html.escape(json.dumps(payload[name]))}" id="{name}">'
+            for name in ("jobs", "meta"))))]
+
+    def posting(n, title, city):
+        return {"id": f"61265700{n}", "Posting_Title": title, "Job_Opening_Name": title,
+                "City": city, "State": "Ontario", "Country": "Canada",
+                "Date_Opened": "2026-12-01"}
+
+    return Sample(
+        board={"type": "zohorecruit", "url": "https://acme.zohorecruit.com/jobs/Careers"},
+        payload={"jobs": [posting(1, "Dev Intern", "Toronto"), posting(2, "QA Intern", "Ottawa")],
+                 "meta": {"org_info": {"company_name": "Acme Corp"}}},
+        rows=("jobs",), serve=serve)
+
+
+def _avature():
+    def serve(rows):
+        return [("GET", "jobs.acme.com", fakehttp.jresp(text="".join(
+            '<article class="article article--result"><h3 class="article__header__text__title">'
+            f'<a class="link" href="{r["link"]}">\n {r["title"]}\n</a></h3>'
+            f'<span class="list-item-location"><span class="list-item-jobCity">{r["city"]}</span>'
+            f'<span class="list-item-jobState">{r["state"]}</span>'
+            f'<span class="list-item-jobCountry">{r["country"]}</span></span>'
+            f'<span class="list-item-jobId">Job ID: {r["id"]}</span>'
+            f'<a href="{r["link"]}">Apply</a></article>' for r in rows)))]
+
+    def posting(n, title, city):
+        return {"id": f"5329{n}", "title": title, "city": city, "state": "Ontario",
+                "country": "Canada",
+                "link": f"https://jobs.acme.com/en_US/careers/JobDetail/Role/5329{n}"}
+
+    return Sample(
+        board={"name": "Acme", "type": "avature",
+               "url": "https://jobs.acme.com/en_US/careers/SearchJobs/"},
+        payload=[posting(1, "Dev Intern", "Toronto"), posting(2, "QA Intern", "Ottawa")],
+        rows=(), serve=serve, empty="")
+
+
+def _radancy():
+    # Each job is linked twice, as on Alexion's board.
+    def serve(payload):
+        return [("GET", "careers.acme.com/search-jobs", fakehttp.jresp(text=(
+            f'<section id="search-results" data-total-pages="{payload["pages"]}">' + "".join(
+                f'<a href="{r["link"]}" data-job-id="{r["id"]}"><h2 class="job-title">'
+                f'{r["title"]}</h2><span class="job-location">{r["location"]}</span></a>'
+                f'<a href="{r["link"]}" data-job-id="{r["id"]}"><span>View Role</span></a>'
+                for r in payload["jobs"]) + "</section>")))]
+
+    def posting(n, title, place):
+        return {"id": f"10477{n}", "title": title, "location": place,
+                "link": f"/job/role/43991/10477{n}"}
+
+    return Sample(
+        board={"name": "Acme", "type": "radancy", "url": "https://careers.acme.com/search-jobs"},
+        payload={"pages": "1", "jobs": [posting(1, "Dev Intern", "Toronto, Ontario"),
+                                        posting(2, "QA Intern", "Ottawa, Ontario")]},
+        rows=("jobs",), serve=serve, empty="")
+
+
+def yello_rules(payload):
+    """Serve `payload["jobs"]` as the search fragment and each one's own page, which is
+    where its location is."""
+    def job_page(r):
+        return fakehttp.jresp(text=(
+            '<div class="details-top__title pull-left"><h1 lang="en">Role</h1>'
+            f'<span>{r["req_id"]}</span><span>{r["location"]}</span></div>'))
+
+    fragment = "".join(
+        '<li class="search-results__item"><div class="search-results__jobinfo pull-left">'
+        f'<a class="search-results__req_title" href="/jobs/{r["slug"]}?job_board_id=B1">'
+        f'{r["title"]}</a><div><span>{r["req_id"]}</span></div></div>'
+        f'<div class="search-results__post-time pull-right">{r["posted"]}</div></li>'
+        for r in payload["jobs"])
+    search = {**{k: v for k, v in payload.items() if k != "jobs"}, "html": fragment}
+    return [("GET", "/job_boards/B1/search", fakehttp.jresp(payload=search)),
+            *(("GET", f"/jobs/{r['slug']}?", job_page(r)) for r in payload["jobs"])]
+
+
+def _yello():
+    return Sample(
+        board={"name": "Acme", "type": "yello", "url": "https://acme.yello.co/job_boards/B1"},
+        payload={"count_on_page": 2, "more_requisitions": False, "jobs": [
+            {"slug": "o8Guf6", "title": "Dev Intern", "req_id": "1771604", "posted": "NEW",
+             "location": "CAN-Toronto"},
+            {"slug": "E42oZS", "title": "QA Intern", "req_id": "1771580", "posted": "2d",
+             "location": "CAN-Ottawa"}]},
+        rows=("jobs",), serve=yello_rules, empty="")
+
+
 SAMPLES = {
     "adp": _adp(),
     "ashby": _ashby(),
+    "avature": _avature(),
     "bamboohr": _bamboohr(),
     "gem": _gem(),
     "greenhouse": _greenhouse(),
+    "jazzhr": _jazzhr(),
+    "jobvite": _jobvite(),
     "lever": _lever(),
     "pinpoint": _pinpoint(),
+    "radancy": _radancy(),
     "recruitee": _recruitee(),
     "rippling": _rippling(),
+    "teamtailor": _teamtailor(),
     "workable": _workable(),
+    "yello": _yello(),
+    "zohorecruit": _zohorecruit(),
 }
 
 # Types not on adapters/record.py yet. Moving one means deleting its line here and
 # giving it a sample above; a new adapter starts with a sample and never goes here.
 NOT_MOVED = {
-    "jazzhr", "jobvite", "avature", "radancy", "teamtailor", "yello", "zohorecruit",  # #102
     "dayforce", "oracle", "ripplematch", "smartrecruiters", "ukg",            # #103
     "eightfold", "icims", "phenom",                                           # #104
     "successfactors", "taleo",                                                # #105

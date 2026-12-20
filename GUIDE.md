@@ -384,7 +384,9 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
    site's JSON through `drop_nulls` before reading it: it removes nulls, and list entries
    that are `""`, `[]` or `false`, so don't read a list by position. Then read fields
    with `x.get(key) or {}` rather than `x.get(key, {})`, because some sites send `""`,
-   `[]` or `false` for an empty object. Join the parts of a location with `join_places`.
+   `[]` or `false` for an empty object. For HTML, make sure each pattern still matches an
+   empty field and can't run on into the next posting. Join the parts of a location with
+   `join_places`.
    Together these keep one odd posting from costing you the whole board.
 
    `adapters/adp.py` is the example to copy. Shared helpers (`HTTP`, `HEADERS`,

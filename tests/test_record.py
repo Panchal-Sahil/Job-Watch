@@ -5,6 +5,8 @@ site's response scripted by the fake HTTP layer, and checks the jobs that come o
 """
 
 import copy
+import html
+import json
 import os
 import sys
 import unittest
@@ -15,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import jobwatch
 from adapters.common import fill_blank_locations
 from adapters.record import drop_nulls, join_places, make_job
-from tests.faults import SAMPLES, adp_rules, fetch_offline, greenhouse_rules
+from tests.faults import SAMPLES, adp_rules, fetch_offline, greenhouse_rules, yello_rules
 from tests.fakehttp import jresp
 
 
@@ -119,8 +121,13 @@ class TestPostingsWithoutAnId(unittest.TestCase):
 
     ID_FIELDS = {"ashby": ["id"], "bamboohr": ["id"], "gem": ["id", "extId"],
                  "greenhouse": ["id"], "lever": ["id"], "pinpoint": ["id"],
-                 "recruitee": ["id"], "rippling": ["uuid"], "workable": ["shortcode"]}
-    LINK_IS_BUILT_FROM_THE_ID = {"bamboohr", "gem"}
+                 "recruitee": ["id"], "rippling": ["uuid"], "workable": ["shortcode"],
+                 "avature": ["id", "link"], "jazzhr": ["slug"], "jobvite": ["id"],
+                 "radancy": ["id"], "teamtailor": ["guid", "link"], "yello": ["req_id"],
+                 "zohorecruit": ["id"]}
+    # Avature and Teamtailor are here because the link is also where they look for an id.
+    NO_LINK_WITHOUT_THE_ID = {"avature", "bamboohr", "gem", "jazzhr", "jobvite", "teamtailor",
+                              "zohorecruit"}
 
     def test_each_is_shown_with_a_link_that_works(self):
         for kind, fields in self.ID_FIELDS.items():
@@ -130,14 +137,17 @@ class TestPostingsWithoutAnId(unittest.TestCase):
                 rows = sample.rows_in(payload)
                 for row in rows:
                     for field in fields:
-                        del row[field]
+                        if sample.empty is None:
+                            del row[field]
+                        else:  # rendered into a page, so it's there but empty
+                            row[field] = sample.empty
                 result = fetch_offline(sample.board, sample.serve(payload))
                 self.assertIsNone(result.error)
 
                 shown = jobwatch.choose_jobs([(sample.board, result)], set(), {}).new_jobs
                 self.assertLessEqual({"Dev Intern", "QA Intern"}, {j["title"] for j in shown})
                 self.assertEqual(len(shown), len(rows))
-                if kind in self.LINK_IS_BUILT_FROM_THE_ID:
+                if kind in self.NO_LINK_WITHOUT_THE_ID:
                     self.assertEqual({j["url"] for j in shown}, {sample.board["url"]})
                 else:  # the site gives the link itself
                     self.assertEqual(len({j["url"] for j in shown}), len(rows))
@@ -146,7 +156,7 @@ class TestPostingsWithoutAnId(unittest.TestCase):
 class TestMissingJobList(unittest.TestCase):
     def test_fails_the_board(self):
         """A response with no job list is a real failure, not a board with no jobs."""
-        for kind in ("ashby", "bamboohr", "gem", "greenhouse", "workable"):
+        for kind in ("ashby", "bamboohr", "gem", "greenhouse", "workable", "zohorecruit"):
             sample = SAMPLES[kind]
             payload = copy.deepcopy(sample.payload)
             parent = payload
@@ -155,6 +165,12 @@ class TestMissingJobList(unittest.TestCase):
             parent[sample.rows[-1]] = None
             with self.subTest(type=kind):
                 self.assertTrue(fetch_offline(sample.board, sample.serve(payload)).error)
+
+    def test_fails_a_yello_board(self):
+        for payload in ({"html": None, "count_on_page": 0}, {}):
+            with self.subTest(payload=payload):
+                self.assertTrue(fetch_offline(SAMPLES["yello"].board, [
+                    ("GET", "/search", jresp(payload=payload))]).error)
 
 
 class TestAshbyRecords(unittest.TestCase):
@@ -203,6 +219,169 @@ class TestLinksBuiltFromAMissingField(unittest.TestCase):
         self.assertEqual(self._url("pinpoint", id=1, title="Dev"), "https://acme.pinpointhq.com/")
         self.assertEqual(self._url("pinpoint", title="Dev", path="/en/p1"),
                          "https://acme.pinpointhq.com/en/p1")
+
+
+class TestLocationsDecodedOnce(unittest.TestCase):
+    """JazzHR's and each of Avature's location sources comes out with its HTML entities
+    decoded exactly once: text that shows an entity keeps it."""
+
+    ONCE = {"Montr&eacute;al": "Montréal", "Montr&amp;eacute;al": "Montr&eacute;al"}
+
+    def _check(self, board, page, expected="{}"):
+        """`page` is the site's markup, and `expected` the location it should give, both
+        with {} where the place name goes."""
+        for markup, text in self.ONCE.items():
+            with self.subTest(markup=markup):
+                rules = [("GET", "acme", jresp(text=page.replace("{}", markup)))]
+                [job] = fetch_offline(board, rules).jobs
+                self.assertEqual(job["location"], expected.replace("{}", text))
+
+    def _check_article(self, location, expected="{}", subtitle=""):
+        self._check(SAMPLES["avature"].board, (
+            '<article class="article article--result"><div class="article__header__text">'
+            '<h3 class="article__header__text__title"><a href="https://jobs.acme.com/J/53291">'
+            f'Dev</a></h3><div class="article__header__text__subtitle">{subtitle}</div></div>'
+            f'{location}</article>'), expected)
+
+    def test_jazzhr(self):
+        self._check(SAMPLES["jazzhr"].board, (
+            '<tr id="row_job_20260710175648_AB"><td><a class="job_title_link" '
+            'href="/apply/jobs/details/hKQA?&">Dev</a></td><td>{}, QC, Canada</td></tr>'),
+            "{}, QC, Canada")
+
+    def test_avature_city_state_and_country(self):
+        self._check_article('<span class="list-item-jobCity">{}</span>'
+                            '<span class="list-item-jobState">{}</span>'
+                            '<span class="list-item-jobCountry">{}</span>', "{}, {}, {}")
+
+    def test_avature_location_text(self):
+        self._check_article('<span class="list-item-location">{}, Canada</span>', "{}, Canada")
+
+    def test_avature_labelled_subtitle(self):
+        self._check_article("", "{}, Canada", subtitle=(
+            "<p><span>City:</span> {}</p><p><span>Country:</span> Canada</p>"))
+
+    def test_avature_unlabelled_subtitle(self):
+        self._check_article("", "Canada, {}", subtitle="<span>Canada · {}</span>")
+
+    def test_avature_table_cell(self):
+        self._check(SAMPLES["avature"].board, (
+            '<tr><th><a class="link" data-map="job-detail-link" '
+            'href="https://jobs.acme.com/JobDetail/Dev/11111">Dev</a></th>'
+            '<td>\n  {}, Quebec\n</td></tr>'), "{}, Quebec")
+
+    def test_avature_place_that_decodes_to_nothing_leaves_no_separator(self):
+        self._check_article('<span class="list-item-jobCity">{}</span>'
+                            '<span class="list-item-jobState">&nbsp;</span>'
+                            '<span class="list-item-jobCountry">Canada</span>', "{}, Canada")
+
+
+class TestAvatureRecords(unittest.TestCase):
+    BOARD = SAMPLES["avature"].board
+
+    def test_link_that_names_no_id_gives_no_id(self):
+        """The link's last part is the id, unless the site left the id out. What is last
+        then is a page or a title, which other postings share."""
+        for tail in ("JobDetail", "JobDetail/Intern/", ""):
+            link = f"https://jobs.acme.com/en_US/careers/{tail}"
+            article = ('<article class="article article--result">'
+                       f'<h3 class="article__header__text__title"><a href="{link}">Intern</a></h3>'
+                       '<span class="list-item-location">%s</span></article>')
+            row = (f'<tr><th><a data-map="job-detail-link" href="{link}">Intern</a></th>'
+                   '<td>%s</td></tr>')
+            for markup in (article, row):
+                with self.subTest(tail=tail, markup=markup[:4]):
+                    page = markup % "Toronto" + markup % "Ottawa"
+                    jobs = fetch_offline(self.BOARD, [("GET", "acme", jresp(text=page))]).jobs
+                    self.assertEqual([j["id"] for j in jobs],
+                                     ["avature:jobs.acme.com:Intern|Toronto",
+                                      "avature:jobs.acme.com:Intern|Ottawa"])
+                    self.assertEqual({j["url"] for j in jobs}, {link})
+
+    def test_empty_link_is_not_read_from_the_next_one(self):
+        """An article has other links in it (Apply), which aren't the posting's title."""
+        page = ('<article class="article article--result"><h3 class="article__header__text__title">'
+                '<a href="">Intern</a></h3><a href="https://jobs.acme.com/Login">Apply</a></article>')
+        [job] = fetch_offline(self.BOARD, [("GET", "acme", jresp(text=page))]).jobs
+        self.assertEqual((job["title"], job["url"]), ("Intern", self.BOARD["url"]))
+
+
+class TestJobviteRecords(unittest.TestCase):
+    def test_posting_without_a_location_cell_costs_no_other_posting(self):
+        name = '<tr><td class="jv-job-list-name"><a href="/acme/job/{0}">{0} Intern</a></td>'
+        page = (name.format("Dev") + "</tr>" + name.format("QA")
+                + '<td class="jv-job-list-location">Ottawa</td></tr>')
+        jobs = fetch_offline(SAMPLES["jobvite"].board, [("GET", "acme", jresp(text=page))]).jobs
+        self.assertEqual([(j["id"], j["title"], j["location"]) for j in jobs],
+                         [("jobvite:acme:Dev", "Dev Intern", ""),
+                          ("jobvite:acme:QA", "QA Intern", "Ottawa")])
+
+
+class TestRadancyRecords(unittest.TestCase):
+    def test_second_link_to_a_posting_without_an_id_is_not_another_posting(self):
+        """Alexion links each job twice: by its title, then by "View Role"."""
+        sample = SAMPLES["radancy"]
+        payload = copy.deepcopy(sample.payload)
+        for row in payload["jobs"]:
+            row["id"] = ""
+        jobs = fetch_offline(sample.board, sample.serve(payload)).jobs
+        self.assertEqual([(j["id"], j["url"]) for j in jobs], [
+            ("radancy:careers.acme.com:Dev Intern|Toronto, Ontario",
+             "https://careers.acme.com/job/role/43991/104771"),
+            ("radancy:careers.acme.com:QA Intern|Ottawa, Ontario",
+             "https://careers.acme.com/job/role/43991/104772")])
+
+
+class TestYelloRecords(unittest.TestCase):
+    BOARD = SAMPLES["yello"].board
+
+    def _rows(self, **first):
+        rows = copy.deepcopy(SAMPLES["yello"].payload["jobs"])
+        rows[0].update(first)
+        return rows
+
+    def test_no_location_lookup_for_a_posting_without_a_requisition_id(self):
+        """The lookup tells the job page's id from its location by the requisition id,
+        which a fallback id is not."""
+        asked = []
+
+        def job_page(url, **kw):
+            asked.append(url)
+            return jresp(text='<div class="details-top__title"><h1>Role</h1>'
+                              '<span>1771580</span><span>CAN-Ottawa</span></div>')
+
+        rows = self._rows(req_id="", title="Co-op: Data")
+        search = yello_rules({"jobs": rows, "more_requisitions": False})[0]
+        jobs = fetch_offline(self.BOARD, [search, ("GET", "/jobs/", job_page)]).jobs
+        self.assertEqual([(j["id"], j["location"]) for j in jobs],
+                         [("yello:B1:Co-op: Data|", ""), ("yello:B1:1771580", "CAN-Ottawa")])
+        self.assertEqual(asked, ["https://acme.yello.co/jobs/E42oZS?job_board_id=B1"])
+
+    def test_posting_without_a_job_page_links_to_the_board(self):
+        rows = self._rows(slug="")
+        search = yello_rules({"jobs": rows, "more_requisitions": False})[0]
+        second = ("GET", "/jobs/E42oZS", jresp(status=500))
+        jobs = fetch_offline(self.BOARD, [search, second]).jobs  # anything else isn't served
+        self.assertEqual(jobs[0]["id"], "yello:B1:1771604")
+        self.assertEqual(jobs[0]["url"], self.BOARD["url"])
+
+    def test_missing_page_count_does_not_end_the_board_early(self):
+        pages = {n: yello_rules({"jobs": [row], "count_on_page": None,
+                                 "more_requisitions": n == 1})[0][2]
+                 for n, row in enumerate(self._rows(), 1)}
+        search = ("GET", "/search", lambda url, params, **kw: pages[params["page_number"]])
+        jobs = fetch_offline(self.BOARD, [search, ("GET", "/jobs/", jresp(status=500))]).jobs
+        self.assertEqual([j["id"] for j in jobs], ["yello:B1:1771604", "yello:B1:1771580"])
+
+
+class TestZohoRecruitRecords(unittest.TestCase):
+    def test_empty_meta_field_costs_only_the_company_name(self):
+        jobs = html.escape(json.dumps(SAMPLES["zohorecruit"].payload["jobs"]))
+        page = f'<input value="{jobs}" id="jobs"><input value="" id="meta">'
+        result = fetch_offline(SAMPLES["zohorecruit"].board,
+                               [("GET", "acme", jresp(text=page))])
+        self.assertIsNone(result.error)
+        self.assertEqual([j["company"] for j in result.jobs], ["acme", "acme"])
 
 
 class TestADPRecords(unittest.TestCase):

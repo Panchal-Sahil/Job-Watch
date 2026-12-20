@@ -10,15 +10,22 @@ from html import unescape
 from urllib.parse import urlparse
 
 from adapters.common import BROWSER_UA, HTTP, TIMEOUT, name_from_slug
+from adapters.record import is_blank, make_job
 
 
+# The title stops at its own </a> and the location cell is optional, so a posting
+# without one can't run on into the next posting.
 _ROW = re.compile(
     r'<td\s+class="jv-job-list-name">\s*'
-    r'<a\s+href="(/[^"]+/job/([^"]+))">\s*(.*?)\s*</a>\s*'
-    r'</td>\s*'
-    r'<td\s+class="jv-job-list-location">\s*(.*?)\s*</td>',
+    r'<a\s+href="(/[^"]+/job/([^"]*))">((?:(?!</a>).)*)</a>\s*'
+    r'</td>'
+    r'(?:\s*<td\s+class="jv-job-list-location">(.*?)</td>)?',
     re.DOTALL,
 )
+
+
+def _text(fragment):
+    return unescape(re.sub(r"\s+", " ", fragment or ""))
 
 
 def fetch_jobvite(board):
@@ -37,16 +44,13 @@ def fetch_jobvite(board):
     jobs = []
     for m in _ROW.finditer(r.text):
         href, job_id, title_raw, loc_raw = m.groups()
-        title = unescape(re.sub(r"\s+", " ", title_raw)).strip()
-        location = unescape(re.sub(r"\s+", " ", loc_raw)).strip()
-        jobs.append({
-            "id": f"jobvite:{slug}:{job_id}",
-            "title": title,
-            "location": location,
-            "posted": "",
-            "url": f"https://{host}{href}",
-            "company": company,
-        })
+        jobs.append(make_job(
+            board, f"jobvite:{slug}", job_id,
+            title=_text(title_raw),
+            location=_text(loc_raw),
+            url=f"https://{host}{href}" if not is_blank(job_id) else "",
+            company=company,
+        ))
     return jobs
 
 
