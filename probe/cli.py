@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from adapters import ADAPTERS
+from jobwatch import gap_text
 from probe.config_io import CONFIG_PATH, _append_to_config, _format_entry, _verify
 from probe.detect import probe
 from probe.input_parse import _collect_entries
@@ -48,17 +49,24 @@ def _handle_one(url, name, do_add):
         print(f"\n  Not added: '{res.type}' has no adapter yet.")
         return f"{res.type} (no adapter, skipped)"
 
-    # 0 jobs is valid (nothing open right now); only errors block the add.
+    # 0 jobs is valid (nothing open right now), and so is a short board; only
+    # errors block the add.
     print("\n  Verifying (fetching the board the same way jobwatch will)...")
-    n, error = _verify(res.config)
-    if error:
-        print(f"  Not added: board returned an error — {error}.")
-        return f"{res.type} (NOT added: error — {error})"
+    result = _verify(res.config)
+    if result.error:
+        print(f"  Not added: board returned an error — {result.error}.")
+        return f"{res.type} (NOT added: error — {result.error})"
 
+    n = len(result.jobs)
     if n == 0:
         note = "fetched 0 jobs — board is reachable but has no postings right now"
     else:
         note = f"fetched {n} job{'s' if n != 1 else ''}"
+    # A short board is still worth adding: a partial read beats none.
+    if result.shortfall:
+        gap = gap_text(result.shortfall)
+        print(f"  ! The board came back short: {gap}. Adding it anyway.")
+        note += f", came back short: {gap}"
     group, count = _append_to_config(res.config)
     print(f"  ✓ Added to {CONFIG_PATH.name} in the '{group}' group "
           f"({count} of this type) — {note}")

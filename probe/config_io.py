@@ -61,7 +61,6 @@ def _append_to_config(entry):
 
 
 def _verify(entry):
-    """Run the real jobwatch fetch path, with this config's knobs. Returns (job_count, error)."""
+    """Run the real jobwatch fetch path, with this config's knobs. Returns its BoardResult."""
     from jobwatch import make_fetcher
-    result = make_fetcher(json.loads(CONFIG_PATH.read_text()))(entry)
-    return len(result.jobs), result.error
+    return make_fetcher(json.loads(CONFIG_PATH.read_text()))(entry)

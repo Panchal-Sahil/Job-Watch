@@ -8,11 +8,15 @@ never stricter than the real filter — `test_prefilter_never_stricter_than_matc
 below is the property that pins it.
 """
 
+import contextlib
+import io
 import json
 import os
 import sys
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -390,6 +394,67 @@ class TestMakeFetcher(unittest.TestCase):
             result = fetch({"name": "Acme", "type": "fake"})
         self.assertEqual(result, jobwatch.BoardResult("Acme", [], "kaboom"))
 
+    def test_boards_fetched_at_the_same_time_get_only_their_own_report(self):
+        both_in_flight = threading.Barrier(2, timeout=5)
+
+        def fake(board):
+            n = board["n"]
+            both_in_flight.wait()  # each has its board dict before either reports
+            common.report_read(board, read=n, total=n * 10)
+            both_in_flight.wait()
+            return [posting(f"f:{n}")]
+
+        with mock.patch.dict(jobwatch.ADAPTERS, {"fake": fake}):
+            fetch = jobwatch.make_fetcher(CONFIG)
+            boards = [{"name": f"B{n}", "type": "fake", "url": f"https://{n}", "n": n}
+                      for n in (1, 2)]
+            got = {b["n"]: r for b, r in jobwatch.fetch_boards(boards, fetch, workers=2)}
+        self.assertEqual(got[1].shortfall, jobwatch.Shortfall(read=1, total=10))
+        self.assertEqual(got[2].shortfall, jobwatch.Shortfall(read=2, total=20))
+
+    def test_report_is_not_shared_through_the_defaults(self):
+        got = self._capture({"name": "Acme", "url": "https://x"})
+        again = self._capture({"name": "Acme", "url": "https://x"})
+        self.assertIsNot(got["report_read"], again["report_read"])
+
+    def test_adapter_called_without_a_report_callable_still_works(self):
+        common.report_read({"name": "Acme"}, read=1, total=2)  # no-op, no error
+
+    def test_reports_from_several_searches_add_up(self):
+        """A keyword-search adapter reports each search. The board is short when one
+        search is, even if another read more than its total."""
+        def fake(board):
+            common.report_read(board, read=12, total=10)  # postings added mid-read
+            common.report_read(board, read=3, total=5)
+            return [posting("f:1")]
+
+        with mock.patch.dict(jobwatch.ADAPTERS, {"fake": fake}):
+            result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=15, total=15))
+
+    def test_full_reads_from_every_search_report_nothing(self):
+        def fake(board):
+            common.report_read(board, read=10, total=10)
+            common.report_read(board, read=5, total=None)
+            return [posting("f:1")]
+
+        with mock.patch.dict(jobwatch.ADAPTERS, {"fake": fake}):
+            result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
+        self.assertIsNone(result.shortfall)
+
+    def test_a_read_with_no_readable_posting_fails_but_a_filtered_one_does_not(self):
+        """Declared postings that all arrived unreadable fail the board. An adapter that
+        read them and then filtered every one out (another company's) still succeeds."""
+        for unreadable, error in ((3, "declares 3 postings but returned none"), (0, None)):
+            def fake(board):
+                common.report_read(board, read=3, total=3, unreadable=unreadable)
+                return []
+
+            with self.subTest(unreadable=unreadable), \
+                    mock.patch.dict(jobwatch.ADAPTERS, {"fake": fake}):
+                result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
+                self.assertEqual((result.error, result.shortfall), (error, None))
+
     def test_success_is_a_named_result(self):
         with mock.patch.dict(jobwatch.ADAPTERS, {"fake": lambda b: [posting("a:1")]}):
             result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
@@ -438,6 +503,16 @@ class TestChooseJobs(unittest.TestCase):
                            jobwatch.BoardResult("Acme", [], "timeout"))
         self.assertEqual(res.failed, [("Acme", "timeout"), ("Zed", "HTTP 500")])
         self.assertEqual([j["id"] for j in res.new_jobs], ["g:1"])
+
+    def test_short_board_keeps_its_matches_and_is_listed_apart_from_failures(self):
+        gap = jobwatch.Shortfall(read=1, total=2)
+        res = self._choose(jobwatch.BoardResult("Zed", [posting("z:1")], shortfall=gap),
+                           jobwatch.BoardResult("Full", [posting("f:1")]),
+                           jobwatch.BoardResult("Bust", [], "HTTP 500"))
+        self.assertEqual({j["id"] for j in res.new_jobs}, {"f:1", "z:1"})
+        self.assertEqual(res.seen, {"f:1", "z:1"})
+        self.assertEqual(res.short, [("Zed", gap)])
+        self.assertEqual(res.failed, [("Bust", "HTTP 500")])
 
 
 class TestFetchBoards(unittest.TestCase):
@@ -600,6 +675,100 @@ class TestReportLines(unittest.TestCase):
     def test_no_jobs(self):
         res = jobwatch.RunResult(new_jobs=[], failed=[], seen=set())
         self.assertEqual(jobwatch.report_lines(res), ["No new matching jobs."])
+
+
+class TestMain(unittest.TestCase):
+    """A whole run through main(): what reaches stdout and the saved log. The config,
+    seen.json and output folder are temp files; the boards use a fake adapter."""
+
+    REPORTS = {  # board name: what its adapter reports, if anything
+        "Est": dict(read=18947, total=39393, estimate=True),
+        "Unknown": dict(read=2000, total=None, limit=True),
+        "Odd": dict(read=21, total=23, unreadable=2),
+    }
+
+    def setUp(self):
+        for module, attr in ((common, "DELAY_SCALE"), (jobwatch.workday_mod, "POD_LIMIT")):
+            patcher = mock.patch.object(module, attr, getattr(module, attr))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        def fake(board):
+            if board["name"] == "Bust":
+                raise RuntimeError("HTTP 503")
+            if board["name"] in self.REPORTS:
+                common.report_read(board, **self.REPORTS[board["name"]])
+            return [posting(f"{board['name']}:1", company=board["name"])]
+
+        patcher = mock.patch.dict(jobwatch.ADAPTERS, {"fake": fake})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.seen = self.dir / "seen.json"
+        self.seen.write_text("[]")
+        self.out_dir = self.dir / "output" / "jobwatch"
+
+    def _main(self, names):
+        config = self.dir / "config.json"
+        config.write_text(json.dumps({
+            "max_workers": 2, "request_delay_scale": 0, "workday_pod_limit": 1,
+            "boards": [{"name": n, "type": "fake", "url": f"https://{n}"} for n in names]}))
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), \
+                mock.patch.object(sys, "argv", ["jobwatch.py"]), \
+                mock.patch.object(jobwatch, "HERE", self.dir), \
+                mock.patch.object(jobwatch, "CONFIG_PATH", config), \
+                mock.patch.object(jobwatch, "SEEN_PATH", self.seen), \
+                mock.patch.object(jobwatch, "OUTPUT_DIR", self.out_dir):
+            jobwatch.main()
+        [log] = self.out_dir.iterdir()
+        return stdout.getvalue(), log.read_text()
+
+    SHORT = ["3 board(s) came back short:",
+             "  ~ Est: read 18,947 of about 39,393",
+             "  ~ Odd: read 21 of 23, 2 of them unreadable",
+             "  ~ Unknown: read 2,000 of an unknown total, stopped at the page limit"]
+
+    def test_short_boards_are_listed_on_stdout_and_in_the_log(self):
+        stdout, log = self._main(["Full", "Est", "Unknown", "Odd", "Bust"])
+        self.assertIn("\n".join(["", *(f"  {line}" for line in self.SHORT), ""]), stdout)
+        self.assertIn("\n".join(["", *self.SHORT, ""]), log)
+        self.assertNotIn("~ Full", stdout + log)
+        self.assertNotIn("~ Bust", stdout + log)  # failed, so not short
+        self.assertIn("1 board(s) failed: Bust", stdout)
+        self.assertIn("  ! Bust: HTTP 503", log)
+
+    def test_matches_on_a_short_board_are_shown_and_marked_seen(self):
+        stdout, _ = self._main(["Full", "Est"])
+        self.assertIn("2 new matching job(s):", stdout)
+        self.assertEqual(json.loads(self.seen.read_text()), ["Est:1", "Full:1"])
+
+    def test_full_reads_print_what_they_did_before(self):
+        stdout, log = self._main(["Full", "Bust"])
+        self.assertEqual(stdout.splitlines()[-10:-1], [
+            "",
+            "  1 board(s) failed: Bust",
+            "",
+            "  1 new matching job(s):",
+            "",
+            "  • Software Intern",
+            "      Full — Toronto, ON  (2026-11-01)",
+            "      https://x/Full:1",
+            ""])
+        self.assertEqual(log.splitlines()[1:], [
+            "",
+            "1 board(s) failed:",
+            "  ! Bust: HTTP 503",
+            "",
+            "1 new matching job(s):",
+            "",
+            "• Software Intern",
+            "    Full — Toronto, ON  (2026-11-01)",
+            "    https://x/Full:1",
+            ""])
 
 
 if __name__ == "__main__":
