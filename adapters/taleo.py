@@ -22,7 +22,12 @@ the format its date picker declares. A company page that only links to a
 Business Edition site is recognized but not supported: probe the tbe.taleo.net
 link instead.
 
-Both fail the board when they end with fewer jobs than the site declares.
+Both report the read (common.report_read): a board that ends with fewer jobs than
+the site declares keeps them and reports the gap. Enterprise compares against the
+latest total from a page with jobs, since one past the end can declare 0; a job is
+only found by its id run, so it has no unreadable rows to report. Business Edition
+counts a job link its row pattern can't read as unreadable. A page that isn't a job
+list, or declares no total, still fails the board.
 """
 
 import html
@@ -30,8 +35,8 @@ import re
 from datetime import datetime
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
-from adapters.common import (BROWSER_UA, HTTP, name_from_slug, new_session, polite_sleep,
-                            TIMEOUT)
+from adapters.common import (BROWSER_UA, HTTP, latest_total, name_from_slug, new_session,
+                             polite_sleep, report_read, TIMEOUT)
 from adapters.record import make_job
 
 # The career section's own list call. Unlike the REST job board it needs no portal
@@ -137,7 +142,7 @@ def _resolve_section(host):
 
 def _fetch_enterprise(board, host, section, company):
     url = f"https://{host}/careersection/{section}/jobsearch.ajax"
-    jobs, seen, page = [], set(), 1
+    jobs, seen, page, total = [], set(), 1, None
     while True:
         r = HTTP.post(url, data={**_AJAX_FORM, "rlPager.currentPage": page},
                       headers={"User-Agent": BROWSER_UA}, timeout=TIMEOUT)
@@ -145,12 +150,12 @@ def _fetch_enterprise(board, host, section, company):
         records, meta = _page(r.text)
         if meta is None:
             raise RuntimeError(f"Taleo {host}/{section}: page {page} has no job list")
-        size, total = int(meta["listRequisition.size"]), int(meta["listRequisition.nbElements"])
+        size = int(meta["listRequisition.size"])
+        # A page past the end can declare 0, so an empty one keeps the total before it.
+        total = latest_total(total, int(meta["listRequisition.nbElements"]), len(records))
         if size < 1:
             raise RuntimeError(f"Taleo {host}/{section}: page size {size}")
         if not records:
-            if total and (page - 1) * size < total:  # past the end only if it shrank
-                raise RuntimeError(f"Taleo {host}/{section}: page {page} has no jobs")
             break
         for rec in records:
             jid, rest = rec[0], rec[_ID_RUN:]
@@ -168,8 +173,7 @@ def _fetch_enterprise(board, host, section, company):
             break
         page += 1
         polite_sleep(0.3)
-    if len(jobs) < total:
-        raise RuntimeError(f"Taleo {host}/{section}: {len(jobs)} of {total} jobs")
+    report_read(board, read=len(seen), total=total)
     return jobs
 
 
@@ -177,6 +181,7 @@ def _fetch_enterprise(board, host, section, company):
 _TBE_ROW = re.compile(r'<a href="([^"]*viewRequisition[^"]*)" class="viewJobLink">(.*?)</a>'
                       r'\s*</h4>((?:\s*<div[^>]*>.*?</div>)*)', re.S)
 _TBE_CELL = re.compile(r"<div[^>]*>(.*?)</div>", re.S)
+_TBE_LINK = 'class="viewJobLink"'  # one per result row, read or not
 _TBE_NEXT = re.compile(r'<a href="([^"]+)" class="jscroll-next"')
 _TBE_TOTAL = re.compile(r'class="oracletaleocwsv2-panel-number"[^>]*>\s*(\d+)')
 # The sort picker names the columns in display order; the first is the title.
@@ -240,10 +245,11 @@ def _fetch_business(board, company):
     total = int(total.group(1))
     width, loc_col, date_col = _columns(r.text)  # fragment pages repeat neither
     date_fmt = _date_format(r.text)
-    jobs, seen = [], set()
+    jobs, seen, unreadable = [], set(), 0
     while True:
-        added = 0
-        for href, title, cells in _TBE_ROW.findall(r.text):
+        added, rows = 0, _TBE_ROW.findall(r.text)
+        unreadable += r.text.count(_TBE_LINK) - len(rows)
+        for href, title, cells in rows:
             cells = [_text(c) for c in _TBE_CELL.findall(cells)]
             if len(cells) != width:  # columns don't line up: guess nothing
                 cells = [""] * width
@@ -266,8 +272,7 @@ def _fetch_business(board, company):
         polite_sleep(0.3)
         r = sess.get(urljoin(f"https://{host}/", html.unescape(nxt.group(1))), timeout=TIMEOUT)
         r.raise_for_status()
-    if len(jobs) < total:
-        raise RuntimeError(f"Taleo {host} {org}: {len(jobs)} of {total} jobs")
+    report_read(board, read=len(seen) + unreadable, total=total, unreadable=unreadable)
     return jobs
 
 

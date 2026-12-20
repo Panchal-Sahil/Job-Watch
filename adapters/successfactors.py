@@ -11,20 +11,24 @@ filters, keywords and location (`_page_filters`). Locations come from the standa
 fields, else from the location-like fields the page itself shows on result cards
 (`jobResultsCardFields`, e.g. a custom "Primary City" plus "Country/Region").
 Replicas behind the API order the same jobs differently, so the adapter re-pages
-up to `_MAX_PASSES` times until it has every job `totalJobs` declares. An empty row
-(null, "", [] or false) counts as received toward that total; nothing can be read
-from it, but no further pass would find it either.
+up to `_MAX_PASSES` times until it has every job `totalJobs` declares. A page with
+no jobs ends that pass, not the board: past its end the API leaves out
+`jobSearchResult` and still declares the real total. An empty row (null, "", [] or
+false), or one that isn't a posting object, counts as received but unreadable; no
+further pass would read it either.
 
 A site whose page 0 isn't that API's JSON falls back to the classic
 tile-search-results endpoint, with the board URL's query string kept intact.
 Classic tile search breaks sort ties differently per `startrow` window and wraps to
 page 0 past its end, so each pass pages up to the total the search page declares
 (`jobRecordsFound`, else the "Results 1 - 25 of N" label), under up to four sort
-orders (`_CLASSIC_SORTS`) until every job has been seen.
+orders (`_CLASSIC_SORTS`) until every job has been seen. A tile that won't parse
+counts as received but unreadable.
 
-Either generation fails the board instead of returning a partial list: a page that
-won't fetch, a classic search page that serves tiles but declares no total, or a
-board still short of its total after the last pass.
+Either generation reports the read (common.report_read) once, after its last pass,
+so a board still short of its total keeps its jobs and reports the gap. It fails
+the board on a page that won't fetch or isn't a job list, or a classic search page
+that declares no total while it serves tiles or after the first sort order.
 """
 
 import html
@@ -36,7 +40,7 @@ from urllib.parse import quote, unquote, urlparse
 import requests
 
 from adapters.common import (BROWSER_UA, declared_total, HTTP, new_session, polite_sleep,
-                             TIMEOUT)
+                             report_read, TIMEOUT)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 CA_PROV = {"ON", "BC", "QC", "AB", "MB", "SK", "NS", "NB", "NL", "PE", "YT", "NT", "NU"}
@@ -180,9 +184,16 @@ def _fetch_modern(board, netloc, company):
 
     jobs, seen = [], set()
 
-    def collect(results):
-        for item in results:
-            row = item.get("response") or {}
+    def collect(received, data):
+        """Keep the decoded page's new jobs. Returns how many of its `received` rows
+        couldn't be read: the empty ones drop_nulls took out, and any row or posting
+        that isn't an object."""
+        readable = 0
+        for item in data.get("jobSearchResult") or []:
+            row = (item.get("response") or {}) if isinstance(item, dict) else None
+            if not isinstance(row, dict):
+                continue
+            readable += 1
             jid = row.get("id")
             url_title = row.get("unifiedStandardTitle") or "untitled"
             job = make_job(
@@ -198,6 +209,7 @@ def _fetch_modern(board, netloc, company):
             if job["id"] not in seen:
                 seen.add(job["id"])
                 jobs.append(job)
+        return received - readable
 
     # Page 0 decides the path: any failure here means "not a modern site".
     try:
@@ -214,15 +226,15 @@ def _fetch_modern(board, netloc, company):
     total = declared_total(data.get("totalJobs"), page_size, _PAGE_SIZE)
     if not isinstance(total, int):
         raise RuntimeError(f"SuccessFactors {netloc}: page 0 has no totalJobs")
-    collect(data.get("jobSearchResult") or [])
     # Replicas order the same jobs differently, so one pass can repeat some jobs
     # and skip others: re-page until every job totalJobs declares has been seen.
-    # Each pass meets the board's empty rows again, so the most one pass met count.
-    empty_rows = empty_this_pass = page_size - len(data.get("jobSearchResult") or [])
+    # Each pass meets the board's unreadable rows again, so the most one pass met
+    # count. A board still short after the last pass keeps its jobs and reports it.
+    unreadable = this_pass = collect(page_size, data)
     for pass_no in range(_MAX_PASSES):
         page = 1 if pass_no == 0 else 0
         if pass_no:
-            empty_this_pass = 0
+            this_pass = 0
         while page < math.ceil(total / page_size):  # total can move mid-fetch
             polite_sleep(0.3)
             sent = post(page)
@@ -231,19 +243,15 @@ def _fetch_modern(board, netloc, company):
             received, data = decode(sent)
             if not is_blank(data.get("totalJobs")):
                 total = data["totalJobs"]
-            if not received:
-                if page * page_size >= total:  # the board shrank: past its new end
-                    break
-                raise RuntimeError(f"SuccessFactors {netloc}: page {page} has no jobs")
-            results = data.get("jobSearchResult") or []
-            empty_this_pass += received - len(results)
-            collect(results)
+            if not received:  # ends this pass; the next one may find what it missed
+                break
+            this_pass += collect(received, data)
             page += 1
-        empty_rows = max(empty_rows, empty_this_pass)
-        if len(seen) + empty_rows >= total:
-            return jobs
-    raise RuntimeError(f"SuccessFactors {netloc}: {len(seen)} of {total} jobs "
-                       f"after {_MAX_PASSES} passes")
+        unreadable = max(unreadable, this_pass)
+        if len(seen) + unreadable >= total:
+            break
+    report_read(board, read=len(seen) + unreadable, total=total, unreadable=unreadable)
+    return jobs
 
 
 def fetch_successfactors(board):
@@ -330,13 +338,20 @@ def _fetch_classic(board, parsed, company):
                                       f"startrow={startrow}") if p)
         return _TILE.findall(get(f"{base}?{params}"))
 
-    jobs = {}
+    # A tile that won't parse is still a posting received. Every sort order meets it
+    # again, so it is known by its markup and counted once.
+    jobs, unreadable = {}, set()
 
     def collect(page):
         for tile in page:
             job = _parse_tile(board, tile, netloc, company)
-            if job and job["id"] not in jobs:
+            if not job:
+                unreadable.add(tile)
+            elif job["id"] not in jobs:
                 jobs[job["id"]] = job
+
+    def received():
+        return len(jobs) + len(unreadable)
 
     total = declared()
     if total is None:
@@ -352,13 +367,13 @@ def _fetch_classic(board, parsed, company):
             collect(page)
             startrow += len(page)
             polite_sleep(0.3)
-        if len(jobs) >= total:
-            return list(jobs.values())
+        if received() >= total:
+            break
         total = declared()  # the board can change mid-fetch
         if total is None:
             raise RuntimeError(f"SuccessFactors {netloc}: search page declares no total "
                                f"after {len(jobs)} jobs")
-        if len(jobs) >= total:
-            return list(jobs.values())
-    raise RuntimeError(f"SuccessFactors {netloc}: {len(jobs)} of {total} jobs "
-                       f"after {len(_CLASSIC_SORTS)} sort orders")
+        if received() >= total:
+            break
+    report_read(board, read=received(), total=total, unreadable=len(unreadable))
+    return list(jobs.values())

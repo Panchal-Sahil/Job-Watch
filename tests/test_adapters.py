@@ -1583,29 +1583,37 @@ class TestSuccessFactorsModern(AdapterTestCase):
         self.assertEqual(jobs[0]["location"], "Vancouver, BC")
         self.assertEqual(posts, [0, 1, 2])  # the new total is met: no second pass
 
-    def _fetch_pages(self, route):
-        """Fetch a modern board whose jobs API answers every POST through `route`."""
+    def _fetch_pages(self, route, reports=None):
+        """Fetch a modern board whose jobs API answers every POST through `route`.
+        What the adapter reports about its read is appended to `reports`."""
+        reports = [] if reports is None else reports
         jobs, _ = self.run_adapter(
             successfactors, successfactors.fetch_successfactors,
-            {"name": "Acme", "url": "https://careers.acme.com/search/"},
+            {"name": "Acme", "url": "https://careers.acme.com/search/",
+             "report_read": lambda **read: reports.append(read)},
             [("GET", "careers.acme.com/search", jresp(text="ok")),
              ("POST", "/services/recruiting/v1/jobs", route)])
         return jobs
 
-    def _fetch_failing_after_page0(self, failure):
+    def _fetch_failing_after_page0(self, failure, reports=None):
         """Page 0 declares 20 jobs and returns 10; every later POST gets `failure()`."""
         def route(url, **kw):
             if json.loads(kw["data"])["pageNumber"] == 0:
                 return jresp(payload={"totalJobs": 20,
                                       "jobSearchResult": [self._item(i) for i in range(10)]})
             return failure()
-        return self._fetch_pages(route)
+        return self._fetch_pages(route, reports)
 
-    def test_page_missing_results_inside_total_fails_the_board(self):
-        """No jobSearchResult on a page its own totalJobs says exists is a failure,
-        not the end of the board."""
-        with self.assertRaisesRegex(RuntimeError, "page 1"):
-            self._fetch_failing_after_page0(lambda: jresp(payload={"totalJobs": 20}))
+    def test_page_missing_results_inside_total_ends_the_pass_and_reports_the_gap(self):
+        """No jobSearchResult on a page its own totalJobs says exists ends that pass,
+        not the board: after the last pass the 10 jobs read are kept, and reported
+        against the 20 declared (#111)."""
+        reports = []
+        jobs = self._fetch_failing_after_page0(lambda: jresp(payload={"totalJobs": 20}),
+                                               reports)
+        self.assertEqual(len(jobs), 10)
+        self.assertEqual(reports, [{"read": 10, "total": 20, "estimate": False,
+                                    "unreadable": 0, "limit": False}])
 
     def _replicas(self, total=30, size=10):
         """Live CSB sits behind replicas that order the same jobs differently, and
@@ -1658,10 +1666,11 @@ class TestSuccessFactorsModern(AdapterTestCase):
             self._fetch_pages(lambda url, **kw: jresp(
                 payload={"totalJobs": 5, "jobSearchResult": []}))
 
-    def test_jobs_still_missing_after_every_pass_fails_the_board(self):
+    def test_jobs_still_missing_after_every_pass_are_reported_once(self):
         """Every page answers, but two of the twelve declared jobs never come back:
-        the board fails after the last pass instead of passing as a short result."""
-        posts = []
+        after the last pass the board keeps its 10 jobs and reports the gap, once
+        for the whole read rather than once a pass (#111)."""
+        posts, reports = [], []
 
         def route(url, **kw):
             page = json.loads(kw["data"])["pageNumber"]
@@ -1670,8 +1679,10 @@ class TestSuccessFactorsModern(AdapterTestCase):
             return jresp(payload={"totalJobs": 12,
                                   "jobSearchResult": [self._item(i) for i in rows]})
 
-        with self.assertRaisesRegex(RuntimeError, "10 of 12"):
-            self._fetch_pages(route)
+        jobs = self._fetch_pages(route, reports)
+        self.assertEqual(len(jobs), 10)
+        self.assertEqual(reports, [{"read": 10, "total": 12, "estimate": False,
+                                    "unreadable": 0, "limit": False}])
         self.assertEqual(posts, [0, 1] + [0, 1] * (successfactors._MAX_PASSES - 1))
 
     def test_transport_failure_past_page0_fails_the_board(self):
@@ -1833,6 +1844,92 @@ class TestSuccessFactorsModern(AdapterTestCase):
             self._card_jobs({"jobLocationShort": "Toronto, ON",
                              "custprimecity": "Others", "custCountryRegion": ["Canada"]}),
             ["Toronto, ON"])
+
+
+class TestSuccessFactorsModernShortfall(unittest.TestCase):
+    """What the modern path reports about how much of a board it read, through
+    make_fetcher's fetch_board (#111): a board still short after its last pass keeps
+    its jobs and reports the gap, instead of failing."""
+
+    BOARD = {"name": "Acme", "type": "successfactors", "url": "https://careers.acme.com/search/"}
+    _item = TestSuccessFactorsModern._item
+
+    def _fetch(self, route):
+        """`route(page)` answers the jobs API for each 0-based pageNumber: (rows, total)
+        or an HTTP status."""
+        posts = []
+
+        def page(url, data=None, **kw):
+            number = json.loads(data)["pageNumber"]
+            posts.append(number)
+            got = route(number)
+            if isinstance(got, int):
+                return jresp(status=got)
+            rows, total = got
+            payload = {"totalJobs": total}
+            if rows or not number:  # a later empty page leaves it out, as SF does
+                payload["jobSearchResult"] = rows
+            return jresp(payload=payload)
+        result = faults.fetch_offline(self.BOARD, [
+            ("GET", "careers.acme.com/search", jresp(text="ok")),
+            ("POST", "/services/recruiting/v1/jobs", page)])
+        return result, posts
+
+    def items(self, start, stop):
+        return [self._item(n) for n in range(start, stop)]
+
+    def test_empty_later_pages_end_each_pass_and_the_gap_is_reported(self):
+        """Page 1 never answers with jobs: every pass ends there, and after the last
+        one the 10 jobs read are kept against the 25 declared."""
+        result, posts = self._fetch(lambda p: (self.items(0, 10), 25) if p == 0 else ([], 25))
+        self.assertIsNone(result.error)
+        self.assertEqual(len(result.jobs), 10)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=10, total=25))
+        self.assertEqual(posts, [0, 1] + [0, 1] * (successfactors._MAX_PASSES - 1))
+
+    def test_full_read_reports_nothing(self):
+        result, posts = self._fetch(lambda p: (self.items(10 * p, min(10 * p + 10, 15)), 15))
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (15, None, None))
+        self.assertEqual(posts, [0, 1])
+
+    def test_a_board_completed_by_a_later_pass_reports_nothing(self):
+        """The first pass gets page 1 empty, the second gets it whole."""
+        answers = iter([(self.items(0, 10), 15), ([], 15),
+                        (self.items(0, 10), 15), (self.items(10, 15), 15)])
+        result, posts = self._fetch(lambda p: next(answers))
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (15, None, None))
+        self.assertEqual(posts, [0, 1, 0, 1])
+
+    def test_unreadable_rows_count_as_received_and_are_reported_apart(self):
+        """Of 11 rows received, 2 can't be read (an empty one and one that isn't a
+        posting object): a gap of 2 against 13, or none against 11, and the 2
+        unreadable rows are reported either way."""
+        first = self.items(0, 8) + [None, "not a posting"]
+        for total in (13, 11):
+            with self.subTest(total=total):
+                result, _ = self._fetch(
+                    lambda p: (first, total) if p == 0 else (self.items(10, 11), total)
+                    if p == 1 else ([], total))
+                self.assertIsNone(result.error)
+                self.assertEqual(len(result.jobs), 9)
+                self.assertEqual(result.shortfall,
+                                 jobwatch.Shortfall(read=11, total=total, unreadable=2))
+
+    def test_a_row_whose_posting_is_not_an_object_is_unreadable(self):
+        rows = self.items(0, 2) + [{"response": "not a posting"}]
+        result, _ = self._fetch(lambda p: (rows, 3) if p == 0 else ([], 3))
+        self.assertEqual((len(result.jobs), result.error), (2, None))
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=3, total=3, unreadable=1))
+
+    def test_declared_postings_but_none_returned_fails(self):
+        result, _ = self._fetch(lambda p: ([], 12))
+        self.assertEqual(result.jobs, [])
+        self.assertIn("page 0 has no jobs", result.error)
+
+    def test_a_page_request_that_errors_fails(self):
+        result, _ = self._fetch(lambda p: (self.items(0, 10), 15) if p == 0 else 500)
+        self.assertEqual(result.jobs, [])
+        self.assertIn("page 1 failed", result.error)
 
 
 class TestPhenom(AdapterTestCase):
@@ -2375,13 +2472,6 @@ class TestSuccessFactorsClassic(AdapterTestCase):
         jobs, _ = self._fetch_tiles(self._windowed, search_page=config_page)
         self.assertEqual(self._ids(jobs), list(range(30)))
 
-    def test_jobs_missing_under_every_sort_fail_the_board(self):
-        """No order ever shows 15-19: a short result must fail, not pass as complete."""
-        def skipping(start, sort):
-            return range(5, 15) if start == 10 else self._windowed(start, sort)
-        with self.assertRaisesRegex(RuntimeError, "25 of 30 jobs"):
-            self._fetch_tiles(skipping)
-
     def test_board_shrinking_mid_fetch_is_complete(self):
         """Job 29 is taken down after the first total was read: the re-read total
         (29) is met, so the board passes after one sort order."""
@@ -2449,6 +2539,77 @@ class TestSuccessFactorsClassic(AdapterTestCase):
         """Tiles with no total to check them against can't be shown complete."""
         with self.assertRaisesRegex(RuntimeError, "declares no total"):
             self._fetch_unlabelled(self.TILES)
+
+
+class TestSuccessFactorsClassicShortfall(unittest.TestCase):
+    """What the classic tile path reports about how much of a board it read, through
+    make_fetcher's fetch_board (#111): a board still short after its last sort order
+    keeps its jobs and reports the gap, instead of failing."""
+
+    BOARD = {"name": "Acme", "type": "successfactors", "url": "https://careers.acme.com/search/"}
+    _tile = staticmethod(TestSuccessFactorsClassic._tile)
+    _windowed = staticmethod(TestSuccessFactorsClassic._windowed)
+    GARBLED = '<li class="job-tile job-id-77"><span>no link, no title</span></li>'
+
+    def _fetch(self, tiles, total=30):
+        """`tiles(startrow, sort)` answers each tile request: ids for tiles, a markup
+        string as itself, or an HTTP status. The search page declares `total`."""
+        def tile_page(u, **kw):
+            q = parse_qs(urlparse(u).query)
+            got = tiles(int(q["startrow"][0]),
+                        (q["sortColumn"][0], q["sortDirection"][0]))
+            if isinstance(got, int):
+                return jresp(status=got)
+            return jresp(text="".join(t if isinstance(t, str) else self._tile(t) for t in got))
+        return faults.fetch_offline(self.BOARD, [
+            ("POST", "/services/recruiting/v1/jobs", jresp(status=404)),
+            ("GET", "tile-search-results", tile_page),
+            ("GET", "careers.acme.com",
+             jresp(text=TestSuccessFactorsClassic._search_page(total)))])
+
+    def test_empty_later_pages_end_each_sort_and_the_gap_is_reported(self):
+        result = self._fetch(lambda start, sort: range(10) if start == 0 else [])
+        self.assertIsNone(result.error)
+        self.assertEqual(len(result.jobs), 10)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=10, total=30))
+
+    def test_jobs_missing_under_every_sort_are_kept_and_reported(self):
+        """No order ever shows 15-19: the 25 jobs read are kept against the 30 declared."""
+        def skipping(start, sort):
+            return range(5, 15) if start == 10 else self._windowed(start, sort)
+        result = self._fetch(skipping)
+        self.assertEqual((len(result.jobs), result.error), (25, None))
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=25, total=30))
+
+    def test_full_read_reports_nothing(self):
+        result = self._fetch(lambda start, sort: range(start, min(start + 10, 30)))
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (30, None, None))
+
+    def test_a_board_completed_by_a_later_sort_reports_nothing(self):
+        """By date, descending, 15-19 never show; the next order finds them."""
+        result = self._fetch(self._windowed)
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (30, None, None))
+
+    def test_unreadable_tiles_count_as_received_and_are_reported_apart(self):
+        """One tile can't be parsed. It is met again under every sort order but is one
+        row: a gap of 1 against 4, or none against 3, and 1 unreadable either way."""
+        for total in (4, 3):
+            with self.subTest(total=total):
+                result = self._fetch(lambda start, sort: [1, 2, self.GARBLED] if start == 0
+                                     else [], total=total)
+                self.assertIsNone(result.error)
+                self.assertEqual(len(result.jobs), 2)
+                self.assertEqual(result.shortfall,
+                                 jobwatch.Shortfall(read=3, total=total, unreadable=1))
+
+    def test_declared_postings_but_none_returned_fails(self):
+        result = self._fetch(lambda start, sort: [], total=5)
+        self.assertEqual(result.jobs, [])
+        self.assertEqual(result.error, "declares 5 postings but returned none")
+
+    def test_a_tile_page_that_errors_fails(self):
+        result = self._fetch(lambda start, sort: 500 if start == 10 else range(start, start + 10))
+        self.assertEqual((result.jobs, result.error), ([], "HTTP 500"))
 
 
 class TestJazzHR(AdapterTestCase):
@@ -3670,20 +3831,6 @@ class TestTaleoEnterprise(AdapterTestCase):
                                          "jobdetail.ftl?job=362501&lang=en")
         self.assertIs(fake.calls[0][2].get("allow_redirects"), False)
 
-    def test_empty_page_before_total_fails(self):
-        pages = [[self._arup("1", "A", "X"), self._arup("2", "B", "Y")], []]
-        with self.assertRaisesRegex(RuntimeError, "page 2 has no jobs"):
-            self.run_adapter(taleo, taleo.fetch_taleo, {"url": self.URL},
-                             [("POST", "jobsearch.ajax", self._paged(pages, total=3))])
-
-    def test_shortfall_against_declared_total_fails(self):
-        # Page 2 repeats a page-1 job, so only 3 of the 4 declared jobs arrive.
-        pages = [[self._arup("1", "A", "X"), self._arup("2", "B", "Y")],
-                 [self._arup("2", "B", "Y"), self._arup("3", "C", "Z")]]
-        with self.assertRaisesRegex(RuntimeError, "3 of 4 jobs"):
-            self.run_adapter(taleo, taleo.fetch_taleo, {"url": self.URL},
-                             [("POST", "jobsearch.ajax", self._paged(pages, total=4))])
-
     def test_empty_board(self):
         jobs, fake = self.run_adapter(taleo, taleo.fetch_taleo, {"url": self.URL},
                                       [("POST", "jobsearch.ajax", self._ajax([], total=0))])
@@ -3704,6 +3851,66 @@ class TestTaleoEnterprise(AdapterTestCase):
         jobs, _ = self.run_adapter(taleo, taleo.fetch_taleo, {"url": self.URL},
                                    [("POST", "jobsearch.ajax", self._paged([[rec]], total=1))])
         self.assertEqual(jobs[0]["location"], "")
+
+
+class TestTaleoEnterpriseShortfall(unittest.TestCase):
+    """What an Enterprise career section reports about how much of it was read,
+    through make_fetcher's fetch_board (#111). A job is only found by the id run it
+    opens with, so there is no row this path could see and not read: it never
+    reports unreadable rows."""
+
+    BOARD = {"name": "Arup", "type": "taleo", "url": TestTaleoEnterprise.URL}
+
+    def _fetch(self, pages):
+        """`pages` maps a 1-based page to (job numbers, total), or to an HTTP status.
+        A page not listed is empty and declares 0."""
+        def page(url, data=None, **kw):
+            number = int(data["rlPager.currentPage"])
+            got = pages.get(number, ([], 0))
+            if isinstance(got, int):
+                return jresp(status=got)
+            ids, total = got
+            records = [TestTaleoEnterprise._arup(str(i), f"Job {i}", "Canada-Ontario-Toronto")
+                       for i in ids]
+            return TestTaleoEnterprise._ajax(records, total, page=number)
+        return faults.fetch_offline(self.BOARD, [("POST", "jobsearch.ajax", page)])
+
+    def test_empty_later_pages_keep_the_jobs_and_report_the_gap(self):
+        for past_end in (0, 5):
+            with self.subTest(past_end=past_end):
+                result = self._fetch({1: ([1, 2], 5), 2: ([], past_end)})
+                self.assertIsNone(result.error)
+                self.assertEqual(len(result.jobs), 2)
+                self.assertEqual(result.shortfall, jobwatch.Shortfall(read=2, total=5))
+
+    def test_full_read_reports_nothing(self):
+        result = self._fetch({1: ([1, 2], 3), 2: ([3], 3)})
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (3, None, None))
+
+    def test_a_posting_read_twice_counts_once(self):
+        """Page 2 repeats a page-1 job, so only 3 of the 4 declared jobs arrive."""
+        result = self._fetch({1: ([1, 2], 4), 2: ([2, 3], 4)})
+        self.assertEqual((len(result.jobs), result.error), (3, None))
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=3, total=4))
+
+    def test_a_total_that_grows_is_compared_at_its_latest(self):
+        result = self._fetch({1: ([1, 2], 3), 2: ([3], 6)})
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=3, total=6))
+
+    def test_declared_postings_but_none_returned_fails(self):
+        result = self._fetch({1: ([], 12)})
+        self.assertEqual(result.jobs, [])
+        self.assertEqual(result.error, "declares 12 postings but returned none")
+
+    def test_a_page_request_that_errors_fails(self):
+        result = self._fetch({1: ([1, 2], 3), 2: 500})
+        self.assertEqual((result.jobs, result.error), ([], "HTTP 500"))
+
+    def test_a_page_that_is_not_a_job_list_fails(self):
+        result = faults.fetch_offline(self.BOARD, [("POST", "jobsearch.ajax",
+                                                    jresp(text="<html>sign in</html>"))])
+        self.assertEqual(result.jobs, [])
+        self.assertIn("page 1 has no job list", result.error)
 
 
 class TestTaleoBusinessEdition(AdapterTestCase):
@@ -3825,16 +4032,6 @@ class TestTaleoBusinessEdition(AdapterTestCase):
         self.assertEqual((jobs[0]["title"], jobs[0]["location"], jobs[0]["posted"]),
                          ("A", "", ""))
 
-    def test_shortfall_against_declared_total_fails(self):
-        # The next page repeats a job already seen, so paging stops one short.
-        first = self._first([self._row("1", "A", "X", "Term", "14/12/2026"),
-                             self._row("2", "B", "Y", "Term", "14/12/2026")],
-                            total=3, nxt=self._next(1))
-        again = self._fragment([self._row("2", "B", "Y", "Term", "14/12/2026")],
-                               nxt=self._next(2))
-        with self.assertRaisesRegex(RuntimeError, "2 of 3 jobs"):
-            self._run(first, again)
-
     def test_empty_board(self):
         jobs, fake = self._run(self._first([], total=0))
         self.assertEqual(jobs, [])
@@ -3857,6 +4054,73 @@ class TestTaleoBusinessEdition(AdapterTestCase):
             self.run_adapter(taleo, taleo.fetch_taleo,
                              {"url": "https://tre.tbe.taleo.net/tre01/ats/careers/v2/"
                                      "jobSearch?org=CNLLTD"}, [])
+
+
+class TestTaleoBusinessShortfall(unittest.TestCase):
+    """What a Business Edition career website reports about how much of it was read,
+    through make_fetcher's fetch_board (#111). Paging follows each page's next link
+    until a page adds no new job; a board still short then keeps its jobs."""
+
+    BE = TestTaleoBusinessEdition
+    BOARD = {"name": "CNL", "type": "taleo", "url": TestTaleoBusinessEdition.URL}
+    # A job link the row pattern can't read: no heading closes it.
+    GARBLED = (f'<div><a href="{TestTaleoBusinessEdition.BASE}/viewRequisition?org=CNLLTD'
+               '&cws=42&rid=77" class="viewJobLink">Broken</a></div>')
+
+    def rows(self, *ids):
+        return [self.BE._row(str(i), f"Job {i}", "Chalk River, ON", "Term", "14/12/2026")
+                for i in ids]
+
+    def _fetch(self, first, *fragments):
+        rules = [("POST", "searchResults?org=", first)]
+        rules += [("GET", f"rowFrom={i + 1}&", frag) for i, frag in enumerate(fragments)]
+        return faults.fetch_offline(self.BOARD, rules)
+
+    def test_an_empty_later_page_keeps_the_jobs_and_reports_the_gap(self):
+        result = self._fetch(self.BE._first(self.rows(1, 2), total=5, nxt=self.BE._next(1)),
+                             self.BE._fragment([]))
+        self.assertIsNone(result.error)
+        self.assertEqual(len(result.jobs), 2)
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=2, total=5))
+
+    def test_a_page_of_repeats_ends_the_read_and_the_gap_is_reported(self):
+        """The next page repeats a job already seen, so paging stops one short."""
+        result = self._fetch(self.BE._first(self.rows(1, 2), total=3, nxt=self.BE._next(1)),
+                             self.BE._fragment(self.rows(2), nxt=self.BE._next(2)))
+        self.assertEqual((len(result.jobs), result.error), (2, None))
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=2, total=3))
+
+    def test_full_read_reports_nothing(self):
+        result = self._fetch(self.BE._first(self.rows(1, 2), total=3, nxt=self.BE._next(1)),
+                             self.BE._fragment(self.rows(3)))
+        self.assertEqual((len(result.jobs), result.error, result.shortfall), (3, None, None))
+
+    def test_unreadable_rows_count_as_received_and_are_reported_apart(self):
+        """Of 3 job links, 1 can't be read: a gap of 1 against 4, or none against 3,
+        and 1 unreadable either way."""
+        for total in (4, 3):
+            with self.subTest(total=total):
+                result = self._fetch(self.BE._first(self.rows(1, 2) + [self.GARBLED],
+                                                    total=total))
+                self.assertIsNone(result.error)
+                self.assertEqual(len(result.jobs), 2)
+                self.assertEqual(result.shortfall,
+                                 jobwatch.Shortfall(read=3, total=total, unreadable=1))
+
+    def test_declared_postings_but_none_returned_fails(self):
+        result = self._fetch(self.BE._first([], total=4))
+        self.assertEqual(result.jobs, [])
+        self.assertEqual(result.error, "declares 4 postings but returned none")
+
+    def test_a_page_request_that_errors_fails(self):
+        result = self._fetch(self.BE._first(self.rows(1, 2), total=3, nxt=self.BE._next(1)),
+                             jresp(status=500))
+        self.assertEqual((result.jobs, result.error), ([], "HTTP 500"))
+
+    def test_a_results_page_without_a_total_fails(self):
+        result = self._fetch(jresp(text="".join(self.rows(1, 2))))
+        self.assertEqual(result.jobs, [])
+        self.assertIn("no job total", result.error)
 
 
 class TestTeamtailor(AdapterTestCase):
