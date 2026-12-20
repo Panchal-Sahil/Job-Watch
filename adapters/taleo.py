@@ -27,8 +27,8 @@ the site declares keeps them and reports the gap. Enterprise compares against th
 latest total from a page with jobs, since one past the end can declare 0; a job is
 only found by its id run, so it has no unreadable rows to report. Business Edition
 reads each row from its job link up to the next one, and counts a job link its row
-pattern can't read as unreadable, without touching the rows around it. A page that isn't a job
-list, or declares no total, still fails the board.
+pattern can't read as unreadable, without touching the rows around it. A page that
+isn't a job list, or declares no total, still fails the board.
 """
 
 import html
@@ -180,7 +180,8 @@ def _fetch_enterprise(board, host, section, company):
 
 # Business Edition result rows. Each job link opens one row, read or not, and the row
 # runs to the next job link: the link, its title up to its own </a>, the heading's
-# </h4>, then one <div> per configured column.
+# </h4>, then one <div> per configured column. _TBE_LINK is looser than _TBE_ROW on
+# purpose: the links it finds that _TBE_ROW can't read are the unreadable count.
 _TBE_LINK = re.compile(r'<a [^>]*class="viewJobLink"')
 _TBE_ROW = re.compile(r'<a href="([^"]*viewRequisition[^"]*)" class="viewJobLink">'
                       r'((?:(?!</a>).)*)</a>\s*</h4>((?:\s*<div[^>]*>.*?</div>)*)', re.S)
@@ -257,9 +258,10 @@ def _fetch_business(board, company):
     date_fmt = _date_format(r.text)
     jobs, seen, unreadable = [], set(), 0
     while True:
-        rows = [_TBE_ROW.match(row) for row in _rows(r.text)]
-        added, unreadable = 0, unreadable + rows.count(None)
-        for href, title, cells in (m.groups() for m in rows if m):
+        matches = [_TBE_ROW.match(row) for row in _rows(r.text)]
+        unreadable += matches.count(None)
+        added = 0
+        for href, title, cells in (m.groups() for m in matches if m):
             cells = [_text(c) for c in _TBE_CELL.findall(cells)]
             if len(cells) != width:  # columns don't line up: guess nothing
                 cells = [""] * width
