@@ -11,7 +11,9 @@ filters, keywords and location (`_page_filters`). Locations come from the standa
 fields, else from the location-like fields the page itself shows on result cards
 (`jobResultsCardFields`, e.g. a custom "Primary City" plus "Country/Region").
 Replicas behind the API order the same jobs differently, so the adapter re-pages
-up to `_MAX_PASSES` times until it has every job `totalJobs` declares.
+up to `_MAX_PASSES` times until it has every job `totalJobs` declares. An empty row
+(null, "", [] or false) counts as received toward that total; nothing can be read
+from it, but no further pass would find it either.
 
 A site whose page 0 isn't that API's JSON falls back to the classic
 tile-search-results endpoint, with the board URL's query string kept intact.
@@ -33,7 +35,9 @@ from urllib.parse import quote, unquote, urlparse
 
 import requests
 
-from adapters.common import BROWSER_UA, HTTP, new_session, polite_sleep, TIMEOUT
+from adapters.common import (BROWSER_UA, declared_total, HTTP, new_session, polite_sleep,
+                             TIMEOUT)
+from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 CA_PROV = {"ON", "BC", "QC", "AB", "MB", "SK", "NS", "NB", "NL", "PE", "YT", "NT", "NU"}
 
@@ -47,6 +51,7 @@ _LOC_LIKE = re.compile(r"[A-Za-z].*,\s*[A-Z]{2}\b")
 # one or two passes with it. Four passes leave headroom.
 _SORT = "date"
 _MAX_PASSES = 4
+_PAGE_SIZE = 10  # what the jobs API serves; the request can't choose it
 
 # The page declares its own result-card fields; some sites keep location only in
 # custom ones (HCL: custprimecity + custCountryRegion), which no fixed key list covers.
@@ -87,14 +92,14 @@ def _modern_location(resp, card_keys=()):
         if resp.get(key):
             vals = clean(resp[key])
             if vals:
-                return "; ".join(vals)
+                return join_places("; ", vals)
     for val in resp.values():
         if isinstance(val, list) and val and all(isinstance(v, str) for v in val):
             vals = clean(val)
             if vals and any(_LOC_LIKE.search(v) for v in vals):
-                return "; ".join(vals)
+                return join_places("; ", vals)
     vals = [v for key in card_keys if resp.get(key) for v in clean(resp[key])]
-    return ", ".join(dict.fromkeys(vals))
+    return join_places(", ", dict.fromkeys(vals))
 
 
 def _detect_locale(html):
@@ -116,7 +121,8 @@ def _js_unescape(s):
 
 def _page_filters(page_html):
     """Search filters the page declares in appParams, typed for the jobs API.
-    Unset ones are omitted: the API answers HTML to an empty or string categoryId."""
+    Unset ones are omitted: the API answers HTML to an empty or string categoryId.
+    They are sent back to the site, so they stay as the page wrote them: no drop_nulls."""
     block = _APP_PARAMS.search(page_html)
     if not block:
         return {}
@@ -140,12 +146,12 @@ def _page_filters(page_html):
     return out
 
 
-def _fetch_modern(url, netloc, company):
+def _fetch_modern(board, netloc, company):
     """Returns job list, or None if this isn't a modern template (caller falls back)."""
     sess = new_session()
     sess.headers["User-Agent"] = BROWSER_UA
     try:
-        resp = sess.get(url, timeout=TIMEOUT)  # warm cookies
+        resp = sess.get(board["url"], timeout=TIMEOUT)  # warm cookies
     except requests.RequestException:
         return None
     locale = _detect_locale(resp.text)
@@ -154,6 +160,7 @@ def _fetch_modern(url, netloc, company):
     api = f"https://{netloc}/services/recruiting/v1/jobs"
 
     def post(page):
+        """The page's JSON as the site sent it, or None when it isn't a JSON object."""
         body = json.dumps({"keywords": "", "locale": locale, "location": "",
                            "pageNumber": page, "sortBy": _SORT, **filters})
         r = sess.post(api, headers={"Content-Type": "application/json"},
@@ -166,25 +173,31 @@ def _fetch_modern(url, netloc, company):
             return None
         return data if isinstance(data, dict) else None
 
+    def rows(sent):
+        """(rows as sent, rows after drop_nulls). An empty row is gone from the second
+        but was still received, so it counts toward the total."""
+        return sent.get("jobSearchResult") or [], drop_nulls(sent).get("jobSearchResult") or []
+
     jobs, seen = [], set()
 
     def collect(results):
         for item in results:
             row = item.get("response") or {}
             jid = row.get("id")
-            if jid is None or jid in seen:
-                continue
-            seen.add(jid)
-            title = (row.get("unifiedStandardTitle") or row.get("urlTitle") or "").strip()
             url_title = row.get("unifiedStandardTitle") or "untitled"
-            jobs.append({
-                "id": f"sf:{netloc}:{jid}",
-                "title": html.unescape(title),
-                "location": _modern_location(row, card_keys),
-                "posted": row.get("unifiedStandardStart", "") or "",
-                "url": f"https://{netloc}/job/{quote(str(url_title))}/{jid}-{locale}",
-                "company": company,
-            })
+            job = make_job(
+                board, f"sf:{netloc}", jid,
+                title=html.unescape(str(row.get("unifiedStandardTitle")
+                                        or row.get("urlTitle") or "")),
+                location=_modern_location(row, card_keys),
+                posted=row.get("unifiedStandardStart"),
+                url=(f"https://{netloc}/job/{quote(str(url_title))}/{jid}-{locale}"
+                     if not is_blank(jid) else ""),
+                company=company,
+            )
+            if job["id"] not in seen:
+                seen.add(job["id"])
+                jobs.append(job)
 
     # Page 0 decides the path: any failure here means "not a modern site".
     try:
@@ -193,33 +206,38 @@ def _fetch_modern(url, netloc, company):
         return None
     if first is None or "jobSearchResult" not in first:
         return None
-    results = first["jobSearchResult"] or []
-    if results and not isinstance(first.get("totalJobs"), int):
-        raise RuntimeError(f"SuccessFactors {netloc}: page 0 has no totalJobs")
-    total, page_size = first.get("totalJobs") or 0, len(results)
+    sent, results = rows(first)
+    page_size = len(sent)
     if not page_size:
-        if total:
+        if drop_nulls(first).get("totalJobs"):
             raise RuntimeError(f"SuccessFactors {netloc}: page 0 has no jobs")
         return []
+    total = declared_total(drop_nulls(first).get("totalJobs"), page_size, _PAGE_SIZE)
     collect(results)
     # Replicas order the same jobs differently, so one pass can repeat some jobs
     # and skip others: re-page until every job totalJobs declares has been seen.
+    unreadable = empty = page_size - len(results)
     for pass_no in range(_MAX_PASSES):
         page = 1 if pass_no == 0 else 0
+        if pass_no:
+            empty = 0
         while page < math.ceil(total / page_size):  # total can move mid-fetch
             polite_sleep(0.3)
             data = post(page)
             if data is None:
                 raise RuntimeError(f"SuccessFactors {netloc}: page {page} failed")
-            total = data.get("totalJobs", total) or 0
-            results = data.get("jobSearchResult")
-            if not results:
+            declared = drop_nulls(data).get("totalJobs", total)
+            total = total if is_blank(declared) else declared
+            sent, results = rows(data)
+            if not sent:
                 if page * page_size >= total:  # the board shrank: past its new end
                     break
                 raise RuntimeError(f"SuccessFactors {netloc}: page {page} has no jobs")
+            empty += len(sent) - len(results)
             collect(results)
             page += 1
-        if len(seen) >= total:
+        unreadable = max(unreadable, empty)  # each pass meets the same empty rows
+        if len(seen) + unreadable >= total:
             return jobs
     raise RuntimeError(f"SuccessFactors {netloc}: {len(seen)} of {total} jobs "
                        f"after {_MAX_PASSES} passes")
@@ -228,10 +246,10 @@ def _fetch_modern(url, netloc, company):
 def fetch_successfactors(board):
     parsed = urlparse(board["url"])
     company = board.get("name", parsed.netloc)
-    jobs = _fetch_modern(board["url"], parsed.netloc, company)
+    jobs = _fetch_modern(board, parsed.netloc, company)
     if jobs is not None:
         return jobs
-    return _fetch_classic(parsed, company)
+    return _fetch_classic(board, parsed, company)
 
 
 # Classic RMK breaks sort ties per startrow window, so overlapping windows disagree
@@ -247,7 +265,7 @@ _RECORDS_FOUND = re.compile(r'jobRecordsFound:\s*parseInt\(\s*"(\d+)"\s*\)')
 _PAGINATION_LABEL = re.compile(r'class="paginationLabel"[^>]*>(.*?)</span>', re.S)
 _TILE = re.compile(r'<li class="job-tile.*?</li>', re.S)
 _TILE_FIELDS = re.compile(
-    r'<li class="job-tile job-id-(\d+).*?data-url="([^"]+)".*?'
+    r'<li class="job-tile job-id-(\d*).*?data-url="([^"]*)".*?'
     r'section-title title"[^>]*>(.*?)</span>', re.S)
 _TILE_LOCATION = re.compile(r'class="[^"]*job-location[^"]*"[^>]*>(.*?)</span>', re.S)
 
@@ -264,7 +282,7 @@ def _declared_total(page_html):
     return int(digits) if digits else None
 
 
-def _parse_tile(tile, netloc, company):
+def _parse_tile(board, tile, netloc, company):
     m = _TILE_FIELDS.search(tile)
     if not m:
         return None
@@ -277,17 +295,14 @@ def _parse_tile(tile, netloc, company):
         city = parts[0] if parts else ""
         prov = next((p for p in reversed(parts) if p in CA_PROV), "")
         location = f"{city}, {prov}" if prov else city
-    return {
-        "id": f"sf:{netloc}:{jid}",
-        "title": html.unescape(re.sub(r"<[^>]+>|\s+", " ", title)).strip(),
-        "location": html.unescape(location).strip(),
-        "posted": "",
-        "url": f"https://{netloc}{data_url}",
-        "company": company,
-    }
+    return make_job(board, f"sf:{netloc}", jid,
+                    title=html.unescape(re.sub(r"<[^>]+>|\s+", " ", title)),
+                    location=html.unescape(location),
+                    url=f"https://{netloc}{data_url}" if data_url else "",
+                    company=company)
 
 
-def _fetch_classic(parsed, company):
+def _fetch_classic(board, parsed, company):
     """Classic RMK tile endpoint, paged against the total its search page declares."""
     path = re.sub(r"/(search|searchjobs|SearchJobs)/?$", "/tile-search-results/",
                   parsed.path, flags=re.I)
@@ -316,7 +331,7 @@ def _fetch_classic(parsed, company):
 
     def collect(page):
         for tile in page:
-            job = _parse_tile(tile, netloc, company)
+            job = _parse_tile(board, tile, netloc, company)
             if job and job["id"] not in jobs:
                 jobs[job["id"]] = job
 

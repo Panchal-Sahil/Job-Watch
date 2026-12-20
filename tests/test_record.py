@@ -18,7 +18,7 @@ import jobwatch
 from adapters.common import fill_blank_locations
 from adapters.record import drop_nulls, join_places, make_job
 from tests.faults import (SAMPLES, adp_rules, fetch_offline, greenhouse_rules, icims_rules,
-                          yello_rules)
+                          successfactors_rules, yello_rules)
 from tests.fakehttp import jresp
 
 
@@ -127,11 +127,13 @@ class TestPostingsWithoutAnId(unittest.TestCase):
                  "radancy": ["id"], "teamtailor": ["guid", "link"], "yello": ["req_id"],
                  "zohorecruit": ["id"], "dayforce": ["jobPostingId"], "oracle": ["Id"],
                  "ripplematch": ["id"], "smartrecruiters": ["id"], "ukg": ["Id"],
-                 "phenom": ["jobId", "jobSeqNo"], "eightfold": ["id"], "icims": ["id"]}
+                 "phenom": ["jobId", "jobSeqNo"], "eightfold": ["id"], "icims": ["id"],
+                 "successfactors": ["response.id"], "successfactors classic": ["id"],
+                 "taleo": ["id"], "taleo business-edition": ["rid"]}
     # Avature and Teamtailor are here because the link is also where they look for an id.
     NO_LINK_WITHOUT_THE_ID = {"avature", "bamboohr", "dayforce", "gem", "icims", "jazzhr",
-                              "jobvite", "oracle", "smartrecruiters", "teamtailor", "ukg",
-                              "zohorecruit"}
+                              "jobvite", "oracle", "smartrecruiters", "successfactors",
+                              "taleo", "taleo business-edition", "teamtailor", "ukg", "zohorecruit"}
 
     def test_each_is_shown_with_a_link_that_works(self):
         for kind, fields in self.ID_FIELDS.items():
@@ -141,10 +143,14 @@ class TestPostingsWithoutAnId(unittest.TestCase):
                 rows = sample.rows_in(payload)
                 for row in rows:
                     for field in fields:
+                        *steps, field = field.split(".")  # a dotted field is nested
+                        holder = row
+                        for step in steps:
+                            holder = holder[step]
                         if sample.empty is None:
-                            del row[field]
+                            del holder[field]
                         else:  # rendered into a page, so it's there but empty
-                            row[field] = sample.empty
+                            holder[field] = sample.empty
                 result = fetch_offline(sample.board, sample.serve(payload))
                 self.assertIsNone(result.error)
 
@@ -162,7 +168,7 @@ class TestMissingJobList(unittest.TestCase):
         """A response with no job list is a real failure, not a board with no jobs."""
         for kind in ("adp", "ashby", "bamboohr", "dayforce", "eightfold", "gem", "greenhouse",
                      "icims careers-home", "oracle", "phenom", "ripplematch",
-                     "smartrecruiters", "ukg", "workable", "zohorecruit"):
+                     "smartrecruiters", "successfactors", "ukg", "workable", "zohorecruit"):
             sample = SAMPLES[kind]
             payload = copy.deepcopy(sample.payload)
             parent = payload
@@ -190,6 +196,7 @@ class TestPagingPastEmptyRows(unittest.TestCase):
              "oracle": (200, ("items", 0, "TotalJobsCount")),
              "phenom": (100, ("refineSearch", "totalHits")),
              "smartrecruiters": (100, ("totalFound",)),
+             "successfactors": (10, ("totalJobs",)),
              "ukg": (100, ("totalCount",))}
 
     def _fetch(self, kind, rows, total):
@@ -415,6 +422,46 @@ class TestICIMSRecords(unittest.TestCase):
                 [job] = fetch_offline(sample.board, sample.serve(payload)).jobs
                 self.assertEqual((job["id"], job["url"]),
                                  ("icims:careers.acme.com:|", sample.board["url"]))
+
+
+class TestSuccessFactorsRecords(unittest.TestCase):
+    def _jobs(self, *responses):
+        sample = SAMPLES["successfactors"]
+        payload = {"totalJobs": len(responses),
+                   "jobSearchResult": [{"response": r} for r in responses]}
+        result = fetch_offline(sample.board, sample.serve(payload))
+        self.assertIsNone(result.error)
+        return result.jobs
+
+    def test_board_with_a_posting_without_an_id_returns_all_its_postings(self):
+        jobs = self._jobs({"id": 7, "unifiedStandardTitle": "Dev Intern",
+                           "jobLocationShort": "Toronto, ON"},
+                          {"unifiedStandardTitle": "QA Intern", "jobLocationShort": "Ottawa, ON"})
+        self.assertEqual([(j["id"], j["url"]) for j in jobs], [
+            ("sf:careers.acme.com:7", "https://careers.acme.com/job/Dev%20Intern/7-en_US"),
+            ("sf:careers.acme.com:QA Intern|Ottawa, ON", SAMPLES["successfactors"].board["url"])])
+
+    def test_null_in_a_location_list_is_not_written_as_none(self):
+        [job] = self._jobs({"id": 7, "unifiedStandardTitle": "Dev Intern",
+                            "jobLocationShort": ["Toronto, ON", None, "Remote, CA"]})
+        self.assertEqual(job["location"], "Toronto, ON; Remote, CA")
+
+    def test_filters_read_from_the_page_go_back_as_the_page_wrote_them(self):
+        """They are sent to the site, so drop_nulls must not touch them."""
+        facets = {"custCountryRegion": ["Canada", None], "dept": None, "custArea": []}
+        landing = ("<script>var appParams = {locale: \"en_US\", categoryId: \"\", "
+                   f"facetFilters: '{json.dumps(facets)}'}};</script>")
+        bodies = []
+
+        def page(url, data, **kw):
+            bodies.append(json.loads(data))
+            return jresp(payload=SAMPLES["successfactors"].payload)
+
+        rules = successfactors_rules(None, landing)
+        result = fetch_offline(SAMPLES["successfactors"].board,
+                               [(rules[0][0], rules[0][1], page), rules[1]])
+        self.assertIsNone(result.error)
+        self.assertEqual(bodies[0]["facetFilters"], facets)
 
 
 class TestLinksBuiltFromAMissingField(unittest.TestCase):

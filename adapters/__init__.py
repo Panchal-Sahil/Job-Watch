@@ -27,7 +27,7 @@ its own:
     (`common.fill_blank_locations`) comes after the job is built.
 
 Every adapter also supplies one small valid response in tests/faults.py, or one for
-each product it reads (iCIMS has two). The shared
+each product it reads (iCIMS, SuccessFactors and Taleo have two). The shared
 fault test knocks its fields out one at a time, and for JSON also sends each field and
 list entry as "", [] and false, and checks that the board's other postings survive. Types
 still to move onto the record module are listed there in NOT_MOVED; a new adapter

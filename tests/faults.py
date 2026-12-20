@@ -651,6 +651,113 @@ def _icims_careers_home():
         rows=("jobs",), serve=serve)
 
 
+def successfactors_rules(payload, landing="<html>landing</html>"):
+    """Serve `payload` as a Career Site Builder jobs API: 10 rows a page from `pageNumber`,
+    behind a landing page that serves `landing`."""
+    def page(url, data, **kw):
+        number = json.loads(data)["pageNumber"]
+        return fakehttp.jresp(payload=_one_page(payload, "jobSearchResult", number * 10, 10))
+    return [("POST", "careers.acme.com/services/recruiting/v1/jobs", page),
+            ("GET", "careers.acme.com/search", fakehttp.jresp(text=landing))]
+
+
+def _successfactors():
+    def item(n, title, place):
+        return {"response": {"id": n, "unifiedStandardTitle": title, "urlTitle": title,
+                             "jobLocationShort": [place, "Remote, CA"],
+                             "unifiedStandardStart": "2026-12-01"}}
+
+    return Sample(
+        board={"name": "Acme", "type": "successfactors", "url": "https://careers.acme.com/search/"},
+        payload={"totalJobs": 2, "jobSearchResult": [item(1, "Dev Intern", "Toronto, ON"),
+                                                     item(2, "QA Intern", "Ottawa, ON")]},
+        rows=("jobSearchResult",), serve=successfactors_rules)
+
+
+def successfactors_classic_rules(rows):
+    """Serve `rows` as a classic RMK site's tiles, all on one page, with a search page
+    declaring how many there are. The jobs API isn't there, so it isn't a modern site."""
+    tiles = "".join(
+        f'<li class="job-tile job-id-{r["id"]}" data-url="{r["link"]}">'
+        f'<span class="section-title title">{r["title"]}</span>'
+        f'<span class="job-location">{r["location"]}</span></li>' for r in rows)
+    search = ('<span class="paginationLabel" aria-label="Results">'
+              f'Results <b>1 – {len(rows)}</b> of <b>{len(rows)}</b></span>')
+    return [("POST", "careers.acme.com/services/recruiting/v1/jobs", fakehttp.jresp(status=404)),
+            ("GET", "careers.acme.com/tile-search-results", fakehttp.jresp(text=tiles)),
+            ("GET", "careers.acme.com/search", fakehttp.jresp(text=search))]
+
+
+def _successfactors_classic():
+    return Sample(
+        board={"name": "Acme", "type": "successfactors", "url": "https://careers.acme.com/search/"},
+        payload=[{"id": "1101", "link": "/job/Toronto-Dev-Intern-ON/1101/", "title": "Dev Intern",
+                  "location": "Toronto, ON"},
+                 {"id": "1102", "link": "/job/Ottawa-QA-Intern-ON/1102/", "title": "QA Intern",
+                  "location": "Ottawa, ON"}],
+        rows=(), serve=successfactors_classic_rules, empty="")
+
+
+def taleo_rules(rows):
+    """Serve `rows` as one jobsearch.ajax page of Arup's career section, whose fields
+    open with the id run (id, title, id, title, id x5). The list's size and total are
+    the number of rows."""
+    def fields(r):
+        jid, title = r["id"], r["title"]
+        return (["false", "false", jid, title, jid, title] + [jid] * 5
+                + [r["location"], "false", "", "", "", "", "Civil Engineering", r["posted"],
+                   "SHE0000HJ", "Apply", f"Apply for this position ({title})", jid, "true",
+                   "Add to My Job Cart", jid, "false", "false"])
+
+    meta = ["listRequisition.size", str(len(rows) or 1),
+            "listRequisition.nbElements", str(len(rows))]
+    text = "!$!".join(["ftlx1!|!ftlx_initTimeZoneAction_callback",
+                       "!|!".join(f for r in rows for f in fields(r)), "!|!".join(meta)])
+    return [("POST", "acme.taleo.net/careersection/ex/jobsearch.ajax",
+             fakehttp.jresp(text=text))]
+
+
+def _taleo():
+    return Sample(
+        board={"name": "Acme", "type": "taleo",
+               "url": "https://acme.taleo.net/careersection/ex/jobsearch.ftl?lang=en"},
+        payload=[{"id": "362501", "title": "Dev Intern", "location": "Canada-Ontario-Toronto",
+                  "posted": "07-Dec-26"},
+                 {"id": "354308", "title": "QA Intern", "location": "Canada-Ontario-Ottawa",
+                  "posted": "08-Dec-26"}],
+        rows=(), serve=taleo_rules, empty="")
+
+
+def taleo_business_rules(rows):
+    """Serve `rows` as a Business Edition career website's one page of search results,
+    whose total callout is the number of rows."""
+    base = "https://tre.tbe.taleo.net/tre01/ats/careers/v2"
+    picker = ('<select class="form-select orderbyPicker">'
+              + "".join(f"<option>{c}</option>" for c in ("Job Title", "Location", "Posted"))
+              + "</select>")
+    results = "".join(
+        f'<div class="oracletaleocwsv2-accordion-head-info"><h4 class="oracletaleocwsv2-head-title">'
+        f'<a href="{base}/viewRequisition?org=ACME&amp;cws=42&amp;rid={r["rid"]}" '
+        f'class="viewJobLink">{r["title"]}</a></h4>\n'
+        f'<div tabindex="0" >{r["location"]}</div>\n<div tabindex="0" >{r["posted"]}</div>\n'
+        '</div>' for r in rows)
+    return [("POST", "tre.tbe.taleo.net/tre01/ats/careers/v2/searchResults", fakehttp.jresp(text=(
+        f'<span class="oracletaleocwsv2-panel-number" tabindex="0">{len(rows)}</span>{picker}'
+        f'<div class="scroll">{results}</div>'
+        "<script>$('#d').datepicker({dateFormat:'dd/mm/yy'});</script>")))]
+
+
+def _taleo_business():
+    return Sample(
+        board={"name": "Acme", "type": "taleo", "url": "https://tre.tbe.taleo.net/tre01/ats/"
+                                                       "careers/v2/jobSearch?cws=42&org=ACME"},
+        payload=[{"rid": "9244", "title": "Dev Intern", "location": "Toronto, ON",
+                  "posted": "14/12/2026"},
+                 {"rid": "9278", "title": "QA Intern", "location": "Ottawa, ON",
+                  "posted": "15/12/2026"}],
+        rows=(), serve=taleo_business_rules, empty="")
+
+
 # One per adapter type. A type that reads more than one product has one for each, under
 # the type and the product's name.
 SAMPLES = {
@@ -675,6 +782,10 @@ SAMPLES = {
     "ripplematch": _ripplematch(),
     "rippling": _rippling(),
     "smartrecruiters": _smartrecruiters(),
+    "successfactors": _successfactors(),
+    "successfactors classic": _successfactors_classic(),
+    "taleo": _taleo(),
+    "taleo business-edition": _taleo_business(),
     "teamtailor": _teamtailor(),
     "ukg": _ukg(),
     "workable": _workable(),
@@ -685,6 +796,5 @@ SAMPLES = {
 # Types not on adapters/record.py yet. Moving one means deleting its line here and
 # giving it a sample above; a new adapter starts with a sample and never goes here.
 NOT_MOVED = {
-    "successfactors", "taleo",                                                # #105
     "workday",                                                                # #106
 }
