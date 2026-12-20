@@ -112,8 +112,16 @@ def load_json(path, default):
     return default
 
 
+@dataclass
+class BoardResult:
+    """What one board's fetch came back with. `jobs` is empty when `error` is set."""
+    name: str
+    jobs: list
+    error: str = None
+
+
 def make_fetcher(config):
-    """Build fetch_board(board) -> (name, jobs, error) from a loaded config.
+    """Build fetch_board(board) -> BoardResult from a loaded config.
 
     Also applies the config's process-wide adapter knobs (`request_delay_scale`,
     `workday_pod_limit`, both required). Call it once, before any fetch: Workday's
@@ -140,11 +148,11 @@ def make_fetcher(config):
         kind = board.get("type", "workday")
         adapter = ADAPTERS.get(kind)
         if not adapter:
-            return name, [], f"no adapter for type '{kind}'"
+            return BoardResult(name, [], f"no adapter for type '{kind}'")
         try:
-            return name, adapter({**defaults, **board}), None
+            return BoardResult(name, adapter({**defaults, **board}))
         except Exception as e:
-            return name, [], str(e)
+            return BoardResult(name, [], str(e))
 
     return fetch_board
 
@@ -212,43 +220,46 @@ class RunResult:
     seen: set        # seen ids to persist after this run
 
 
-def run(boards, fetch, seen, filters, *, workers, raw=False, on_board=None):
-    """Fetch every board concurrently, then diff against `seen` and filter.
-
-    A job is new if its id is in neither `seen` nor earlier in this run. A normal
-    run shows new jobs that pass `filters` and marks only those seen — so loosening
-    a filter later still surfaces what it used to hide. `raw` shows every new job
-    and marks nothing seen: it's a read-only look. `seen` itself is not mutated.
+def fetch_boards(boards, fetch, *, workers, on_board=None):
+    """The fetch step: fetch every board concurrently and return [(board, BoardResult)],
+    in _schedule() order. `fetch` is make_fetcher's fetch_board.
 
     `on_board(done, total, name, elapsed, jobs, error)` is called per board as it
-    completes, from the calling thread.
+    completes, from the calling thread. It's for progress only.
     """
     def timed(board):
         start = time.monotonic()
         return fetch(board), time.monotonic() - start
 
-    results = []
     # Not `with`: its exit waits for every queued board, which would swallow a Ctrl+C.
     pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="jobwatch")
     try:
-        futures = [pool.submit(timed, b) for b in _schedule(boards)]
-        for done, fut in enumerate(as_completed(futures), 1):
-            (name, jobs, error), elapsed = fut.result()
-            results.append((name, jobs, error))
+        pairs = [(b, pool.submit(timed, b)) for b in _schedule(boards)]
+        for done, fut in enumerate(as_completed([f for _, f in pairs]), 1):
+            result, elapsed = fut.result()
             if on_board:
-                on_board(done, len(futures), name, elapsed, jobs, error)
+                on_board(done, len(pairs), result.name, elapsed, result.jobs, result.error)
     except BaseException:
         pool.shutdown(wait=False, cancel_futures=True)
         raise
     pool.shutdown()
+    return [(b, fut.result()[0]) for b, fut in pairs]
 
-    # Diff + filter sequentially — keeps `seen` mutation single-threaded.
+
+def choose_jobs(results, seen, filters, *, raw=False):
+    """The choosing step: diff fetch_boards' results against `seen` and filter them.
+
+    A job is new if its id is in neither `seen` nor earlier in this run. A normal
+    run shows new jobs that pass `filters` and marks only those seen — so loosening
+    a filter later still surfaces what it used to hide. `raw` shows every new job
+    and marks nothing seen: it's a read-only look. `seen` itself is not mutated.
+    """
     seen_after, shown, new_jobs, failed = set(seen), set(), [], []
-    for name, jobs, error in results:
-        if error:
-            failed.append((name, error))
+    for _board, result in results:
+        if result.error:
+            failed.append((result.name, result.error))
             continue
-        for job in jobs:
+        for job in result.jobs:
             if job["id"] in seen or job["id"] in shown:
                 continue
             if raw or matches(job, filters):
@@ -259,6 +270,12 @@ def run(boards, fetch, seen, filters, *, workers, raw=False, on_board=None):
 
     new_jobs.sort(key=lambda j: (j["company"], j["title"]))
     return RunResult(new_jobs=new_jobs, failed=sorted(failed), seen=seen_after)
+
+
+def run(boards, fetch, seen, filters, *, workers, raw=False, on_board=None):
+    """One whole run: fetch_boards, then choose_jobs."""
+    results = fetch_boards(boards, fetch, workers=workers, on_board=on_board)
+    return choose_jobs(results, seen, filters, raw=raw)
 
 
 def report_lines(result):

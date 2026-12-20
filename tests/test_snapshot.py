@@ -2,7 +2,7 @@
 
 A snapshot maps each board to {job id: location} plus its fetch error; a diff of
 two snapshots is what proves "other boards unchanged". Fetchers are injected, the
-same shape as jobwatch.make_fetcher's fetch_board(board) -> (name, jobs, error).
+same shape as jobwatch.make_fetcher's fetch_board(board) -> BoardResult.
 """
 
 import contextlib
@@ -32,8 +32,8 @@ def scripted(responses):
     def fetch(board):
         got = responses[board["url"]]
         if isinstance(got, str):
-            return board["name"], [], got
-        return board["name"], got, None
+            return jobwatch.BoardResult(board["name"], [], got)
+        return jobwatch.BoardResult(board["name"], got)
     return fetch
 
 
@@ -78,12 +78,20 @@ class TestTakeSnapshot(unittest.TestCase):
 
         def fetch(board):
             names.append(board["name"])
-            return board["name"], [], None
+            return jobwatch.BoardResult(board["name"], [])
 
         boards = [{"name": "Veralto", "type": "workday", "url": "https://wd"},
                   {"name": "Veralto", "type": "phenom", "url": "https://ph"}]
         snapshot.take_snapshot(boards, fetch, workers=1)
         self.assertEqual(names, ["Veralto", "Veralto"])
+
+    def test_progress_names_boards_by_key(self):
+        boards = [{"name": "Veralto", "type": "workday", "url": "https://wd"},
+                  {"name": "Veralto", "type": "phenom", "url": "https://ph"}]
+        shown = []
+        snapshot.take_snapshot(boards, scripted({"https://wd": [], "https://ph": []}), workers=2,
+                               on_board=lambda done, total, key, *_: shown.append(key))
+        self.assertCountEqual(shown, ["Veralto (workday)", "Veralto (phenom)"])
 
 
 def snap(**boards):

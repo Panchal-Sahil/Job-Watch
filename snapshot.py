@@ -12,7 +12,7 @@ import argparse
 import json
 import sys
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -57,7 +57,7 @@ def take_snapshot(boards, fetch, *, workers, on_board=None):
     {"boards": {key: {"type", "url", "error", "jobs": {job id: location}}}}.
 
     `fetch` is make_fetcher's fetch_board; a board's error is recorded, not raised.
-    `on_board` is passed through to jobwatch.run().
+    `on_board` is passed through to jobwatch.fetch_boards(), with the key as the name.
     """
     boards = _unique(boards)
     key_of = {id(b): k for b, k in zip(boards, _board_keys(boards))}
@@ -65,26 +65,14 @@ def take_snapshot(boards, fetch, *, workers, on_board=None):
     def keyed_fetch(board):
         # Report under the key, but hand the adapter the untouched board: it uses
         # board["name"] as each job's company.
-        _, jobs, error = fetch(board)
-        return key_of[id(board)], jobs, error
-
-    results = {}
-
-    def capture(done, total, key, elapsed, jobs, error):
-        results[key] = (jobs, error)
-        if on_board:
-            on_board(done, total, key, elapsed, jobs, error)
-
-    # raw + empty seen: run() filters nothing and its seen set is thrown away.
-    jobwatch.run(boards, keyed_fetch, set(), {}, workers=workers, raw=True,
-                 on_board=capture)
+        return replace(fetch(board), name=key_of[id(board)])
 
     out = {}
-    for b in boards:
-        key = key_of[id(b)]
-        jobs, error = results[key]
-        out[key] = {"type": b.get("type"), "url": b.get("url"), "error": error,
-                    "jobs": {} if error else {j["id"]: j["location"] for j in jobs}}
+    for b, result in jobwatch.fetch_boards(boards, keyed_fetch, workers=workers,
+                                           on_board=on_board):
+        out[result.name] = {
+            "type": b.get("type"), "url": b.get("url"), "error": result.error,
+            "jobs": {} if result.error else {j["id"]: j["location"] for j in result.jobs}}
     return {"boards": out}
 
 

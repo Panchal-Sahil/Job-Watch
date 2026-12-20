@@ -338,8 +338,8 @@ class TestMakeFetcher(unittest.TestCase):
         seen = {}
         with mock.patch.dict(jobwatch.ADAPTERS,
                              {"fake": lambda b: seen.update(b) or []}):
-            name, jobs, error = jobwatch.make_fetcher(config)({**board, "type": "fake"})
-        self.assertIsNone(error)
+            result = jobwatch.make_fetcher(config)({**board, "type": "fake"})
+        self.assertIsNone(result.error)
         return seen
 
     def test_injects_title_ok_predicate(self):
@@ -377,9 +377,9 @@ class TestMakeFetcher(unittest.TestCase):
 
     def test_unknown_type_returns_error_not_raise(self):
         fetch = jobwatch.make_fetcher(CONFIG)
-        name, jobs, error = fetch({"name": "Acme", "type": "nope"})
-        self.assertEqual(jobs, [])
-        self.assertIn("no adapter", error)
+        result = fetch({"name": "Acme", "type": "nope"})
+        self.assertEqual(result.jobs, [])
+        self.assertIn("no adapter", result.error)
 
     def test_adapter_exception_becomes_error(self):
         def boom(board):
@@ -387,14 +387,86 @@ class TestMakeFetcher(unittest.TestCase):
 
         with mock.patch.dict(jobwatch.ADAPTERS, {"fake": boom}):
             fetch = jobwatch.make_fetcher(CONFIG)
-            name, jobs, error = fetch({"name": "Acme", "type": "fake"})
-        self.assertEqual(jobs, [])
-        self.assertEqual(error, "kaboom")
+            result = fetch({"name": "Acme", "type": "fake"})
+        self.assertEqual(result, jobwatch.BoardResult("Acme", [], "kaboom"))
+
+    def test_success_is_a_named_result(self):
+        with mock.patch.dict(jobwatch.ADAPTERS, {"fake": lambda b: [posting("a:1")]}):
+            result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
+        self.assertEqual(result.name, "Acme")
+        self.assertEqual([j["id"] for j in result.jobs], ["a:1"])
+        self.assertIsNone(result.error)
 
 
 def posting(jid, title="Software Intern", location="Toronto, ON", company="Acme"):
     return {"id": jid, "title": title, "location": location,
             "posted": "2026-11-01", "url": f"https://x/{jid}", "company": company}
+
+
+class TestChooseJobs(unittest.TestCase):
+    """The choosing step on its own: scripted fetch results in, RunResult out. No
+    fetcher and no thread pool."""
+
+    def _choose(self, *results, seen=(), raw=False):
+        pairs = [({"name": r.name}, r) for r in results]
+        return jobwatch.choose_jobs(pairs, set(seen), FILTERS, raw=raw)
+
+    def test_only_matches_are_shown_and_marked_seen(self):
+        res = self._choose(jobwatch.BoardResult("Acme", [
+            posting("a:1"),
+            posting("a:2", title="Marketing Manager"),
+            posting("a:3", location="Austin, United States")]))
+        self.assertEqual([j["id"] for j in res.new_jobs], ["a:1"])
+        self.assertEqual(res.seen, {"a:1"})
+
+    def test_seen_job_stays_hidden_and_stays_seen(self):
+        res = self._choose(jobwatch.BoardResult("Acme", [posting("a:1"), posting("a:2")]),
+                           seen={"a:1", "gone:9"})
+        self.assertEqual([j["id"] for j in res.new_jobs], ["a:2"])
+        self.assertEqual(res.seen, {"a:1", "a:2", "gone:9"})
+
+    def test_raw_skips_the_filters_but_not_the_seen_check(self):
+        res = self._choose(jobwatch.BoardResult("Acme", [
+            posting("a:1"), posting("a:2", title="Marketing Manager")]),
+            seen={"a:1"}, raw=True)
+        self.assertEqual([j["id"] for j in res.new_jobs], ["a:2"])
+        self.assertEqual(res.seen, {"a:1"})  # raw marks nothing
+
+    def test_failed_boards_are_listed_by_name(self):
+        res = self._choose(jobwatch.BoardResult("Zed", [], "HTTP 500"),
+                           jobwatch.BoardResult("Good", [posting("g:1")]),
+                           jobwatch.BoardResult("Acme", [], "timeout"))
+        self.assertEqual(res.failed, [("Acme", "timeout"), ("Zed", "HTTP 500")])
+        self.assertEqual([j["id"] for j in res.new_jobs], ["g:1"])
+
+
+class TestFetchBoards(unittest.TestCase):
+    """The fetch step on its own: every board comes back paired with its result."""
+
+    def test_pairs_each_result_with_its_board(self):
+        """Two boards can share a name, so the name alone can't say whose result it is.
+        The greenhouse board is made to finish last."""
+        others_done = threading.Semaphore(0)
+
+        def fetch(board):
+            if board["url"] == "https://gh":
+                for _ in range(2):
+                    others_done.acquire(timeout=5)
+            else:
+                others_done.release()
+            error = "HTTP 500" if board["url"] == "https://bust" else None
+            return jobwatch.BoardResult(board["name"], [] if error else [posting(board["url"])],
+                                        error)
+
+        boards = [{"name": "Acme", "type": "greenhouse", "url": "https://gh"},
+                  {"name": "Acme", "type": "avature", "url": "https://av"},
+                  {"name": "Bust", "type": "lever", "url": "https://bust"}]
+        got = jobwatch.fetch_boards(boards, fetch, workers=3)
+        self.assertEqual(len(got), 3)
+        by_url = {b["url"]: r for b, r in got}
+        self.assertEqual([j["id"] for j in by_url["https://gh"].jobs], ["https://gh"])
+        self.assertEqual([j["id"] for j in by_url["https://av"].jobs], ["https://av"])
+        self.assertEqual(by_url["https://bust"].error, "HTTP 500")
 
 
 class TestRun(unittest.TestCase):
@@ -405,7 +477,9 @@ class TestRun(unittest.TestCase):
         """responses: {board name: list of jobs, or an error string}."""
         def fetch(board):
             got = responses[board["name"]]
-            return (board["name"], [], got) if isinstance(got, str) else (board["name"], got, None)
+            if isinstance(got, str):
+                return jobwatch.BoardResult(board["name"], [], got)
+            return jobwatch.BoardResult(board["name"], got)
 
         boards = [{"name": n, "type": "greenhouse", "url": "https://x"} for n in responses]
         return jobwatch.run(boards, fetch, set(seen), filters, workers=2, raw=raw)
@@ -458,7 +532,8 @@ class TestRun(unittest.TestCase):
     def test_input_seen_is_not_mutated(self):
         seen = {"old"}
         jobwatch.run([{"name": "A", "type": "greenhouse", "url": "https://x"}],
-                     lambda b: ("A", [posting("a:1")], None), seen, FILTERS, workers=1)
+                     lambda b: jobwatch.BoardResult("A", [posting("a:1")]), seen, FILTERS,
+                     workers=1)
         self.assertEqual(seen, {"old"})
 
     def test_new_jobs_sorted_by_company_then_title(self):
@@ -470,7 +545,8 @@ class TestRun(unittest.TestCase):
     def test_on_board_reports_every_board(self):
         calls = []
         boards = [{"name": n, "type": "greenhouse", "url": "https://x"} for n in "ABC"]
-        jobwatch.run(boards, lambda b: (b["name"], [], None), set(), FILTERS, workers=2,
+        jobwatch.run(boards, lambda b: jobwatch.BoardResult(b["name"], []), set(), FILTERS,
+                     workers=2,
                      on_board=lambda done, total, name, *_: calls.append((done, total, name)))
         self.assertEqual(sorted(c[0] for c in calls), [1, 2, 3])
         self.assertEqual({c[2] for c in calls}, set("ABC"))
@@ -485,7 +561,7 @@ class TestRun(unittest.TestCase):
             if len(fetched) == 2:  # in flight when the interrupt lands
                 release.wait(timeout=5)
                 worker_done.set()
-            return board["name"], [], None
+            return jobwatch.BoardResult(board["name"], [])
 
         def interrupt(*_):
             raise KeyboardInterrupt
