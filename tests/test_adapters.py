@@ -19,6 +19,7 @@ import os
 import sys
 import tempfile
 import unittest
+from html import escape
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
@@ -2875,6 +2876,53 @@ class TestPhenom(AdapterTestCase):
         self.assertEqual(jobs[0]["url"],
                          "https://acme.wd5.myworkdayjobs.com/site/job/Loc/Title_R-99")
 
+    BASE_LANDING = ('<html><head><script>var phApp = {"widgetApiEndpoint": '
+                    '"https://careers.acme.com/widgets", "baseUrl": '
+                    '"https://careers.acme.com/global/en/", "locale": "en_global", '
+                    '"country": "global", "pageId": "page1"};</script></head></html>')
+
+    def _unlinked(self, board_url, landing, widgets):
+        """The job fetch_phenom builds from a posting with no applyUrl (BRP's
+        `externalApply: false`), on the board at `board_url`."""
+        posting = {k: v for k, v in self._job(0).items() if k != "applyUrl"}
+        data = {"refineSearch": {"totalHits": 1, "data": {"jobs": [posting]}}}
+        [job], _ = self.run_adapter(
+            phenom, phenom.fetch_phenom, {"url": board_url},
+            [("GET", board_url, jresp(text=landing)),
+             ("POST", widgets, jresp(payload=data))])
+        return job
+
+    def test_posting_without_apply_url_links_its_job_page(self):
+        """The site's baseUrl plus job/<jobId> is the posting's own page; the id
+        doesn't move, so seen.json still knows the job."""
+        job = self._unlinked("https://careers.acme.com", self.BASE_LANDING,
+                             "careers.acme.com/widgets")
+        self.assertEqual(job["url"], "https://careers.acme.com/global/en/job/J0")
+        self.assertEqual(job["id"], "phenom:careers.acme.com:J0")
+
+    def test_job_page_keeps_the_sub_site_prefix(self):
+        """PwC's campus postings live under /campus/ (the baseUrl alone is 410)."""
+        landing = self.BASE_LANDING.replace("/global/en/", "/ca/en/")
+        job = self._unlinked("https://careers.acme.com/campus/ca/en/search-results",
+                             landing, "careers.acme.com/campus/widgets")
+        self.assertEqual(job["url"], "https://careers.acme.com/campus/ca/en/job/J0")
+
+    def test_posting_without_apply_url_or_base_url_keeps_the_board_url(self):
+        job = self._unlinked("https://careers.acme.com/careers", self.LANDING,
+                             "careers.acme.com/api/widgets")
+        self.assertEqual(job["url"], "https://careers.acme.com/careers")
+
+    def test_posting_without_job_id_keeps_the_board_url(self):
+        """jobSeqNo still keys the job, but it is not the page's path."""
+        posting = {"jobSeqNo": "ACMEJ0", "title": "Intern", "cityStateCountry": "Toronto"}
+        data = {"refineSearch": {"totalHits": 1, "data": {"jobs": [posting]}}}
+        [job], _ = self.run_adapter(
+            phenom, phenom.fetch_phenom, {"url": "https://careers.acme.com"},
+            [("GET", "https://careers.acme.com", jresp(text=self.BASE_LANDING)),
+             ("POST", "careers.acme.com/widgets", jresp(payload=data))])
+        self.assertEqual((job["id"], job["url"]),
+                         ("phenom:careers.acme.com:ACMEJ0", "https://careers.acme.com"))
+
     def test_native_phenom_keeps_phenom_id(self):
         """Non-Workday applyUrls keep the phenom: prefix."""
         data = {"refineSearch": {"totalHits": 1, "data": {"jobs": [self._job(0)]}}}
@@ -2890,9 +2938,10 @@ class TestPhenomDescribe(AdapterTestCase):
     """The inbox's description hook follows the job's link. Most Phenom postings link
     to Workday (1398 of 1398 Workday links in 2026-12-20's config were
     `<host>/<site>/job/...`, under the tenant id prefix): those go through Workday's own
-    hook, as the Workday page's JobPosting text is flattened. A link to any other site
-    is read for its JobPosting (Snowflake's Ashby pages). A posting without a link
-    carries the board's URL, the search page."""
+    hook, as the Workday page's JobPosting text is flattened. A Phenom job page (a
+    posting without an applyUrl links there) is read for its `phApp.ddo` job; any other
+    page for its JobPosting (Snowflake's Ashby pages). A posting on a site with no
+    baseUrl carries the board's URL, the search page."""
 
     BOARD = {"type": "phenom", "url": "https://careers.acme.com/careers"}
     WORKDAY_URL = "https://acme.wd3.myworkdayjobs.com/External/job/Toronto/Data-Intern_R1"
@@ -2929,7 +2978,47 @@ class TestPhenomDescribe(AdapterTestCase):
         self.assertEqual(text, "Build things.")
         self.assertEqual([c[1] for c in calls], [url])
 
+    @staticmethod
+    def phenom_page(ld_description, description):
+        """A Phenom job page: its JobPosting's description is `ld_description` as the
+        site writes it, and `phApp.ddo` holds the job with `description` (HTML)."""
+        ddo = {"jobDetail": {"status": 200, "data": {"job": {
+            "jobId": "J0", "description": description}}}}
+        ld = ("" if ld_description is None else json.dumps(
+            {"@context": "https://schema.org", "@type": "JobPosting",
+             "title": "Data Intern", "description": ld_description}))
+        return (f'<html><script type="application/ld+json">{ld}</script>'
+                f'<script>phApp.ddo = {json.dumps(ddo)}; phApp.x = {{}};</script></html>')
+
+    def unlinked_job(self):
+        """A job fetch_phenom links to its page on the site (no applyUrl, a baseUrl)."""
+        posting = {"jobId": "J0", "title": "Data Intern", "cityStateCountry": "Toronto"}
+        data = {"refineSearch": {"totalHits": 1, "data": {"jobs": [posting]}}}
+        [job], _ = self.run_adapter(phenom, phenom.fetch_phenom, self.BOARD, [
+            ("GET", "careers.acme.com/careers", jresp(text=TestPhenom.BASE_LANDING)),
+            ("POST", "careers.acme.com/widgets", jresp(payload=data))])
+        return job
+
+    def test_own_job_page_is_plain_text_from_its_ddo(self):
+        """BRP, OpenText and Lilly write the JobPosting's description HTML-escaped, so
+        that reads as literal tags; the page's phApp.ddo job holds the HTML itself.
+        A brace inside the description doesn't end the job early."""
+        html = '<p class="MsoNormal">Build {things.</p><ul><li>SQL</li></ul>'
+        url = "https://careers.acme.com/global/en/job/J0"
+        text, calls = self.describe(self.unlinked_job(), [
+            ("GET", url, jresp(text=self.phenom_page(escape(html), html)))])
+        self.assertEqual(text, "Build {things.\n\n- SQL")
+        self.assertEqual([c[1] for c in calls], [url])
+
+    def test_own_job_page_without_a_job_posting_reads_its_ddo(self):
+        """Bell and PwC campus pages carry an empty JobPosting block."""
+        text, _ = self.describe(self.unlinked_job(), [
+            ("GET", "/global/en/job/J0",
+             jresp(text=self.phenom_page(None, "<p>Build things.</p>")))])
+        self.assertEqual(text, "Build things.")
+
     def test_posting_without_a_link_is_blank_without_a_request(self):
+        """No applyUrl and no baseUrl: the job has the board's URL, the search page."""
         text, calls = self.describe(self.job(""), [])
         self.assertEqual((text, calls), ("", []))
 

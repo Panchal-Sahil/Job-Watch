@@ -387,12 +387,13 @@ class TestPhenomRecords(unittest.TestCase):
                            "applyUrl": "https://acme.wd5.myworkdayjobs.com/site/job/R1"})
         self.assertEqual([j["id"] for j in jobs], ["acme:R1"])
 
-    def test_posting_without_a_link_gets_the_boards(self):
-        """PwC sends an empty applyUrl for some of its postings."""
+    def test_posting_without_a_link_gets_its_job_page(self):
+        """PwC sends an empty applyUrl for some of its postings: the site's baseUrl
+        has the job's own page (#162)."""
         for empty in ("", None):
             with self.subTest(applyUrl=empty):
                 [job] = self._jobs({"jobId": "R1", "title": "Dev", "applyUrl": empty})
-                self.assertEqual(job["url"], SAMPLES["phenom"].board["url"])
+                self.assertEqual(job["url"], "https://careers.acme.com/ca/en/job/R1")
 
 
 class TestEightfoldRecords(unittest.TestCase):

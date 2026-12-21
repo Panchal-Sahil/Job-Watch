@@ -6,21 +6,28 @@ It searches by keyword: each term in the board's `"query"` (else the top-level
 by the site's own id. With no terms at all it runs one empty search, which
 returns every job on the site.
 
+A posting's link is its `applyUrl`. One without (BRP's 273 of 273 on 2026-12-21,
+`externalApply: false`) links to its own page, `<baseUrl>job/<jobId>` under the board
+URL's sub-site prefix, as PwC's campus pages are only found there. With no `baseUrl`
+or no `jobId` it keeps the board's URL, the search page. The id never depends on it.
+
 The inbox step's description (`describe`) follows the job's link. A Workday link
 (most of them) goes through Workday's own hook, as the Workday page's JobPosting text
 is flattened: the link is `<host>/<site>/job/...` and the job id carries the tenant
-as its prefix (1398 of 1398 Workday links on 2026-12-20). A link to any other site
-is read for its JobPosting (Snowflake's Ashby pages). A posting without a link has
-the board's URL, the search page, so it gets no description.
+as its prefix (1398 of 1398 Workday links on 2026-12-20). Any other page is read
+once: a Phenom job page's `phApp.ddo` job holds the description as HTML, where its
+JobPosting is HTML-escaped twice (BRP, OpenText, Lilly) or empty (Bell, PwC campus).
+A page without one is read for its JobPosting (Snowflake's Ashby pages). A posting
+with the board's URL gets no description.
 """
 
 import html
 import json
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from adapters import workday
-from adapters.common import (BROWSER_UA, HTTP, declared_total, job_page_description,
-                             polite_sleep, TIMEOUT)
+from adapters.common import (BROWSER_UA, HTTP, declared_total, html_to_text, job_page_html,
+                             ld_description, polite_sleep, TIMEOUT)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 _PAGE_SIZE = 100
@@ -32,20 +39,22 @@ def _on_workday(host):
 
 
 def _extract_js_object(text, marker):
-    """Pull the first balanced {...} JSON object after `marker`."""
+    """The JSON object that starts at the first "{" after `marker`, or None. Parsed as
+    JSON, so a brace inside a string (a description's) doesn't end it."""
     i = text.find(marker)
     if i < 0:
         return None
     i = text.find("{", i)
-    depth = 0
-    for j in range(i, len(text)):
-        if text[j] == "{":
-            depth += 1
-        elif text[j] == "}":
-            depth -= 1
-            if depth == 0:
-                return drop_nulls(json.loads(text[i : j + 1]))
-    return None
+    if i < 0:
+        return None
+    return drop_nulls(json.JSONDecoder().raw_decode(text, i)[0])
+
+
+def _job_page(job_base, job_id):
+    """The posting's own page under `job_base`, or "" (the board's URL) without one."""
+    if not job_base or is_blank(job_id):
+        return ""
+    return job_base + quote(str(job_id).strip(), safe="")
 
 
 def fetch_phenom(board):
@@ -64,14 +73,19 @@ def fetch_phenom(board):
 
     # Some sites serve different job pools under a path prefix (e.g. /campus/).
     # phApp.widgetApiEndpoint always points to root /widgets.
+    # A posting with no applyUrl has its own page at <baseUrl>job/<jobId>, under the
+    # same prefix. With no baseUrl it keeps the board's URL.
     base_url = cfg.get("baseUrl")
+    job_base = None
     if base_url:
         url_path = urlparse(url).path
-        base_path = urlparse(base_url).path
-        idx = url_path.find(base_path)
+        base = urlparse(base_url)
+        idx = url_path.find(base.path)
         if idx > 0:
             ep = urlparse(endpoint)
             endpoint = ep._replace(path=url_path[:idx] + ep.path).geturl()
+            base = base._replace(path=url_path[:idx] + base.path)
+        job_base = base.geturl().rstrip("/") + "/job/"
 
     terms = board.get("query") or [""]
     if isinstance(terms, str):
@@ -113,7 +127,7 @@ def fetch_phenom(board):
                     location=join_places("; ", locs) if len(locs) > 1 else (
                         p.get("cityStateCountry") or p.get("cityState") or p.get("location")),
                     posted=(p.get("postedDate") or p.get("dateCreated") or "")[:10],
-                    url=apply.removesuffix("/apply"),
+                    url=apply.removesuffix("/apply") or _job_page(job_base, p.get("jobId")),
                     company=company,
                 )
                 # Postings with no id would all share one key, so they merge on the job's.
@@ -132,4 +146,9 @@ def describe(job, board):
     if _on_workday(link.netloc):
         site = link.path.strip("/").partition("/")[0]
         return workday.describe(job, {"url": f"https://{link.netloc}/{site}"})
-    return job_page_description(job, board)
+    page = job_page_html(job, board)
+    detail = (_extract_js_object(page, "phApp.ddo") or {}).get("jobDetail") or {}
+    description = ((detail.get("data") or {}).get("job") or {}).get("description")
+    if isinstance(description, str) and not is_blank(description):
+        return html_to_text(description)
+    return ld_description(page)
