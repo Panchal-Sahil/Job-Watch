@@ -136,6 +136,16 @@ class TestElementsHtml(unittest.TestCase):
                          ["Text"])
 
 
+class TestJsUnescape(unittest.TestCase):
+    def test_decodes_a_js_string_literals_escapes(self):
+        """Hex and unicode escapes give their character; any other escaped character
+        stands for itself (Zoho Recruit's embedded jobs record, 2026-12-21)."""
+        literal = (r"{\x22a\x22:\x22<p id=\\\x22d\\\x22>x \x26amp; caf\u00e9<\\\/p>\x22,"
+                   r"\x22b\x22:\x222026\-11\x22}")
+        self.assertEqual(common.js_unescape(literal),
+                         r'{"a":"<p id=\"d\">x &amp; café<\/p>","b":"2026-11"}')
+
+
 class TestHtmlToText(unittest.TestCase):
 
     def test_paragraphs_and_headings_are_separated_by_a_blank_line(self):

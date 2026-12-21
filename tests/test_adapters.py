@@ -130,7 +130,8 @@ class TestDescribeHooks(unittest.TestCase):
         for kind in ["workday", "recruitee", "phenom", "radancy", "lever", "ashby",
                      "eightfold", "jazzhr", "successfactors", "greenhouse", "oracle",
                      "smartrecruiters", "bamboohr", "workable", "adp", "rippling", "taleo",
-                     "ukg", "yello", "dayforce", "jobvite", "avature"]:
+                     "ukg", "yello", "dayforce", "jobvite", "avature", "zohorecruit",
+                     "pinpoint", "teamtailor"]:
             with self.subTest(kind=kind):
                 self.assertIsNotNone(adapter_hook(kind, "describe"))
 
@@ -4383,6 +4384,56 @@ class TestZohoRecruit(AdapterTestCase):
         self.assertEqual(jobs, [])
 
 
+class TestZohoRecruitDescribe(MarkupDescribeCase, unittest.TestCase):
+    """The job page embeds its posting's record as `var jobs = JSON.parse('[...]')`, a
+    JS string around JSON, with `Job_Description` on every tenant; the listing's jobs
+    input has it only on some (Karbon Digital, not SquareShift, 2026-12-21)."""
+
+    MODULE = zohorecruit
+    BOARD = {"type": "zohorecruit", "url": "https://squareshift.zohorecruit.com/jobs/Careers"}
+    JOB_URL = ("https://squareshift.zohorecruit.com/jobs/Careers/612657000010949001/"
+               "Security-Engineer")
+    # Trimmed from SquareShift's page: JSON's \" and \/ inside JS's \x22 and \\.
+    RECORD = (r"{\x22Salary\x22:null,\x22Posting_Title\x22:\x22Security Engineer\x22,"
+              r"\x22Job_Description\x22:\x22<span id=\\\x22spandesc\\\x22><p>Build things"
+              r" \x26amp; ship.<\\\/p><ul><li>Python<\\\/li><\\\/ul><br\/><\\\/span>\x22,"
+              r"\x22Date_Opened\x22:\x222026\-11\-13\x22,\x22id\x22:\x22612657000010949001\x22}")
+
+    def job(self, url=None):
+        return {**super().job(url), "id": "zohorecruit:612657000010949001"}
+
+    @staticmethod
+    def page(*records):
+        return ("<script>var csrfParamName = \"crmcsrfparam\";\nvar CVRCust = {};\n"
+                f"var jobs = JSON.parse('[{','.join(records)}]');\n"
+                "var page_id  = '612657000000326267';</script>")
+
+    def test_description_from_the_embedded_record(self):
+        text, calls = self.describe(self.page(self.RECORD))
+        self.assertEqual(text, "Build things & ship.\n\n- Python")
+        self.assertEqual(calls, [self.JOB_URL])
+
+    def test_record_is_picked_by_the_jobs_id(self):
+        other = (r"{\x22Job_Description\x22:\x22<p>Not this<\\\/p>\x22,"
+                 r"\x22id\x22:\x22612657000010940000\x22}")
+        text, _ = self.describe(self.page(other, self.RECORD))
+        self.assertEqual(text, "Build things & ship.\n\n- Python")
+
+    def test_record_without_a_description_is_blank(self):
+        text, _ = self.describe(self.page(
+            r"{\x22Job_Description\x22:null,\x22id\x22:\x22612657000010949001\x22}"))
+        self.assertEqual(text, "")
+
+    def test_record_that_isnt_json_raises(self):
+        with self.assertRaises(ValueError):
+            self.describe(self.page(r"{id: 1}"))
+
+    def test_closed_posting_is_blank(self):
+        """An unknown job id gets a page with no jobs record (SquareShift, 2026-12-21)."""
+        text, _ = self.describe("<script>var page_id  = '612657000000326267';</script>")
+        self.assertEqual(text, "")
+
+
 class TestJobviteDescribe(MarkupDescribeCase, unittest.TestCase):
     """The description is the job page's `jv-job-detail-description` div, on every
     tenant; only some (Ornge, not Nutanix, 2026-12-21) add a JobPosting."""
@@ -5951,6 +6002,15 @@ class TestTeamtailor(AdapterTestCase):
                           "teamtailor:careers.keepit.com:8868049"])
 
 
+class TestTeamtailorDescribe(JobPageDescribeCase, unittest.TestCase):
+    """The job page carries a JobPosting whose description is the feed item's own
+    (careers.keepit.com, careers.kensingtonhealth.org, 2026-12-21)."""
+
+    MODULE = teamtailor
+    BOARD = {"type": "teamtailor", "url": "https://careers.keepit.com/jobs"}
+    JOB_URL = "https://careers.keepit.com/jobs/8905750-regional-partner-manager-uk-i"
+
+
 class TestRecruitee(AdapterTestCase):
     """A Recruitee career site serves every published offer as JSON at
     <tenant>.recruitee.com/api/offers/ (shaped like huaweicanada.recruitee.com)."""
@@ -6118,6 +6178,16 @@ class TestPinpoint(AdapterTestCase):
     def test_empty_board(self):
         jobs, _ = self._run([])
         self.assertEqual(jobs, [])
+
+
+class TestPinpointDescribe(JobPageDescribeCase, unittest.TestCase):
+    """The posting page carries a JobPosting with every part postings.json sends
+    (description, responsibilities, skills, benefits) under their headings; a posting's
+    own .json answers 406 (www.lifeatvena.com, 2026-12-21)."""
+
+    MODULE = pinpoint
+    BOARD = {"type": "pinpoint", "url": "https://www.lifeatvena.com/"}
+    JOB_URL = "https://www.lifeatvena.com/en/postings/8119f524-4c19-4796-a487-a7f80a8707c7"
 
 
 if __name__ == "__main__":

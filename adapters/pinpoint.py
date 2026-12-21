@@ -11,12 +11,16 @@ the tenant's own label when it names more
 place the country appears.
 A company page that only links to its Pinpoint site isn't detected by probe:
 probe the pinpointhq.com link instead.
+
+A posting's page carries a JobPosting with all of its parts (description,
+responsibilities, skills, benefits) under their headings, so `describe` reads the
+page; the posting's own .json answers 406.
 """
 
 import re
 from urllib.parse import urlparse
 
-from adapters.common import HEADERS, HTTP, TIMEOUT
+from adapters.common import HEADERS, HTTP, TIMEOUT, job_page_description
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 
@@ -59,3 +63,8 @@ def fetch_pinpoint(board):
             company=board.get("name") or host,
         ))
     return jobs
+
+
+def describe(job, board):
+    """The job's description, from its posting page (module docstring)."""
+    return job_page_description(job, board)

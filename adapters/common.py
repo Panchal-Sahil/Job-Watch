@@ -157,6 +157,16 @@ _LD_JSON = re.compile(
     re.IGNORECASE | re.DOTALL)
 
 
+_JS_ESCAPE = re.compile(r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|(.))", re.S)
+
+
+def js_unescape(s):
+    """The value of a JS string literal, given what's between its quotes: `\\xNN` and
+    `\\uNNNN` give their character, and any other escaped character stands for itself."""
+    return _JS_ESCAPE.sub(lambda m: chr(int(m.group(1) or m.group(2), 16))
+                          if (m.group(1) or m.group(2)) else m.group(3), s)
+
+
 def page_html(url):
     """The HTML of the page at `url`, read as UTF-8 when it declares no charset.
     Raises when the page fails."""

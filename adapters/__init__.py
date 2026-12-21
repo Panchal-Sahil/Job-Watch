@@ -77,8 +77,9 @@ from the job page's schema.org JobPosting data (via `page_description(url)`), an
 heading). A type whose job pages mark the description some other way parses
 `job_page_html(job, board)` itself: `elements_html(page, match)` gives the inner HTML of
 the elements that mark it (`has_class` matches one class), as successfactors.py uses it,
-`element_text(page, match)` the first one's text, as yello.py uses it, and
-`ld_description(page)` reads a JobPosting from a page in hand.
+`element_text(page, match)` the first one's text, as yello.py uses it,
+`ld_description(page)` reads a JobPosting from a page in hand, and `js_unescape(s)`
+decodes data a page hands its script as a JS string literal, as zohorecruit.py does.
 
 `adapter_hook(type, name)` finds either hook: it looks in the module that defines
 `ADAPTERS[type]`.
