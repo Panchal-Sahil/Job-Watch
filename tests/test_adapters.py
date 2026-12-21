@@ -3604,6 +3604,34 @@ class TestSuccessFactorsClassic(AdapterTestCase):
         self.assertEqual(jobs[0]["location"], "Toronto, ON")
         self.assertTrue(any("tile-search-results" in c[1] for c in fake.calls))
 
+    def test_html_escaped_data_url_is_unescaped(self):
+        """The tile writes its link HTML-escaped (`&amp;` for a title's `&`, #164): the
+        job URL, and the city a tile with no location is read from, use `&`. The id
+        comes from the tile's class, so it is unchanged."""
+        tiles = (
+            '<li class="job-tile job-id-1291881847" data-url="/job/Toronto-Co-op-'
+            'Student%2C-Strategy-&amp;-Transformation-ON-M4P-1E4/1291881847/">'
+            '<span class="section-title title">Co-op Student, Strategy &amp; '
+            'Transformation</span><span class="job-location">Toronto, ON</span></li>'
+            '<li class="job-tile job-id-42" data-url="/job/Saint-Jean-&amp;-Co-QC/42/">'
+            '<span class="section-title title">R&amp;D Intern</span></li>')
+        jobs, _ = self.run_adapter(
+            successfactors, successfactors.fetch_successfactors,
+            {"name": "OEB", "url": "https://careers.oeb.ca/search/"},
+            [("GET", "careers.oeb.ca/search", jresp(text=self._search_page(2))),
+             ("POST", "/services/recruiting/v1/jobs", jresp(status=404)),
+             ("GET", "tile-search-results", jresp(text=tiles))])
+        self.assert_contract(jobs)
+        by_id = {j["id"]: j for j in jobs}
+        self.assertEqual(set(by_id), {"sf:careers.oeb.ca:1291881847", "sf:careers.oeb.ca:42"})
+        self.assertEqual(
+            by_id["sf:careers.oeb.ca:1291881847"]["url"],
+            "https://careers.oeb.ca/job/Toronto-Co-op-Student%2C-Strategy-&-Transformation"
+            "-ON-M4P-1E4/1291881847/")
+        no_location = by_id["sf:careers.oeb.ca:42"]
+        self.assertEqual(no_location["url"], "https://careers.oeb.ca/job/Saint-Jean-&-Co-QC/42/")
+        self.assertEqual(no_location["location"], "Saint, QC")
+
     @staticmethod
     def _tile(i):
         return (f'<li class="job-tile job-id-{i}" data-url="/job/Toronto-ON/{i}/">'

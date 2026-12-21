@@ -304,10 +304,11 @@ def _parse_tile(board, tile, netloc, company):
     m = _TILE_FIELDS.search(tile)
     if not m:
         return None
-    jid, data_url, title = m.group(1), m.group(2), m.group(3)
+    jid, title = m.group(1), m.group(3)
+    data_url = html.unescape(m.group(2))  # written HTML-escaped in its attribute (#164)
     ml = _TILE_LOCATION.search(tile)
     if ml:
-        location = re.sub(r"<[^>]+>|\s+", " ", ml.group(1)).strip()
+        location = html.unescape(re.sub(r"<[^>]+>|\s+", " ", ml.group(1)).strip())
     else:  # TELUS-style: recover City+PROV from slug
         parts = unquote(data_url).split("/job/")[-1].rsplit("/", 2)[0].split("-")
         city = parts[0] if parts else ""
@@ -315,7 +316,7 @@ def _parse_tile(board, tile, netloc, company):
         location = f"{city}, {prov}" if prov else city
     return make_job(board, f"sf:{netloc}", jid,
                     title=html.unescape(re.sub(r"<[^>]+>|\s+", " ", title)),
-                    location=html.unescape(location),
+                    location=location,
                     url=f"https://{netloc}{data_url}" if data_url else "",
                     company=company)
 
