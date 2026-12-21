@@ -97,7 +97,8 @@ class TestDescribeHooks(unittest.TestCase):
         """jobwatch.describe_job looks a type's hook up with adapter_hook."""
         from adapters import adapter_hook
         for kind in ["workday", "recruitee", "phenom", "radancy", "lever", "ashby",
-                     "eightfold", "jazzhr", "successfactors", "greenhouse"]:
+                     "eightfold", "jazzhr", "successfactors", "greenhouse", "oracle",
+                     "smartrecruiters", "bamboohr", "workable", "adp", "rippling"]:
             with self.subTest(kind=kind):
                 self.assertIsNotNone(adapter_hook(kind, "describe"))
 
@@ -577,6 +578,51 @@ class TestBambooHR(AdapterTestCase):
         self.assertEqual(jobs[1]["location"], "Ottawa, Ontario, Canada (Remote)")
 
 
+class ApiDescribeCase(AdapterTestCase):
+    """Base for a description hook that reads a per-job API: the job is built by the
+    adapter's own fetcher, then described offline."""
+
+    def describe(self, module, job, board, rules):
+        with fakehttp.offline(module, rules) as fake:
+            return module.describe(job, board), fake
+
+
+class TestBambooHRDescribe(ApiDescribeCase):
+    """The description comes from the careers detail JSON (Plurilock, 2026-12-20)."""
+
+    BOARD = {"url": "https://acme.bamboohr.com/careers"}
+    DETAIL = {"meta": {}, "result": {"jobOpening": {
+        "jobOpeningName": "Data Intern",
+        "description": "<p>Build things &amp; ship.</p><ul><li>Python</li></ul>"}}}
+
+    def job(self, job_id="104"):
+        listed = {"id": job_id, "jobOpeningName": "Data Intern",
+                  "location": {"city": "Ottawa", "state": "ON"}}
+        [job], _ = self.run_adapter(bamboohr, bamboohr.fetch_bamboohr, self.BOARD, [
+            ("GET", "acme.bamboohr.com/careers/list", jresp(payload={"result": [listed]}))])
+        return job
+
+    def test_description_from_the_detail_json(self):
+        text, fake = self.describe(bamboohr, self.job(), self.BOARD, [
+            ("GET", "acme.bamboohr.com/careers/104/detail", jresp(payload=self.DETAIL))])
+        self.assertEqual(text, "Build things & ship.\n\n- Python")
+        self.assertEqual([c[1] for c in fake.calls],
+                         ["https://acme.bamboohr.com/careers/104/detail"])
+
+    def test_failing_response_raises(self):
+        """A posting that is gone answers 404; the inbox step treats a raised error as
+        "not fetched"."""
+        with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
+            self.describe(bamboohr, self.job(), self.BOARD,
+                          [("GET", "acme.bamboohr.com", jresp(status=404))])
+
+    def test_posting_with_no_id_is_blank_without_a_request(self):
+        job = self.job(job_id=None)
+        self.assertEqual(job["id"], "bamboo:acme:Data Intern|Ottawa, ON")
+        text, fake = self.describe(bamboohr, job, self.BOARD, [])
+        self.assertEqual((text, fake.calls), ("", []))
+
+
 class TestRippling(AdapterTestCase):
     def test_normalizes(self):
         payload = [{"uuid": "u1", "name": "Intern",
@@ -589,6 +635,50 @@ class TestRippling(AdapterTestCase):
         self.assert_contract(jobs)
         self.assertEqual(jobs[0]["id"], "rippling:acme:u1")
         self.assertEqual(jobs[0]["location"], "Toronto")
+
+
+class TestRipplingDescribe(ApiDescribeCase):
+    """The description comes from the job by uuid, whose `description` holds two HTML
+    parts, `company` and `role` (PacketLabs and PureFacts, 2026-12-20)."""
+
+    BOARD = {"url": "https://ats.rippling.com/acme/jobs"}
+    API = "https://api.rippling.com/platform/api/ats/v1/board/acme/jobs/u1"
+
+    def job(self, board=None, uuid="u1", slug="acme"):
+        listed = {"uuid": uuid, "name": "Data Intern", "workLocation": {"label": "Toronto"},
+                  "url": "https://ats.rippling.com/acme/jobs/u1"}
+        [job], _ = self.run_adapter(rippling, rippling.fetch_rippling, board or self.BOARD, [
+            ("GET", f"board/{slug}/jobs", jresp(payload=[listed]))])
+        return job
+
+    def test_company_then_role(self):
+        detail = {"uuid": "u1", "description": {
+            "company": "<div><body><p>We build.</p></body></div>",
+            "role": "<div><body><p>Ship &amp; learn.</p><ul><li>Python</li></ul></body></div>"},
+            "jsonLd": None}
+        text, fake = self.describe(rippling, self.job(), self.BOARD,
+                                   [("GET", self.API, jresp(payload=detail))])
+        self.assertEqual(text, "We build.\n\nShip & learn.\n\n- Python")
+        self.assertEqual([c[1] for c in fake.calls], [self.API])
+
+    def test_pinned_board_slug(self):
+        board = {"url": "https://careers.acme.com/jobs", "board": "acme"}
+        detail = {"description": {"role": "<p>Ship.</p>"}}
+        text, fake = self.describe(rippling, self.job(board), board,
+                                   [("GET", self.API, jresp(payload=detail))])
+        self.assertEqual((text, [c[1] for c in fake.calls]), ("Ship.", [self.API]))
+
+    def test_failing_response_raises(self):
+        """A posting that is gone answers 404."""
+        with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
+            self.describe(rippling, self.job(), self.BOARD,
+                          [("GET", self.API, jresp(status=404))])
+
+    def test_posting_with_no_uuid_is_blank_without_a_request(self):
+        job = self.job(uuid=None)
+        self.assertEqual(job["id"], "rippling:acme:Data Intern|Toronto")
+        text, fake = self.describe(rippling, job, self.BOARD, [])
+        self.assertEqual((text, fake.calls), ("", []))
 
 
 class TestRippleMatch(AdapterTestCase):
@@ -745,6 +835,59 @@ class TestSmartRecruiters(AdapterTestCase):
         self.assertIsNone(ex("<html>nothing here</html>"))
 
 
+class TestSmartRecruitersDescribe(ApiDescribeCase):
+    """The description comes from the posting by id, whose `jobAd.sections` are titled
+    HTML parts (GDMSI, 2026-12-20)."""
+
+    BOARD = {"url": "https://careers.smartrecruiters.com/GDMSI/"}
+    API = "https://api.smartrecruiters.com/v1/companies/GDMSI/postings/744000167958729"
+    DETAIL = {"id": "744000167958729", "jobAd": {"sections": {
+        "companyDescription": {"title": "Company Description", "text": "<p>We build.</p>"},
+        "jobDescription": {"title": "Job Description", "text": "<p>Ship &amp; learn.</p>"},
+        "qualifications": {"title": "Qualifications", "text": "<ul><li>Python</li></ul>"},
+        "additionalInformation": {"title": "Additional Information", "text": None}}}}
+
+    def job(self, board, company="GDMSI", rules=(), posting_id="744000167958729"):
+        posting = {"id": posting_id, "name": "Data Intern", "location": {"city": "Ottawa"}}
+        [job], _ = self.run_adapter(
+            smartrecruiters, smartrecruiters.fetch_smartrecruiters, board,
+            [*rules, ("GET", f"api.smartrecruiters.com/v1/companies/{company}/postings",
+                      jresp(payload={"totalFound": 1, "content": [posting]}))])
+        return job
+
+    def test_titled_sections_in_order(self):
+        text, fake = self.describe(smartrecruiters, self.job(self.BOARD), self.BOARD,
+                                   [("GET", self.API, jresp(payload=self.DETAIL))])
+        self.assertEqual(text, "Company Description\n\nWe build.\n\nJob Description\n\n"
+                               "Ship & learn.\n\nQualifications\n\n- Python")
+        self.assertEqual([c[1] for c in fake.calls], [self.API])
+
+    def test_vanity_board_uses_the_company_id_the_fetch_resolved(self):
+        """The id carries the company the fetch read from the vanity page, so describe
+        fetches no page of its own."""
+        board = {"url": "https://jobs.egis-group.com/jobs"}
+        page = '<a href="https://jobs.smartrecruiters.com/EgisGroup/744000141166055">Job</a>'
+        job = self.job(board, company="EgisGroup", posting_id="744000141166055",
+                       rules=[("GET", "jobs.egis-group.com/jobs", jresp(text=page))])
+        api = "https://api.smartrecruiters.com/v1/companies/EgisGroup/postings/744000141166055"
+        text, fake = self.describe(smartrecruiters, job, board,
+                                   [("GET", api, jresp(payload=self.DETAIL))])
+        self.assertTrue(text.startswith("Company Description"))
+        self.assertEqual([c[1] for c in fake.calls], [api])
+
+    def test_failing_response_raises(self):
+        """A posting that is gone answers 404."""
+        with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
+            self.describe(smartrecruiters, self.job(self.BOARD), self.BOARD,
+                          [("GET", self.API, jresp(status=404))])
+
+    def test_posting_with_no_id_is_blank_without_a_request(self):
+        job = self.job(self.BOARD, posting_id=None)
+        self.assertEqual(job["id"], "smartrecruiters:GDMSI:Data Intern|Ottawa")
+        text, fake = self.describe(smartrecruiters, job, self.BOARD, [])
+        self.assertEqual((text, fake.calls), ("", []))
+
+
 class TestOracle(AdapterTestCase):
     def test_pages_and_stops_on_total(self):
         def route(url, **kw):
@@ -848,6 +991,79 @@ class TestOracle(AdapterTestCase):
             jobs[0]["location"],
             "United States ; Toronto, ON, Canada"
             " ; Vancouver, BC, Canada")
+
+
+class TestOracleDescribe(ApiDescribeCase):
+    """The description comes from the requisition-details finder, in five HTML fields
+    (Seaspan, Definity, Fortinet and Metrolinx, 2026-12-20): the role's own, then the
+    corporate and organization descriptions, which tenants fill with anything from a
+    company blurb to a security-clearance requirement."""
+
+    BOARD = {"url": "https://acme.fa.ca2.oraclecloud.com/hcmUI/CandidateExperience/en/"
+                    "sites/CX_1/jobs"}
+    DETAILS = ("https://acme.fa.ca2.oraclecloud.com/hcmRestApi/resources/latest/"
+               "recruitingCEJobRequisitionDetails")
+    DETAIL = {"items": [{
+        "Id": "9274", "Title": "Data Intern",
+        "CorporateDescriptionStr": "<p>We build ships.</p>",
+        "ExternalDescriptionStr": "<p>Plan &amp; test.</p>",
+        "ExternalResponsibilitiesStr": "<ul><li>Pressure tests</li></ul>",
+        "ExternalQualificationsStr": "<ul><li>Python</li></ul>",
+        "OrganizationDescriptionStr": "<div>Needs Reliability Status.</div>",
+        "InternalResponsibilitiesStr": "<p>Internal only</p>",
+        "ShortDescriptionStr": "Summary"}], "count": 1}
+
+    def job(self, board=None, host="acme.fa.ca2.oraclecloud.com", rules=(), req_id="9274"):
+        reqs = [{"Id": req_id, "Title": "Data Intern", "PrimaryLocation": "Toronto"}]
+        [job], _ = self.run_adapter(oracle, oracle.fetch_oracle, board or self.BOARD, [
+            *rules, ("GET", f"{host}/hcmRestApi", jresp(payload={
+                "items": [{"TotalJobsCount": 1, "requisitionList": reqs}]}))])
+        return job
+
+    def test_the_roles_fields_then_the_corporate_and_organization_ones(self):
+        text, fake = self.describe(oracle, self.job(), self.BOARD,
+                                   [("GET", self.DETAILS, jresp(payload=self.DETAIL))])
+        self.assertEqual(text, "Plan & test.\n\nResponsibilities\n\n- Pressure tests\n\n"
+                               "Qualifications\n\n- Python\n\nWe build ships.\n\n"
+                               "Needs Reliability Status.")
+        [(_, url, kw)] = fake.calls
+        self.assertEqual(url, self.DETAILS)
+        self.assertEqual(kw["params"], {"onlyData": "true",
+                                        "finder": 'ById;Id="9274",siteNumber=CX_1'})
+
+    def test_vanity_board_uses_the_host_the_fetch_resolved(self):
+        """The id carries the *.oraclecloud.com host the fetch read from the vanity
+        page, so describe fetches no page of its own."""
+        board = {"url": "https://careers.acme.com/en/sites/jobsearch/jobs"}
+        page = '<a href="//eeho.fa.us2.oraclecloud.com/hcmUI">go</a>'
+        job = self.job(board, host="eeho.fa.us2.oraclecloud.com",
+                       rules=[("GET", "careers.acme.com/en/sites", jresp(text=page))])
+        text, fake = self.describe(oracle, job, board,
+                                   [("GET", "eeho.fa.us2.oraclecloud.com/hcmRestApi",
+                                     jresp(payload=self.DETAIL))])
+        self.assertTrue(text.startswith("Plan & test."))
+        [(_, url, kw)] = fake.calls
+        self.assertEqual(url, "https://eeho.fa.us2.oraclecloud.com/hcmRestApi/resources/"
+                              "latest/recruitingCEJobRequisitionDetails")
+        self.assertEqual(kw["params"]["finder"], 'ById;Id="9274",siteNumber=jobsearch')
+
+    def test_unknown_requisition_raises(self):
+        """Oracle answers an id it doesn't have with 200 and no items: not fetched,
+        rather than a blank description."""
+        with self.assertRaises(LookupError):
+            self.describe(oracle, self.job(), self.BOARD,
+                          [("GET", self.DETAILS, jresp(payload={"items": [], "count": 0}))])
+
+    def test_failing_response_raises(self):
+        with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
+            self.describe(oracle, self.job(), self.BOARD,
+                          [("GET", self.DETAILS, jresp(status=500))])
+
+    def test_posting_with_no_id_is_blank_without_a_request(self):
+        job = self.job(req_id=None)
+        self.assertEqual(job["id"], "oracle:acme.fa.ca2.oraclecloud.com:Data Intern|Toronto")
+        text, fake = self.describe(oracle, job, self.BOARD, [])
+        self.assertEqual((text, fake.calls), ("", []))
 
 
 class TestUKG(AdapterTestCase):
@@ -3869,6 +4085,50 @@ class TestWorkable(AdapterTestCase):
         self.assertEqual(jobs[0]["posted"], "")
 
 
+class TestWorkableDescribe(ApiDescribeCase):
+    """The description comes from the v2 per-job endpoint, in three HTML fields
+    (DataVisor and Nuvei, 2026-12-20), the last two under headings named for them."""
+
+    BOARD = {"url": "https://apply.workable.com/acme/"}
+    API = "https://apply.workable.com/api/v2/accounts/acme/jobs/ABC123DEF4"
+
+    def job(self, shortcode="ABC123DEF4"):
+        listed = {"title": "Data Intern", "shortcode": shortcode, "city": "Toronto",
+                  "url": "https://apply.workable.com/j/ABC123DEF4"}
+        [job], _ = self.run_adapter(workable, workable.fetch_workable, self.BOARD, [
+            ("GET", "api/v1/widget/accounts/acme", jresp(payload={"jobs": [listed]}))])
+        return job
+
+    def test_description_requirements_and_benefits(self):
+        detail = {"shortcode": "ABC123DEF4", "description": "<p>Build things &amp; ship.</p>",
+                  "requirements": "<ul><li>Python</li></ul>", "benefits": "<p>Snacks</p>"}
+        text, fake = self.describe(workable, self.job(), self.BOARD,
+                                   [("GET", self.API, jresp(payload=detail))])
+        self.assertEqual(text, "Build things & ship.\n\nRequirements\n\n- Python"
+                               "\n\nBenefits\n\nSnacks")
+        self.assertEqual([c[1] for c in fake.calls], [self.API])
+
+    def test_empty_part_leaves_out_its_heading(self):
+        """Nuvei sends requirements and benefits as "": no heading over nothing."""
+        detail = {"description": "<p>Build things.</p>", "requirements": "",
+                  "benefits": None}
+        text, _ = self.describe(workable, self.job(), self.BOARD,
+                                [("GET", self.API, jresp(payload=detail))])
+        self.assertEqual(text, "Build things.")
+
+    def test_failing_response_raises(self):
+        """A posting that is gone answers 404."""
+        with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
+            self.describe(workable, self.job(), self.BOARD,
+                          [("GET", self.API, jresp(status=404, text="Job not found"))])
+
+    def test_posting_with_no_shortcode_is_blank_without_a_request(self):
+        job = self.job(shortcode=None)
+        self.assertEqual(job["id"], "workable:acme:Data Intern|Toronto")
+        text, fake = self.describe(workable, job, self.BOARD, [])
+        self.assertEqual((text, fake.calls), ("", []))
+
+
 class TestZohoRecruit(AdapterTestCase):
     def _page_html(self, jobs_json, meta_json=None):
         import html as _html
@@ -4319,6 +4579,72 @@ class TestADP(AdapterTestCase):
         with self.assertRaises(ValueError):
             self.run_adapter(adp, adp.fetch_adp,
                              {"url": "https://workforcenow.adp.com/x.html"}, [])
+
+
+class TestADPDescribe(ApiDescribeCase):
+    """The description comes from the requisition by key, `requisitionDescription`
+    (Empire Life and VanderLande, 2026-12-20). The endpoint takes the ExternalJobID the
+    job is keyed on as well as the itemID."""
+
+    BOARD = {"name": "Acme", "url": TestADP.URL}
+    QUERY = "?cid=abc-123&lang=en_CA&locale=en_CA&ccId=19000101_000001"
+    API = ("https://workforcenow.adp.com/mascsr/default/careercenter/public/events/"
+           "staffing/v1/job-requisitions")
+    DETAIL = {"itemID": "9200000000001_7", "requisitionTitle": "Data Intern",
+              "requisitionDescription": "<div><p>Ship &amp; learn.</p><ul><li>Python</li>"
+                                        "</ul></div>"}
+
+    def job(self, ext_id="618039", item="9200000000001_7"):
+        req = TestADP._req(ext_id, "Data Intern", ["Toronto, ON, CA"], item=item)
+        [job], _ = self.run_adapter(adp, adp.fetch_adp, self.BOARD, [
+            ("GET", "job-requisitions", jresp(payload={"jobRequisitions": [req],
+                                                       "meta": {"totalNumber": 1}}))])
+        return job
+
+    def test_description_from_the_requisition(self):
+        text, fake = self.describe(adp, self.job(), self.BOARD,
+                                   [("GET", "job-requisitions/", jresp(payload=self.DETAIL))])
+        self.assertEqual(text, "Ship & learn.\n\n- Python")
+        self.assertEqual([c[1] for c in fake.calls], [f"{self.API}/618039{self.QUERY}"])
+
+    def test_job_keyed_on_its_item_id(self):
+        job = self.job(ext_id=None)
+        _, fake = self.describe(adp, job, self.BOARD,
+                                [("GET", "job-requisitions/", jresp(payload=self.DETAIL))])
+        self.assertEqual([c[1] for c in fake.calls],
+                         [f"{self.API}/9200000000001_7{self.QUERY}"])
+
+    def test_key_is_quoted_into_the_path(self):
+        """ExternalJobID is set by the client: one with a "/" stays one path segment."""
+        _, fake = self.describe(adp, self.job(ext_id="R&D/12"), self.BOARD,
+                                [("GET", "job-requisitions/", jresp(payload=self.DETAIL))])
+        self.assertEqual([c[1] for c in fake.calls], [f"{self.API}/R%26D%2F12{self.QUERY}"])
+
+    def test_key_with_a_bar_is_still_asked_for(self):
+        """A "|" alone doesn't mark a posting with no key: ExternalJobID is free text."""
+        _, fake = self.describe(adp, self.job(ext_id="A|B"), self.BOARD,
+                                [("GET", "job-requisitions/", jresp(payload=self.DETAIL))])
+        self.assertEqual([c[1] for c in fake.calls], [f"{self.API}/A%7CB{self.QUERY}"])
+
+    def test_empty_requisition_raises(self):
+        """ADP answers an unknown key (or a request without `locale`) with 200 and an
+        empty requisition, no itemID: not fetched, rather than a blank description."""
+        shell = {"postingInstructions": [], "links": [], "organizationalUnits": [],
+                 "requisitionLocations": [], "screeningRequirements": []}
+        with self.assertRaises(LookupError):
+            self.describe(adp, self.job(), self.BOARD,
+                          [("GET", "job-requisitions/", jresp(payload=shell))])
+
+    def test_failing_response_raises(self):
+        with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
+            self.describe(adp, self.job(), self.BOARD,
+                          [("GET", "job-requisitions/", jresp(status=500))])
+
+    def test_posting_with_no_key_is_blank_without_a_request(self):
+        job = self.job(ext_id=None, item=None)
+        self.assertEqual(job["id"], "adp:abc-123:Data Intern|Toronto, ON, CA")
+        text, fake = self.describe(adp, job, self.BOARD, [])
+        self.assertEqual((text, fake.calls), ("", []))
 
 
 class TestADPShortfall(unittest.TestCase):

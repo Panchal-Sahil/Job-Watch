@@ -494,7 +494,8 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
    of the work: if the system's job pages carry schema.org `JobPosting` data,
    `return job_page_description(job, board)` is the whole hook, as in
    `adapters/recruitee.py`; if its API sends the description as HTML, pass that through
-   `html_to_text`, as `adapters/workday.py` does. Check the page's text first: some
+   `html_to_text`, as `adapters/workday.py` does, or through `sections_text` when it comes
+   in several parts, as in `adapters/workable.py`. Check the page's text first: some
    sites' `JobPosting` description is flattened or cut short, and their API is better.
    If the page marks the description some other way, parse `job_page_html(job, board)`
    yourself, as `adapters/successfactors.py` does.

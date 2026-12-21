@@ -3,13 +3,20 @@
 The read is reported (common.report_read) against the latest `totalFound` from a page
 with postings: a page past the end declares 0. Postings are counted by their `id`; a
 row that isn't a posting object counts as received but unreadable.
+
+The inbox step's description (`describe`) comes from the posting by id, whose
+`jobAd.sections` are titled HTML parts (company description, job description,
+qualifications, additional information; GDMSI, 2026-12-20), read in the order sent.
+The company id is the one in the job id, which the fetch already resolved, so a vanity
+board costs no page fetch. A posting that is gone answers 404.
 """
 
 import re
 from urllib.parse import urlparse
 
 from adapters.common import (BROWSER_UA, HTTP, TIMEOUT, _slug_from_url, declared_total,
-                             distinct_postings, latest_total, polite_sleep, report_read)
+                             distinct_postings, latest_total, polite_sleep, report_read,
+                             sections_text)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 # Vanity pages embed the real company id in widget config or SR links.
@@ -41,6 +48,11 @@ def _resolve_vanity_company(url):
     return extract_smartrecruiters_company(r.text)
 
 
+def _api(company_id):
+    """The company's postings endpoint; a posting is `<this>/<id>`."""
+    return f"https://api.smartrecruiters.com/v1/companies/{company_id}/postings"
+
+
 def fetch_smartrecruiters(board):
     """SmartRecruiters Posting API. Vanity domains need company-id resolution."""
     parsed = urlparse(board["url"])
@@ -59,8 +71,7 @@ def fetch_smartrecruiters(board):
     jobs, rows, unreadable = [], [], 0
     offset, page_size, declared = 0, 100, None
     while True:
-        api = f"https://api.smartrecruiters.com/v1/companies/{company_id}/postings"
-        r = HTTP.get(api, headers={"User-Agent": BROWSER_UA},
+        r = HTTP.get(_api(company_id), headers={"User-Agent": BROWSER_UA},
                          params={"limit": page_size, "offset": offset}, timeout=TIMEOUT)
         r.raise_for_status()
         data = r.json()
@@ -113,3 +124,18 @@ def probe_entry(url, page_html, slug, on_ats):
         return {"company": segs[0], "name": segs[0]} if segs else {}
     company = extract_smartrecruiters_company(page_html)
     return {"company": company} if company else {}
+
+
+def describe(job, board):
+    """The job's description, from the posting by id (module docstring). The id is
+    `smartrecruiters:<company id>:<posting id>`. Raises when the request fails, and is
+    "" for a posting with no id, which make_job keyed on its title and location instead
+    (the "|" between them is never in SmartRecruiters' ids)."""
+    _, company_id, posting_id = job["id"].split(":", 2)
+    if "|" in posting_id:
+        return ""
+    r = HTTP.get(f"{_api(company_id)}/{posting_id}", headers={"User-Agent": BROWSER_UA},
+                 timeout=TIMEOUT)
+    r.raise_for_status()
+    sections = ((drop_nulls(r.json()).get("jobAd") or {}).get("sections") or {}).values()
+    return sections_text((s.get("title") or "", s.get("text") or "") for s in sections)
