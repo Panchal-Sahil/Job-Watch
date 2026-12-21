@@ -42,12 +42,17 @@ def _offices_location(api, job_id):
     return join_places("; ", (o.get("name") for o in detail.get("offices") or []))
 
 
+def _api(token):
+    """The board's jobs endpoint; a job's detail is `<this>/<id>`."""
+    return f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs"
+
+
 def fetch_greenhouse(board):
     """Greenhouse public board API.
     URL like https://job-boards.greenhouse.io/<token>  ->  token."""
     token = _slug_from_url(board["url"], SLUG_FIELD, board)
     company = board.get("name", token)
-    api = f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs"
+    api = _api(token)
     resp = HTTP.get(api, headers=HEADERS, timeout=TIMEOUT)
     resp.raise_for_status()
     jobs, with_id = [], []
@@ -76,13 +81,12 @@ def probe_entry(url, page_html, slug, on_ats):
 def describe(job, board):
     """The job's description, from the per-job API (module docstring). Raises when the
     API fails, and is "" for a posting with no id, which make_job keyed on its title
-    and location instead: Greenhouse's ids are integers."""
+    and location instead (the "|" between them is never in Greenhouse's integer ids)."""
     token = _slug_from_url(board["url"], SLUG_FIELD, board)
     job_id = job["id"].removeprefix(f"gh:{token}:")
-    if not job_id.isdigit():
+    if "|" in job_id:
         return ""
-    api = f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs/{job_id}"
-    resp = HTTP.get(api, headers=HEADERS, timeout=TIMEOUT)
+    resp = HTTP.get(f"{_api(token)}/{job_id}", headers=HEADERS, timeout=TIMEOUT)
     resp.raise_for_status()
     detail = drop_nulls(resp.json())
     return html_to_text(html.unescape(detail.get("content") or ""))
