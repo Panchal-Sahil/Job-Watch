@@ -7,10 +7,17 @@ list with `?content=true`), so the detail is fetched for blank-location jobs who
 title the advisory `title_ok` says could pass the filters; their `offices[].name`
 values are joined with "; ". A failed detail leaves the location blank, and a posting
 with no id has no detail to ask for.
+
+The inbox step's description (`describe`) comes from that same detail: its `content`
+is the description's HTML escaped once more (Cresta, 2026-12-20), so it is unescaped
+before it becomes text. The job page won't do: a sampled custom-domain page had no
+JobPosting data.
 """
 
-from adapters.common import (HEADERS, HTTP, TIMEOUT, _slug_from_url, fill_blank_locations,
-                             pin_slug)
+import html
+
+from adapters.common import (HEADERS, HTTP, html_to_text, TIMEOUT, _slug_from_url,
+                             fill_blank_locations, pin_slug)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 # Config field a white-labelled board pins its real slug in.
@@ -35,12 +42,17 @@ def _offices_location(api, job_id):
     return join_places("; ", (o.get("name") for o in detail.get("offices") or []))
 
 
+def _api(token):
+    """The board's jobs endpoint; a job's detail is `<this>/<id>`."""
+    return f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs"
+
+
 def fetch_greenhouse(board):
     """Greenhouse public board API.
     URL like https://job-boards.greenhouse.io/<token>  ->  token."""
     token = _slug_from_url(board["url"], SLUG_FIELD, board)
     company = board.get("name", token)
-    api = f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs"
+    api = _api(token)
     resp = HTTP.get(api, headers=HEADERS, timeout=TIMEOUT)
     resp.raise_for_status()
     jobs, with_id = [], []
@@ -64,3 +76,17 @@ def fetch_greenhouse(board):
 
 def probe_entry(url, page_html, slug, on_ats):
     return pin_slug(SLUG_FIELD, slug, on_ats)
+
+
+def describe(job, board):
+    """The job's description, from the per-job API (module docstring). Raises when the
+    API fails, and is "" for a posting with no id, which make_job keyed on its title
+    and location instead (the "|" between them is never in Greenhouse's integer ids)."""
+    token = _slug_from_url(board["url"], SLUG_FIELD, board)
+    job_id = job["id"].removeprefix(f"gh:{token}:")
+    if "|" in job_id:
+        return ""
+    resp = HTTP.get(f"{_api(token)}/{job_id}", headers=HEADERS, timeout=TIMEOUT)
+    resp.raise_for_status()
+    detail = drop_nulls(resp.json())
+    return html_to_text(html.unescape(detail.get("content") or ""))
