@@ -123,6 +123,15 @@ class MarkupDescribeCase:
         self.assertEqual((text, fake.calls), ("", []))
 
 
+class ApiDescribeCase(AdapterTestCase):
+    """Base for a description hook that reads a per-job API: the job is built by the
+    adapter's own fetcher, then described offline."""
+
+    def describe(self, module, job, board, rules):
+        with fakehttp.offline(module, rules) as fake:
+            return module.describe(job, board), fake
+
+
 class TestDescribeHooks(unittest.TestCase):
     def test_the_inbox_step_finds_each_types_hook(self):
         """jobwatch.describe_job looks a type's hook up with adapter_hook."""
@@ -131,7 +140,7 @@ class TestDescribeHooks(unittest.TestCase):
                      "eightfold", "jazzhr", "successfactors", "greenhouse", "oracle",
                      "smartrecruiters", "bamboohr", "workable", "adp", "rippling", "taleo",
                      "ukg", "yello", "dayforce", "jobvite", "avature", "zohorecruit",
-                     "pinpoint", "teamtailor"]:
+                     "pinpoint", "teamtailor", "gem", "ripplematch"]:
             with self.subTest(kind=kind):
                 self.assertIsNotNone(adapter_hook(kind, "describe"))
 
@@ -190,6 +199,73 @@ class TestGem(AdapterTestCase):
         self.assert_contract(jobs)
         self.assertEqual(jobs[0]["company"], "acme")
         self.assertEqual(jobs[0]["location"], "")
+
+
+class TestGemDescribe(ApiDescribeCase):
+    """The description comes from the posting's GraphQL detail query, whose parts the
+    page shows in order: intro, description, compensation, outro (Rootly, Index
+    Exchange and Axonify, 2026-12-21)."""
+
+    BOARD = {"url": "https://jobs.gem.com/acme"}
+    API = "jobs.gem.com/api/public/graphql/batch"
+
+    def job(self, board=None, ext_id="ext-1"):
+        listed = {"id": None if ext_id is None else "int-1", "extId": ext_id,
+                  "title": "Data Intern", "locations": [{"name": "Toronto"}]}
+        payload = [{"data": {"oatsExternalJobPostings": {"jobPostings": [listed]},
+                             "jobBoardExternal": {"teamDisplayName": "Acme"}}}]
+        [job], _ = self.run_adapter(gem, gem.fetch_gem, board or self.BOARD,
+                                    [("POST", self.API, jresp(payload=payload))])
+        return job
+
+    @staticmethod
+    def detail(posting):
+        return jresp(payload=[{"data": {"oatsExternalJobPosting": posting}}])
+
+    def test_parts_in_page_order(self):
+        posting = {"descriptionHtml": "<p>Ship &amp; learn.</p><ul><li>Python</li></ul>",
+                   "jobPostSectionHtml": {"introHtml": "<p>We build.</p>",
+                                          "outroHtml": "<p>Equal opportunity.</p>"},
+                   "compensationHtml": "<p>$30/hr</p>"}
+        text, fake = self.describe(gem, self.job(), self.BOARD,
+                                   [("POST", self.API, self.detail(posting))])
+        self.assertEqual(text, "We build.\n\nShip & learn.\n\n- Python\n\n$30/hr\n\n"
+                               "Equal opportunity.")
+        [(method, _, kw)] = fake.calls
+        self.assertEqual(method, "POST")
+        self.assertEqual(kw["json"][0]["variables"], {"boardId": "acme", "extId": "ext-1"})
+
+    def test_missing_parts_are_left_out(self):
+        posting = {"descriptionHtml": "<p>Ship.</p>", "jobPostSectionHtml": None,
+                   "compensationHtml": None}
+        text, _ = self.describe(gem, self.job(), self.BOARD,
+                                [("POST", self.API, self.detail(posting))])
+        self.assertEqual(text, "Ship.")
+
+    def test_pinned_board_slug(self):
+        board = {"url": "https://careers.acme.com/jobs", "company": "acme"}
+        text, fake = self.describe(gem, self.job(board), board, [
+            ("POST", self.API, self.detail({"descriptionHtml": "<p>Ship.</p>"}))])
+        self.assertEqual(text, "Ship.")
+        self.assertEqual(fake.calls[0][2]["json"][0]["variables"],
+                         {"boardId": "acme", "extId": "ext-1"})
+
+    def test_posting_gone_is_blank(self):
+        """A posting taken down answers a null posting, not an error."""
+        text, _ = self.describe(gem, self.job(), self.BOARD,
+                                [("POST", self.API, self.detail(None))])
+        self.assertEqual(text, "")
+
+    def test_failing_response_raises(self):
+        with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
+            self.describe(gem, self.job(), self.BOARD,
+                          [("POST", self.API, jresp(status=500))])
+
+    def test_posting_with_no_id_is_blank_without_a_request(self):
+        job = self.job(ext_id=None)
+        self.assertEqual(job["id"], "gem:acme:Data Intern|Toronto")
+        text, fake = self.describe(gem, job, self.BOARD, [])
+        self.assertEqual((text, fake.calls), ("", []))
 
 
 class TestGreenhouse(AdapterTestCase):
@@ -611,15 +687,6 @@ class TestBambooHR(AdapterTestCase):
         self.assertEqual(jobs[1]["location"], "Ottawa, Ontario, Canada (Remote)")
 
 
-class ApiDescribeCase(AdapterTestCase):
-    """Base for a description hook that reads a per-job API: the job is built by the
-    adapter's own fetcher, then described offline."""
-
-    def describe(self, module, job, board, rules):
-        with fakehttp.offline(module, rules) as fake:
-            return module.describe(job, board), fake
-
-
 class TestBambooHRDescribe(ApiDescribeCase):
     """The description comes from the careers detail JSON (Plurilock, 2026-12-20)."""
 
@@ -775,6 +842,68 @@ class TestRippleMatch(AdapterTestCase):
             [("GET", "app.ripplematch.com/api/public/jobs/unified",
               lambda url, params, **kw: page if params["page"] == 1 else empty)])
         self.assertEqual(jobs, [])
+
+
+class TestRippleMatchDescribe(ApiDescribeCase):
+    """The description comes from the job by id, asked for with the row's source: "rm"
+    for a posting on RippleMatch's own job page, "external" for one that links off-site
+    (a wrong source answers 503). eBay and an off-site NVIDIA row, 2026-12-21."""
+
+    BOARD = {"name": "Acme", "company": "Acme",
+             "url": "https://app.ripplematch.com/v2/public/company/acme"}
+    API = "app.ripplematch.com/api/public/jobs/"
+
+    def job(self, apply_url="https://app.ripplematch.com/v2/public/job/a1b2?from=AllJobsPage",
+            jid="a1b2"):
+        listed = {"id": jid, "companyName": "Acme", "roleName": "Data Intern",
+                  "locations": ["Toronto"], "applyUrl": apply_url}
+        page = jresp(payload={"jobs": [listed], "pagination": {"has_next": False}})
+        [job], _ = self.run_adapter(ripplematch, ripplematch.fetch_ripplematch,
+                                    dict(self.BOARD, report_read=lambda **kw: None),
+                                    [("GET", "jobs/unified", page)])
+        return job
+
+    @staticmethod
+    def detail(html):
+        return jresp(payload={"job": {}, "descriptionHtml": html, "perks": None})
+
+    def test_own_job_page_asks_for_source_rm(self):
+        text, fake = self.describe(ripplematch, self.job(), self.BOARD, [
+            ("GET", self.API, self.detail("<p>Ship &amp; learn.</p><ul><li>Python</li></ul>"))])
+        self.assertEqual(text, "Ship & learn.\n\n- Python")
+        [(_, url, kw)] = fake.calls
+        self.assertEqual(url, "https://app.ripplematch.com/api/public/jobs/a1b2")
+        self.assertEqual(kw["params"], {"source": "rm"})
+
+    def test_off_site_link_asks_for_source_external(self):
+        job = self.job("https://job-api.jobget.com/v1/job/1674?context=x", "05b2-e332")
+        text, fake = self.describe(ripplematch, job, self.BOARD,
+                                   [("GET", self.API, self.detail("<p>Ship.</p>"))])
+        self.assertEqual(text, "Ship.")
+        [(_, url, kw)] = fake.calls
+        self.assertEqual(url, "https://app.ripplematch.com/api/public/jobs/05b2-e332")
+        self.assertEqual(kw["params"], {"source": "external"})
+
+    def test_no_description_is_blank(self):
+        text, _ = self.describe(ripplematch, self.job(), self.BOARD,
+                                [("GET", self.API, self.detail(None))])
+        self.assertEqual(text, "")
+
+    def test_failing_response_raises(self):
+        with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
+            self.describe(ripplematch, self.job(), self.BOARD,
+                          [("GET", self.API, jresp(status=503))])
+
+    def test_job_with_the_board_url_is_blank_without_a_request(self):
+        """A row with no applyUrl gets the board's URL, which doesn't say its source."""
+        text, fake = self.describe(ripplematch, self.job(apply_url=None), self.BOARD, [])
+        self.assertEqual((text, fake.calls), ("", []))
+
+    def test_posting_with_no_id_is_blank_without_a_request(self):
+        job = self.job(jid=None)
+        self.assertEqual(job["id"], "ripplematch:Data Intern|Toronto")
+        text, fake = self.describe(ripplematch, job, self.BOARD, [])
+        self.assertEqual((text, fake.calls), ("", []))
 
 
 class TestSmartRecruiters(AdapterTestCase):
