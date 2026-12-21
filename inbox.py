@@ -1,11 +1,12 @@
 """The inbox step: write the matches a user picks into a folder, one Markdown file each.
 
-send() is the one entry point, and report_lines() words its result. jobwatch's main()
+send() is the one entry point, and summary_lines() words its result. jobwatch's main()
 prompts and calls them; everything else (reading the answer, naming files, rendering
 and writing them) happens here.
 """
 
 import itertools
+import os
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -51,7 +52,7 @@ def send(jobs, answer, folder, describe):
     return written
 
 
-def report_lines(written, folder):
+def summary_lines(written, folder):
     """What send wrote, unindented, for stdout and the run log alike."""
     if not written:
         return ["Nothing added to the inbox."]
@@ -97,8 +98,9 @@ def _free_path(folder, job):
     digits = re.search(r"[0-9]*$", job["id"].partition(":")[2])[0]
     tries = itertools.chain([stem], [stem + digits] if digits else [],
                             (f"{stem}{n}" for n in itertools.count(2)))
+    # lexists: a dangling link is taken too, or os.replace would swap it out.
     return next(path for path in (folder / f"{name}.md" for name in tries)
-                if not path.exists())
+                if not os.path.lexists(path))
 
 
 def _stem(job):

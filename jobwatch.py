@@ -446,7 +446,7 @@ def _inbox_step(folder, result, log_path):
                 break
             except inbox.InvalidAnswer as e:
                 print(f"  {e}. Nothing was added; try again.")
-        lines = inbox.report_lines(written, folder)
+        lines = inbox.summary_lines(written, folder)
         for line in lines:
             print(f"  {line}")
     with log_path.open("a", encoding="utf-8") as log:  # it already ends in a blank line

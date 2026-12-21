@@ -136,6 +136,11 @@ class TestCollisions(InboxCase):
         self.assertEqual((self.folder / "Acme-SoftwareIntern123.md").read_text(encoding="utf-8"),
                          "also mine\n")
 
+    def test_a_dangling_link_counts_as_taken(self):
+        (self.folder / "Acme-SoftwareIntern.md").symlink_to(self.folder / "gone.md")
+        self.assertEqual(self.written([job()]), ["Acme-SoftwareIntern123.md"])
+        self.assertTrue((self.folder / "Acme-SoftwareIntern.md").is_symlink())
+
     def test_the_counter_climbs_past_every_taken_name(self):
         for name in ("Acme-SoftwareIntern.md", "Acme-SoftwareIntern2.md",
                      "Acme-SoftwareIntern3.md"):
@@ -208,13 +213,13 @@ class TestReport(InboxCase):
     def test_lists_each_file_and_marks_those_missing_a_description(self):
         written = self.send([job(company="Acme"), job(company="Bust")], "1-2",
                             lambda j: "" if j["company"] == "Bust" else "Text.")
-        self.assertEqual(inbox.report_lines(written, self.folder), [
+        self.assertEqual(inbox.summary_lines(written, self.folder), [
             f"2 file(s) added to {self.folder}:",
             "  + Acme-SoftwareIntern.md",
             "  + Bust-SoftwareIntern.md  (description not fetched)"])
 
     def test_nothing_picked(self):
-        self.assertEqual(inbox.report_lines([], self.folder), ["Nothing added to the inbox."])
+        self.assertEqual(inbox.summary_lines([], self.folder), ["Nothing added to the inbox."])
 
 
 if __name__ == "__main__":
