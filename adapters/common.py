@@ -156,14 +156,29 @@ _LD_JSON = re.compile(
     re.IGNORECASE | re.DOTALL)
 
 
-def page_description(url):
-    """The description of the first schema.org JobPosting in the page at `url`, as
-    plain text, or "" when the page has none."""
+def page_html(url):
+    """The HTML of the page at `url`, read as UTF-8 when it declares no charset.
+    Raises when the page fails."""
     resp = HTTP.get(url, headers={"User-Agent": BROWSER_UA}, timeout=TIMEOUT)
     resp.raise_for_status()
     if "charset" not in resp.headers.get("Content-Type", "").lower():
         resp.encoding = "utf-8"  # requests would read an undeclared charset as Latin-1
-    for block in _LD_JSON.findall(resp.text):
+    return resp.text
+
+
+def job_page_html(job, board):
+    """`page_html` of the job's own page. "" without a request for a job with the
+    board's URL, which make_job gives a posting with no link of its own: that page is
+    the listing."""
+    if job["url"] == (board.get("url") or "").strip():
+        return ""
+    return page_html(job["url"])
+
+
+def _ld_description(page):
+    """The description of the first schema.org JobPosting in `page`'s ld+json, as
+    plain text, or "" when it has none."""
+    for block in _LD_JSON.findall(page):
         try:
             data = drop_nulls(json.loads(block))
         except ValueError:
@@ -174,13 +189,16 @@ def page_description(url):
     return ""
 
 
+def page_description(url):
+    """The description of the first schema.org JobPosting in the page at `url`, as
+    plain text, or "" when the page has none."""
+    return _ld_description(page_html(url))
+
+
 def job_page_description(job, board):
-    """`page_description` of the job's own page: a `describe` hook for a type whose job
-    pages carry a JobPosting. "" without a request for a job with the board's URL, which
-    make_job gives a posting with no link of its own: that page is the listing."""
-    if job["url"] == (board.get("url") or "").strip():
-        return ""
-    return page_description(job["url"])
+    """`page_description` of the job's own page (`job_page_html`): a `describe` hook for
+    a type whose job pages carry a JobPosting."""
+    return _ld_description(job_page_html(job, board))
 
 
 def _job_postings(node):

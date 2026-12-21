@@ -3211,7 +3211,7 @@ class TestSuccessFactorsDescribe(AdapterTestCase):
                 "posted": "", "url": url, "company": "Acme"}
 
     def describe(self, job, rules):
-        with fakehttp.offline(successfactors, rules) as fake:
+        with fakehttp.offline(common, rules) as fake:  # the page comes via job_page_html
             return successfactors.describe(job, self.BOARD), fake
 
     def test_classic_job_page(self):

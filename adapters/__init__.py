@@ -72,7 +72,9 @@ caller treats a raised exception like "": the job's file says the description wa
 fetched. Without the hook every file the type produces says that. Two helpers in
 common.py do the usual work: `job_page_description(job, board)` reads the description
 from the job page's schema.org JobPosting data (via `page_description(url)`), and
-`html_to_text(html)` turns a description an API sends as HTML into plain text.
+`html_to_text(html)` turns a description an API sends as HTML into plain text. A type
+whose job pages mark the description some other way parses `job_page_html(job, board)`
+itself, as successfactors.py does.
 
 `adapter_hook(type, name)` finds either hook: it looks in the module that defines
 `ADAPTERS[type]`.
