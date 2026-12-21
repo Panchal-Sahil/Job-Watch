@@ -4087,7 +4087,7 @@ class TestWorkable(AdapterTestCase):
 
 class TestWorkableDescribe(ApiDescribeCase):
     """The description comes from the v2 per-job endpoint, in three HTML fields
-    (Nuvei, 2026-12-20); the job page shows the last two under headings."""
+    (DataVisor and Nuvei, 2026-12-20), the last two under headings named for them."""
 
     BOARD = {"url": "https://apply.workable.com/acme/"}
     API = "https://apply.workable.com/api/v2/accounts/acme/jobs/ABC123DEF4"

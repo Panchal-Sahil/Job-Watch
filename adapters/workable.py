@@ -6,8 +6,9 @@ API endpoint: https://apply.workable.com/api/v1/widget/accounts/<slug>
 
 The inbox step's description (`describe`) comes from the v2 per-job endpoint,
 `/api/v2/accounts/<slug>/jobs/<shortcode>`, whose `description`, `requirements` and
-`benefits` are HTML; the job page shows the last two under those headings, and Nuvei
-sent both as "" (2026-12-20). A posting that is gone answers 404.
+`benefits` are HTML, joined under headings named for the last two. DataVisor filled
+all three; Nuvei sent the last two as "" (2026-12-20). A posting that is gone answers
+404.
 """
 
 from adapters.common import HEADERS, HTTP, TIMEOUT, _slug_from_url, sections_text
