@@ -97,7 +97,7 @@ class TestDescribeHooks(unittest.TestCase):
         """jobwatch.describe_job looks a type's hook up with adapter_hook."""
         from adapters import adapter_hook
         for kind in ["workday", "recruitee", "phenom", "radancy", "lever", "ashby",
-                     "eightfold", "jazzhr", "successfactors"]:
+                     "eightfold", "jazzhr", "successfactors", "greenhouse"]:
             with self.subTest(kind=kind):
                 self.assertIsNotNone(adapter_hook(kind, "describe"))
 
@@ -291,6 +291,68 @@ class TestGreenhouse(AdapterTestCase):
                           "gh:later:34"])
         self.assertEqual([j["location"] for j in jobs], ["", "", "", "", "Toronto, ON"])
         self.assertEqual(len(self._detail_calls(fake)), 4)
+
+
+class TestGreenhouseDescribe(AdapterTestCase):
+    """The inbox's description hook reads the per-job API, whose `content` is the
+    description's HTML escaped once more (Cresta, 2026-12-20). The job page won't do:
+    a sampled custom-domain page had no JobPosting data."""
+
+    # "&amp;amp;" is a literal "&" in the description: escaped as HTML, then again.
+    DETAIL = {"id": 123, "title": "Data Intern",
+              "content": "&lt;p&gt;Build things &amp;amp; ship.&lt;/p&gt;"
+                         "&lt;ul&gt;&lt;li&gt;Python&lt;/li&gt;&lt;/ul&gt;"}
+
+    def job(self, board, job_id=123):
+        """A job as fetch_greenhouse builds it for `board`."""
+        listed = {"id": job_id, "title": "Data Intern", "location": {"name": "Remote"},
+                  "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/123"}
+        [job], _ = self.run_adapter(greenhouse, greenhouse.fetch_greenhouse, board, [
+            ("GET", "boards-api.greenhouse.io/v1/boards/acme/jobs",
+             jresp(payload={"jobs": [listed]}))])
+        return job
+
+    def describe(self, job, board, rules):
+        with fakehttp.offline(greenhouse, rules) as fake:
+            return greenhouse.describe(job, board), fake
+
+    def test_description_from_the_per_job_api(self):
+        board = {"url": "https://job-boards.greenhouse.io/acme"}
+        text, fake = self.describe(self.job(board), board, [
+            ("GET", "boards-api.greenhouse.io", jresp(payload=self.DETAIL))])
+        self.assertEqual(text, "Build things & ship.\n\n- Python")
+        self.assertEqual([c[1] for c in fake.calls],
+                         ["https://boards-api.greenhouse.io/v1/boards/acme/jobs/123"])
+
+    def test_white_labelled_board_uses_its_pinned_token(self):
+        board = {"url": "https://www.acme.com/careers", "token": "acme"}
+        text, fake = self.describe(self.job(board), board, [
+            ("GET", "boards-api.greenhouse.io", jresp(payload=self.DETAIL))])
+        self.assertEqual(text, "Build things & ship.\n\n- Python")
+        self.assertEqual([c[1] for c in fake.calls],
+                         ["https://boards-api.greenhouse.io/v1/boards/acme/jobs/123"])
+
+    def test_no_content_is_blank(self):
+        board = {"url": "https://job-boards.greenhouse.io/acme"}
+        text, _ = self.describe(self.job(board), board, [
+            ("GET", "boards-api.greenhouse.io", jresp(payload={"id": 123, "content": None}))])
+        self.assertEqual(text, "")
+
+    def test_failing_response_raises(self):
+        """The inbox step treats a raised error as "not fetched"."""
+        board = {"url": "https://job-boards.greenhouse.io/acme"}
+        with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
+            self.describe(self.job(board), board,
+                          [("GET", "boards-api.greenhouse.io", jresp(status=404))])
+
+    def test_posting_with_no_id_is_blank_without_a_request(self):
+        """make_job keys an id-less posting on its title and location: there is no
+        per-job endpoint to ask."""
+        board = {"url": "https://job-boards.greenhouse.io/acme"}
+        job = self.job(board, job_id=None)
+        self.assertEqual(job["id"], "gh:acme:Data Intern|Remote")
+        text, fake = self.describe(job, board, [])
+        self.assertEqual((text, fake.calls), ("", []))
 
 
 class TestLever(AdapterTestCase):
