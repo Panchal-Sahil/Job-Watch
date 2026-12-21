@@ -4,13 +4,15 @@ git-guardrails-claude-code, MIT).
 
 Always blocks, in Bash: force-pushes, pushes to `main` (named, or a bare push while on
 it), `git reset --hard`, `git branch -D`, `gh pr merge --admin`, `gh repo edit`, and
-`gh api` calls that write to branch protection or rulesets. The agent's `gh` token is
-the owner's, so without this it could merge past CI or loosen the protection.
+`gh api` writes to branch protection, rulesets or the repo's own settings. The agent's
+`gh` token is the owner's, so without this it could merge past CI or loosen protection.
+Commands inside `bash -c`, `sh -c` and `eval` are checked too.
 
 While the work-queue dispatcher runs (`.git/work-queue.active` holds this session's
-id), also blocks edits to files no PR diff can guard: `CLAUDE.md`, the memory folders
+id), also blocks writes to files no PR diff can guard: `CLAUDE.md`, the memory folders
 under ~/.claude/projects, Claude Code settings and hooks, and the marker itself. For
-Bash this is best effort: a command that names one of those paths and writes.
+Bash this is best effort: a redirect into one of those paths, a file command (rm, mv,
+cp, tee, sed -i, ...) naming one, or an inline interpreter script naming one.
 
 Exit 2 blocks the call and shows stderr to the agent; exit 0 lets it through.
 """
@@ -22,40 +24,55 @@ import subprocess
 import sys
 
 PROTECTED_BRANCH = "main"
-WRITE_OPS = re.compile(r">|\bsed\s+-i|\btee\b|\bmv\b|\bcp\b|\brm\b|\btruncate\b|\bperl\s+-i|\bln\b|\bdd\b|\bchmod\b")
-SEGMENT_SPLIT = re.compile(r"&&|\|\||[;|\n&]")
-GIT_OPTS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+OPERATORS = {";", "&&", "||", "|", "&", "|&", "(", ")"}
+SHELLS = {"bash", "sh", "zsh", "dash"}
+PREFIXES = {"command", "env", "sudo", "time", "nice", "nohup"}
+GIT_OPTS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree"}
+FILE_WRITERS = {"rm", "mv", "cp", "tee", "truncate", "ln", "chmod", "dd", "install", "rsync"}
+INTERPRETERS = {"python", "python3", "node", "perl", "ruby"}
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 
 
-def block(reason):
-    print(f"BLOCKED by .claude/hooks/guardrails.py: {reason}. "
-          "This repo's merge policy (docs/agents/work-queue.md) does not allow it.", file=sys.stderr)
-    sys.exit(2)
-
-
-def words(segment):
+def tokens(command):
+    """Shell words and operators, quote-aware, comments dropped."""
+    lex = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
     try:
-        toks = shlex.split(segment)
+        return list(lex)
     except ValueError:
-        toks = segment.split()
-    while toks and (re.match(r"^\w+=", toks[0]) or toks[0] in {"command", "env", "sudo", "time", "nice"}):
-        toks.pop(0)
-    return toks
+        return command.split()
 
 
-def git_subcommand(toks):
-    """(subcommand, args, -C dir or None) for a git invocation, skipping global options."""
+def segments(command):
+    """Each simple command as a word list, with env assignments and prefixes removed."""
+    seg = []
+    for tok in tokens(command) + [";"]:
+        if tok in OPERATORS:
+            while seg and (re.match(r"^\w+=", seg[0]) or seg[0] in PREFIXES):
+                seg.pop(0)
+            if seg:
+                yield seg
+            seg = []
+        else:
+            seg.append(tok)
+
+
+def short_flags(args):
+    """Letters of every short-option cluster: ['-d', '-f'] and ['-df'] both give 'df'."""
+    return "".join(a[1:] for a in args if re.match(r"^-[a-zA-Z]+$", a))
+
+
+def git_subcommand(words):
+    """(subcommand, args, -C dir or None), skipping git's global options."""
     i, cdir = 1, None
-    while i < len(toks) and toks[i].startswith("-"):
-        if toks[i] in GIT_OPTS_WITH_VALUE:
-            if toks[i] == "-C" and i + 1 < len(toks):
-                cdir = toks[i + 1]
+    while i < len(words) and words[i].startswith("-"):
+        if words[i] in GIT_OPTS_WITH_VALUE:
+            if words[i] == "-C" and i + 1 < len(words):
+                cdir = words[i + 1]
             i += 2
         else:
             i += 1
-    if i >= len(toks):
-        return None, [], cdir
-    return toks[i], toks[i + 1:], cdir
+    return (words[i] if i < len(words) else None), words[i + 1:], cdir
 
 
 def current_branch(cdir):
@@ -66,80 +83,133 @@ def current_branch(cdir):
         return ""
 
 
-def check_push(args, cdir):
+def push_problem(args, branch):
     opts = [a for a in args if a.startswith("-")]
-    positional = [a for a in args if not a.startswith("-")]
     for o in opts:
-        if o in {"-f", "--force", "--mirror", "--all"} or o.startswith("--force") or (
-                re.match(r"^-[a-zA-Z]+$", o) and "f" in o):
-            block(f"git push {o}")
-    refspecs = positional[1:]
+        if o in {"--mirror", "--all"} or o.startswith("--force"):
+            return f"git push {o}"
+    if "f" in short_flags(opts):
+        return "git push -f"
+    refspecs = [a for a in args if not a.startswith("-")][1:]
     for ref in refspecs:
         if ref.startswith("+"):
-            block(f"force refspec {ref}")
+            return f"force refspec {ref}"
         dst = ref.split(":")[-1]
         if dst in {"HEAD", "@"}:
-            dst = current_branch(cdir)
+            dst = branch()
         if dst in {PROTECTED_BRANCH, f"refs/heads/{PROTECTED_BRANCH}"}:
-            block(f"push to {PROTECTED_BRANCH}")
-    if not refspecs and current_branch(cdir) == PROTECTED_BRANCH:
-        block(f"bare git push while on {PROTECTED_BRANCH}")
+            return f"push to {PROTECTED_BRANCH}"
+    if not refspecs and branch() == PROTECTED_BRANCH:
+        return f"bare git push while on {PROTECTED_BRANCH}"
+    return None
 
 
-def check_git(toks):
-    sub, args, cdir = git_subcommand(toks)
-    if sub == "push":
-        check_push(args, cdir)
-    elif sub == "reset" and "--hard" in args:
-        block("git reset --hard")
-    elif sub == "branch":
-        short = [a for a in args if re.match(r"^-[a-zA-Z]+$", a)]
-        if any("D" in a for a in short) or ("--delete" in args and ("--force" in args or any("f" in a for a in short))):
-            block("git branch -D")
-
-
-def check_gh(toks):
-    args = toks[1:]
+def gh_problem(args):
     if args[:2] == ["pr", "merge"] and "--admin" in args:
-        block("gh pr merge --admin")
+        return "gh pr merge --admin"
     if args[:2] == ["repo", "edit"]:
-        block("gh repo edit")
-    if args[:1] == ["api"] and any(re.search(r"protection|rulesets", a) for a in args):
-        method = "GET"
-        for i, a in enumerate(args):
-            if a in {"-X", "--method"} and i + 1 < len(args):
-                method = args[i + 1].upper()
-            elif a.startswith("--method="):
-                method = a.split("=", 1)[1].upper()
-            elif a.startswith("-X") and len(a) > 2:
-                method = a[2:].upper()
-        writes_fields = any(a in {"-f", "-F", "--field", "--raw-field", "--input"} or
-                            re.match(r"^(-[fF].|--field=|--raw-field=|--input=)", a) for a in args)
-        if method != "GET" or writes_fields:
-            block("gh api write to branch protection or rulesets")
+        return "gh repo edit"
+    if args[:1] != ["api"]:
+        return None
+    method = "GET"
+    for i, a in enumerate(args):
+        if a in {"-X", "--method"} and i + 1 < len(args):
+            method = args[i + 1].upper()
+        elif a.startswith("--method="):
+            method = a.split("=", 1)[1].upper()
+        elif re.match(r"^-X\w", a):
+            method = a[2:].upper()
+    has_fields = any(re.match(r"^(-[fF]|--field|--raw-field|--input)", a) for a in args)
+    endpoint = next((a for a in args[1:] if a == "graphql" or re.match(r"^/?(repos|orgs|users?)/", a)), "")
+    sensitive = any(re.search(r"protection|ruleset", a, re.I) for a in args)
+    if endpoint == "graphql":
+        if sensitive and any(re.search(r"\bmutation\b", a) for a in args):
+            return "gh api graphql mutation on branch protection or rulesets"
+        return None
+    writes = method != "GET" or has_fields
+    if writes and sensitive:
+        return "gh api write to branch protection or rulesets"
+    if writes and re.match(r"^/?repos/[^/]+/[^/]+/?$", endpoint):
+        return "gh api write to the repo's settings"
+    return None
 
 
-def check_bash(command):
-    for segment in SEGMENT_SPLIT.split(command):
-        toks = words(segment.strip())
-        if not toks:
-            continue
-        name = os.path.basename(toks[0])
-        if name == "git":
-            check_git(toks)
+def bash_problem(command, depth=0):
+    """The first forbidden git/gh action in a Bash command, or None."""
+    branch_after_checkout = None
+    for words in segments(command):
+        name = os.path.basename(words[0])
+        if depth < 3 and name in SHELLS and "-c" in words[1:-1]:
+            inner = words[words.index("-c") + 1]
+            problem = bash_problem(inner, depth + 1)
+        elif depth < 3 and name == "eval":
+            problem = bash_problem(" ".join(words[1:]), depth + 1)
+        elif name == "git":
+            sub, args, cdir = git_subcommand(words)
+            branch = (lambda: branch_after_checkout) if branch_after_checkout else (lambda: current_branch(cdir))
+            problem = None
+            if sub in {"checkout", "switch"}:
+                targets = [a for a in args if not a.startswith("-")]
+                if targets and "--" not in args:
+                    branch_after_checkout = targets[0]
+            elif sub == "push":
+                problem = push_problem(args, branch)
+            elif sub == "reset" and "--hard" in args:
+                problem = "git reset --hard"
+            elif sub == "branch":
+                flags = short_flags(args)
+                deleting = "d" in flags or "--delete" in args
+                forcing = "f" in flags or "--force" in args
+                if "D" in flags or (deleting and forcing):
+                    problem = "git branch -D"
         elif name == "gh":
-            check_gh(toks)
+            problem = gh_problem(words[1:])
+        else:
+            problem = None
+        if problem:
+            return problem
+    return None
 
 
-def guarded_paths(project):
+def guarded(path, project):
+    """True when an absolute path is one only this hook can protect."""
     home = os.path.expanduser("~")
-    return [
-        re.compile(r"(^|/)CLAUDE\.md$"),
-        re.compile(re.escape(os.path.join(home, ".claude", "projects")) + r"/[^/]+/memory(/|$)"),
-        re.compile(r"(^|/)\.claude/settings(\.local)?\.json$"),
-        re.compile(r"(^|/)\.claude/hooks(/|$)"),
-        re.compile(re.escape(os.path.join(project, ".git", "work-queue.active")) + "$"),
-    ]
+    return any(re.search(p, path) for p in (
+        r"(^|/)CLAUDE\.md$",
+        re.escape(os.path.join(home, ".claude", "projects")) + r"/[^/]+/memory(/|$)",
+        r"(^|/)\.claude/settings(\.local)?\.json$",
+        r"(^|/)\.claude/hooks(/|$)",
+        "^" + re.escape(os.path.join(project, ".git", "work-queue.active")) + "$",
+    ))
+
+
+def resolve(word, project):
+    word = os.path.expanduser(word.replace("$HOME", "~"))
+    return os.path.abspath(os.path.join(project, word))
+
+
+def local_write_problem(command, project):
+    """Best effort: does this Bash command write a guarded file?"""
+    for words in segments(command):
+        targets = [words[i + 1] for i, w in enumerate(words[:-1])
+                   if w.startswith(">") and not w.startswith(">&")]
+        name = os.path.basename(words[0])
+        if name in FILE_WRITERS:
+            named = [w for w in words[1:] if not w.startswith("-")]
+            targets += named[-1:] if name in {"cp", "ln", "install", "rsync"} else named
+        elif name == "sed" and any(w.startswith("-i") or w == "--in-place" for w in words):
+            targets += words[1:]
+        elif name == "perl" and "i" in short_flags(words[1:]):
+            targets += words[1:]
+        elif name in INTERPRETERS and {"-c", "-e"} & set(words):
+            inline = " ".join(words)
+            targets += re.findall(r"[\w~$./-]*(?:CLAUDE\.md|memory/[\w./-]*|\.claude/[\w./-]+|work-queue\.active)", inline)
+        elif name == "dd":
+            targets += [w[3:] for w in words if w.startswith("of=")]
+        for target in targets:
+            if guarded(resolve(target, project), project):
+                return f"write to local-only file {target} while work-queue runs"
+    return None
 
 
 def queue_active(project, session_id):
@@ -150,20 +220,23 @@ def queue_active(project, session_id):
         return False
 
 
-def check_local_only(tool, tool_input, project):
-    patterns = guarded_paths(project)
-    if tool in {"Edit", "Write", "MultiEdit", "NotebookEdit"}:
+def problem_for(data):
+    tool = data.get("tool_name", "")
+    tool_input = data.get("tool_input") or {}
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
+    if tool == "Bash":
+        problem = bash_problem(tool_input.get("command", ""))
+        if problem:
+            return problem
+    if not queue_active(project, data.get("session_id", "")):
+        return None
+    if tool in EDIT_TOOLS:
         path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
-        full = os.path.abspath(os.path.join(project, os.path.expanduser(path)))
-        if any(p.search(full) for p in patterns):
-            block(f"edit to local-only file {path} while work-queue runs")
+        if guarded(resolve(path, project), project):
+            return f"edit to local-only file {path} while work-queue runs"
     elif tool == "Bash":
-        command = tool_input.get("command", "")
-        expanded = command.replace("~", os.path.expanduser("~")).replace("$HOME", os.path.expanduser("~"))
-        names = [t for t in re.split(r"[\s'\"=<>|;&()]+", expanded) if t]
-        named = any(p.search(os.path.abspath(os.path.join(project, n))) for n in names for p in patterns)
-        if named and WRITE_OPS.search(command):
-            block("command writes a local-only file while work-queue runs")
+        return local_write_problem(tool_input.get("command", ""), project)
+    return None
 
 
 def main():
@@ -171,13 +244,11 @@ def main():
         data = json.load(sys.stdin)
     except ValueError:
         return 0
-    tool = data.get("tool_name", "")
-    tool_input = data.get("tool_input") or {}
-    project = os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
-    if tool == "Bash":
-        check_bash(tool_input.get("command", ""))
-    if queue_active(project, data.get("session_id", "")):
-        check_local_only(tool, tool_input, project)
+    problem = problem_for(data)
+    if problem:
+        print(f"BLOCKED by .claude/hooks/guardrails.py: {problem}. "
+              "This repo's merge policy (docs/agents/work-queue.md) does not allow it.", file=sys.stderr)
+        return 2
     return 0
 
 

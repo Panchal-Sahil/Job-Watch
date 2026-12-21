@@ -13,7 +13,7 @@ There is no human merge gate. A PR merges itself only when all three hold:
    - the Standards axis reports no violation of a rule documented in `CODING_STANDARDS.md`
      or `CLAUDE.md` (baseline smells are judgement calls and don't fail it), and
    - the Spec axis reports every acceptance criterion of the ticket met: nothing missing,
-     partial or implemented wrong. Scope creep fails it too.
+     partial or implemented wrong.
 2. **The protected-path check passes** (`protected_paths.py --pr <n>` from the
    `work-queue` skill, reading the blocks below).
 3. **CI is green.** GitHub enforces this: branch protection on `main` requires the check
@@ -25,7 +25,9 @@ pass, and never when a PR opens. If either fails, the PR and its issue get
 
 The repo's `.claude/hooks/guardrails.py` blocks the moves that would get round this:
 force-push, pushing to `main`, `reset --hard`, `branch -D`, `gh pr merge --admin`,
-`gh repo edit`, and `gh api` writes to branch protection or rulesets.
+`gh repo edit`, and `gh api` writes to branch protection, rulesets or the repo's settings.
+It can't tell a merge the gate approved from one it didn't, so a plain `gh pr merge` stays
+the dispatcher's discipline, with CI still enforced by GitHub.
 
 ## Labels
 
@@ -47,8 +49,9 @@ Required check: `unittest`.
   follows a shape an earlier PR set (as #165–#172 did).
 - **Opus**: specs, new shared modules, refactors across adapters, new adapters (like #114,
   #107, #55), any ticket labelled `model:opus`, and any ticket that escalated before.
-- **Escalate to Opus** after two red CI runs, or when review findings survive one fix
-  round. Opus resumes from the last pushed checkpoint.
+- **Escalate to Opus** after two red CI runs, or when important review findings survive
+  one fix round. Opus resumes from the last pushed checkpoint. When Opus escalates too,
+  the ticket goes to `ready-for-human`.
 - **Haiku** for lookups, such as reading a ticket to route it.
 - **Trial:** after the fifth Sonnet ticket, report how many escalated. If more than two
   did, route everything to Opus and say so in the report.
