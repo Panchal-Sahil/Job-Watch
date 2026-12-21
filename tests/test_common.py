@@ -102,6 +102,40 @@ class TestPageDescription(unittest.TestCase):
             self.describe("Not found", status=404)
 
 
+class TestElementsHtml(unittest.TestCase):
+    """The markup a job page marks its description with: each matched element's inner
+    HTML, whole."""
+
+    def by_class(self, name):
+        return lambda tag, attrs: common.has_class(attrs, name)
+
+    def test_nested_same_tag_does_not_end_the_element(self):
+        page = ('<div class="desc"><div style="all: unset;"><p>A &amp; B</p></div>'
+                '<br/><p>C</p></div><div>After</div>')
+        self.assertEqual(common.elements_html(page, self.by_class("desc")),
+                         ['<div style="all: unset;"><p>A &amp; B</p></div><br/><p>C</p>'])
+
+    def test_class_is_matched_whole(self):
+        """Taleo BE's sidebar summary is `well oracletaleocwsv2-job-description`."""
+        page = ('<div class="well x-job-description">Sidebar</div>'
+                '<div class="job-description main">The posting</div>')
+        self.assertEqual(common.elements_html(page, self.by_class("job-description")),
+                         ["The posting"])
+
+    def test_class_named_only_in_css_is_no_element(self):
+        page = "<style>.desc ul {padding: 0}</style><p>No posting</p>"
+        self.assertEqual(common.elements_html(page, self.by_class("desc")), [])
+
+    def test_empty_element_does_not_take_the_next_ones_text(self):
+        page = '<section class="desc"></section><section>Other</section>'
+        self.assertEqual(common.elements_html(page, self.by_class("desc")), [""])
+
+    def test_valueless_attribute(self):
+        page = '<div class="desc" ng-non-bindable>Text</div>'
+        self.assertEqual(common.elements_html(page, lambda tag, attrs: "ng-non-bindable" in attrs),
+                         ["Text"])
+
+
 class TestHtmlToText(unittest.TestCase):
 
     def test_paragraphs_and_headings_are_separated_by_a_blank_line(self):

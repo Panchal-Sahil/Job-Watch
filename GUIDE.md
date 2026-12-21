@@ -498,7 +498,8 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
    in several parts, as in `adapters/workable.py`. Check the page's text first: some
    sites' `JobPosting` description is flattened or cut short, and their API is better.
    If the page marks the description some other way, parse `job_page_html(job, board)`
-   yourself, as `adapters/successfactors.py` does.
+   yourself: `elements_html(page, match)` returns the inner HTML of the elements that
+   mark it, as in `adapters/yello.py`; `adapters/dayforce.py` reads JSON the page embeds.
 
 2. **Register it in `adapters/__init__.py`**: add an import and a line in the `ADAPTERS`
    dict (`"<name>": fetch_<name>`). Both jobwatch and probe read this one registry.

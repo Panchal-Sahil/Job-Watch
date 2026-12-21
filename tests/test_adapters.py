@@ -92,13 +92,45 @@ class JobPageDescribeCase:
         self.assertEqual((text, fake.calls), ("", []))
 
 
+class MarkupDescribeCase:
+    """Mixin: the inbox's description hook, for a type that reads the job's own page
+    (common.job_page_html) its own way. A test class mixes it into unittest.TestCase
+    and sets MODULE, BOARD and JOB_URL (a job page on that board); its own tests feed
+    canned pages through `describe`."""
+
+    def job(self, url=None):
+        return {"id": "x:1", "title": "Data Intern", "location": "Toronto", "posted": "",
+                "url": url or self.JOB_URL, "company": "Acme"}
+
+    def describe(self, page, job=None):
+        """(text, requested urls) for `job` (default: one on JOB_URL) when its page is
+        `page`: HTML text, or a FakeResponse."""
+        page = page if isinstance(page, fakehttp.FakeResponse) else jresp(text=page)
+        job = job or self.job()
+        with fakehttp.offline(common, [("GET", job["url"], page)]) as fake:
+            return self.MODULE.describe(job, self.BOARD), [c[1] for c in fake.calls]
+
+    def test_failing_page_raises(self):
+        """The inbox step treats a raised error as "not fetched"."""
+        with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
+            self.describe(jresp(status=404))
+
+    def test_job_with_the_board_url_is_blank_without_a_request(self):
+        """make_job gives a posting with no link of its own the board's URL: that page
+        is the listing, not the job's."""
+        with fakehttp.offline(common, []) as fake:
+            text = self.MODULE.describe(self.job(self.BOARD["url"]), self.BOARD)
+        self.assertEqual((text, fake.calls), ("", []))
+
+
 class TestDescribeHooks(unittest.TestCase):
     def test_the_inbox_step_finds_each_types_hook(self):
         """jobwatch.describe_job looks a type's hook up with adapter_hook."""
         from adapters import adapter_hook
         for kind in ["workday", "recruitee", "phenom", "radancy", "lever", "ashby",
                      "eightfold", "jazzhr", "successfactors", "greenhouse", "oracle",
-                     "smartrecruiters", "bamboohr", "workable", "adp", "rippling"]:
+                     "smartrecruiters", "bamboohr", "workable", "adp", "rippling", "taleo",
+                     "ukg", "yello", "dayforce", "jobvite", "avature"]:
             with self.subTest(kind=kind):
                 self.assertIsNotNone(adapter_hook(kind, "describe"))
 
@@ -1064,6 +1096,41 @@ class TestOracleDescribe(ApiDescribeCase):
         self.assertEqual(job["id"], "oracle:acme.fa.ca2.oraclecloud.com:Data Intern|Toronto")
         text, fake = self.describe(oracle, job, self.BOARD, [])
         self.assertEqual((text, fake.calls), ("", []))
+
+
+class TestUKGDescribe(MarkupDescribeCase, unittest.TestCase):
+    """The job page has no JobPosting; it hands the posting to its script as JSON, in
+    `new US.Opportunity.CandidateOpportunityDetail({...})`, `Description` holding the
+    HTML (MNP, 2026-12-21)."""
+
+    MODULE = ukg
+    BOARD = {"type": "ukg", "url": "https://recruiting.ultipro.ca/ACME5000/JobBoard/g-1/"}
+    JOB_URL = ("https://recruiting.ultipro.ca/ACME5000/JobBoard/g-1/OpportunityDetail"
+               "?opportunityId=9b8e")
+
+    def page(self, posting):
+        return ('<span data-automation="job-description" data-bind="html: Description"></span>'
+                '<script>\n    $(function () {\n        var opportunity = '
+                f'new US.Opportunity.CandidateOpportunityDetail({json.dumps(posting)});\n'
+                '        var renderer = new US.Opportunity.OpportunityRenderViewModel({\n'
+                '            opportunity: opportunity, Description: "Not this" });</script>')
+
+    def test_description_from_the_embedded_posting(self):
+        text, calls = self.describe(self.page({
+            "Id": "9b8e", "Title": "Data Intern", "Locations": [{"LocalizedName": None}],
+            "Description": "<p>Build things &amp; ship.</p>\n<ul><li>Python</li></ul>",
+            "EqualOpportunityEmployerDescription": None}))
+        self.assertEqual(text, "Build things & ship.\n\n- Python")
+        self.assertEqual(calls, [self.JOB_URL])
+
+    def test_posting_without_a_description_is_blank(self):
+        text, _ = self.describe(self.page({"Id": "9b8e", "Description": None}))
+        self.assertEqual(text, "")
+
+    def test_closed_posting_is_blank(self):
+        """An unknown opportunity gets a page with no posting on it (MNP, 2026-12-21)."""
+        text, _ = self.describe('<script>var x = 1;</script><h1>Opportunity not found</h1>')
+        self.assertEqual(text, "")
 
 
 class TestUKG(AdapterTestCase):
@@ -2051,6 +2118,43 @@ class TestWorkdayCap(AdapterTestCase):
 
         result = self._fetch_board(shared_req)
         self.assertEqual((result.error, result.shortfall), (None, None))
+
+
+class TestDayforceDescribe(MarkupDescribeCase, unittest.TestCase):
+    """The job page has no JobPosting; its __NEXT_DATA__ holds the posting as
+    props.pageProps.jobData, the description in three parts under jobPostingContent
+    (eSentire, 2026-12-21). An unknown posting answers 404."""
+
+    MODULE = dayforce
+    BOARD = {"type": "dayforce", "url": "https://jobs.dayforcehcm.com/en-US/acme/CANDIDATEPORTAL"}
+    JOB_URL = "https://jobs.dayforcehcm.com/en-US/acme/CANDIDATEPORTAL/jobs/5959"
+
+    def page(self, job_data):
+        data = {"props": {"pageProps": {
+                    "jobData": job_data,
+                    "dehydratedState": {"queries": [{"state": {"data": {"jobPostingContent": {
+                        "jobDescription": "<p>A cached copy.</p>"}}}}]}}},
+                "page": "/[clientNamespace]/[careerSiteXRefCode]/jobs/[id]"}
+        return (f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(data)}'
+                '</script>')
+
+    def test_description_parts(self):
+        text, calls = self.describe(self.page({
+            "jobPostingId": 5959, "jobTitle": "Data Intern", "jobPostingContent": {
+                "jobDescriptionHeader": "<p>About Acme.</p>",
+                "jobDescription": "<p>Build things &amp; ship.</p><ul><li>Python</li></ul>",
+                "jobDescriptionFooter": None}}))
+        self.assertEqual(text, "About Acme.\n\nBuild things & ship.\n\n- Python")
+        self.assertEqual(calls, [self.JOB_URL])
+
+    def test_posting_without_content_is_blank(self):
+        """Only the posting's own jobData is read, not the page's cached queries."""
+        text, _ = self.describe(self.page({"jobPostingId": 5959, "jobPostingContent": ""}))
+        self.assertEqual(text, "")
+
+    def test_page_without_next_data_is_blank(self):
+        text, _ = self.describe("<html><p>Something else</p></html>")
+        self.assertEqual(text, "")
 
 
 class TestDayforce(AdapterTestCase):
@@ -3875,6 +3979,61 @@ class TestAvature(AdapterTestCase):
         self.assertEqual(jobs, [])
 
 
+class TestAvatureDescribe(MarkupDescribeCase, unittest.TestCase):
+    """The job page has no JobPosting. It lays the posting out in `article--details`
+    articles of fields: one whose fields are labelled is metadata (job id, worker type,
+    even an unlabelled Locations line beside them), one with no label is the
+    description (EA, Siemens, 2026-12-21)."""
+
+    MODULE = avature
+    BOARD = {"type": "avature", "url": "https://jobs.acme.com/en_US/careers/SearchJobs/"}
+    JOB_URL = "https://jobs.acme.com/en_US/careers/JobDetail/Data-Intern/216811"
+
+    @staticmethod
+    def field(value, label=None, hidden=False):
+        label = (f'<div class="article__content__view__field__label">{label}</div>'
+                 if label else "")
+        return (f'<div class="article__content__view__field{" visibility--hidden" if hidden else ""}">'
+                f'{label}<div class="article__content__view__field__value">{value}</div></div>')
+
+    def article(self, *fields, header=""):
+        header = (f'<div class="article__header"><h3 class="article__header__text__title">'
+                  f'{header}</h3></div>' if header else "")
+        return (f'<article class="article article--details " >{header}'
+                f'<div class="article__content"><div class="article__content__view">'
+                f'{"".join(fields)}</div></div></article>')
+
+    def page(self, description_article):
+        return (self.article(self.field("<strong>Locations</strong>: Toronto, ON<br>"),
+                             self.field("216811", "Role ID"), header="General Information")
+                + description_article
+                + self.article(self.field(" "), self.field("External careers site", "Post To",
+                                                           hidden=True)))
+
+    def test_description_article(self):
+        text, calls = self.describe(self.page(self.article(
+            self.field("\n  Acme makes things.\n  "), self.field(" "),
+            self.field("<p>Build things &amp; ship.</p><div><div>Python</div></div>"),
+            header="Description &amp; Requirements")))
+        self.assertEqual(text, "Description & Requirements\n\nAcme makes things.\n\n"
+                               "Build things & ship.\n\nPython")
+        self.assertEqual(calls, [self.JOB_URL])
+
+    def test_page_with_only_labelled_articles_is_blank(self):
+        text, _ = self.describe(self.page(""))
+        self.assertEqual(text, "")
+
+    def test_labels_written_inline_lead_the_description(self):
+        """lululemon's articles have no field markup: its metadata is "Label: value" text
+        with no label to tell it by, so it comes first (2026-12-21)."""
+        page = ('<article class="article article--details"><p><strong>Location</strong>: '
+                'Taiwan</p></article><article class="article article--details">'
+                '<h3 class="article__header__text__title">Description</h3><p>Build things.</p>'
+                '</article>')
+        text, _ = self.describe(page)
+        self.assertEqual(text, "Location: Taiwan\n\nDescription\n\nBuild things.")
+
+
 class TestAvatureShortfall(unittest.TestCase):
     """What an Avature portal reports about how much of it was read, through make_fetcher's
     fetch_board (#112). It declares no job total: paging follows each page's Next link,
@@ -4209,6 +4368,36 @@ class TestZohoRecruit(AdapterTestCase):
         self.assertEqual(jobs, [])
 
 
+class TestJobviteDescribe(MarkupDescribeCase, unittest.TestCase):
+    """The description is the job page's `jv-job-detail-description` div, on every
+    tenant; only some (Ornge, not Nutanix, 2026-12-21) add a JobPosting."""
+
+    MODULE = jobvite
+    BOARD = {"type": "jobvite", "url": "https://jobs.jobvite.com/acme"}
+    JOB_URL = "https://jobs.jobvite.com/acme/job/oFx8AfwE"
+    PAGE = (
+        '<style>.jv-job-detail-description ul {padding-left:20px}</style>'
+        '<h2 class="jv-header">Data Intern</h2><p class="jv-job-detail-meta">Toronto, ON</p>'
+        '<div class="jv-job-detail-top-actions"><a class="jv-button" href="/acme/job/x/apply">'
+        'Apply</a></div>'
+        '<div class="jv-job-detail-description" ng-non-bindable>\n<h3>Description</h3>'
+        '<p ng-non-bindable><p>Build things &amp; ship.</p><div><ul><li>Python</li></ul>'
+        '</div></p></div>'
+        '<div class="jv-job-detail-bottom-actions"><a class="jv-button">Apply</a></div>')
+
+    def test_description_div(self):
+        text, calls = self.describe(self.PAGE)
+        self.assertEqual(text, "Description\n\nBuild things & ship.\n\n- Python")
+        self.assertEqual(calls, [self.JOB_URL])
+
+    def test_closed_posting_is_blank(self):
+        """An unknown posting redirects to the listing (?error=404), whose CSS still
+        names the description class (Nutanix, 2026-12-21)."""
+        text, _ = self.describe('<style>.jv-job-detail-description ul {padding:0}</style>'
+                                '<table><tr><td class="jv-job-list-name">x</td></tr></table>')
+        self.assertEqual(text, "")
+
+
 class TestYello(AdapterTestCase):
     def run_adapter(self, module, fetch, board, rules, default=None):
         # Every job's detail page is fetched when title_ok isn't set; tests that
@@ -4370,6 +4559,40 @@ class TestYello(AdapterTestCase):
              ("GET", "acme.yello.co/jobs/a1",
               self._detail_page("1", "IRL-Cork, IRL-Dublin, IRL-Galway"))])
         self.assertEqual(jobs[0]["location"], "IRL-Cork, IRL-Dublin, IRL-Galway")
+
+
+class TestYelloDescribe(MarkupDescribeCase, unittest.TestCase):
+    """The job page has no JobPosting; the description is its
+    `job-details__description` section (EY Global, 2026-12-21), which nests <section>s
+    and <div>s of its own."""
+
+    MODULE = yello
+    BOARD = {"type": "yello", "url": "https://acme.yello.co/job_boards/B1"}
+    JOB_URL = "https://acme.yello.co/jobs/AZKv?job_board_id=B1"
+    PAGE = (
+        '<div class="details-top__title pull-left"><h1>Data Intern</h1>'
+        '<div><span>123</span></div><span>CAN-Waterloo</span></div>'
+        '<div class="job-details container-fluid"><section class="clearfix">'
+        '<section class="job-details__description pull-left">'
+        '<div class="inner clearfix ck-rendered-content"><h3>Overview</h3>'
+        '<p><div><p>Build things &amp; ship.</p></div><div> </div></p><h3>You</h3>'
+        '<p><div><ul style="list-style-type:disc"><li><p><span>Curious.</span></p></li>'
+        '</ul></div></p></div></section>'
+        '<aside class="job-details__sidebar pull-right"><div class="secondary-details__group">'
+        '<span class="secondary-details__title">Country/Region</span>'
+        '<span class="secondary-details__content">Egypt</span></div></aside></section></div>')
+
+    def test_description_section(self):
+        text, calls = self.describe(self.PAGE)
+        self.assertEqual(text, "Overview\n\nBuild things & ship.\n\nYou\n\n- Curious.")
+        self.assertEqual(calls, [self.JOB_URL])
+
+    def test_closed_posting_is_blank(self):
+        """An unknown posting redirects to the board's listing, which has no
+        description section (EY Global, 2026-12-21)."""
+        text, _ = self.describe('<div class="job-details container-fluid">'
+                                '<a href="/jobs/x">Other job</a></div>')
+        self.assertEqual(text, "")
 
 
 class TestYelloShortfall(unittest.TestCase):
@@ -5210,6 +5433,71 @@ class TestTaleoEnterprise(AdapterTestCase):
         self.assertEqual(jobs[0]["location"], "")
 
 
+class TestTaleoEnterpriseDescribe(MarkupDescribeCase, unittest.TestCase):
+    """An Enterprise job page (jobdetail.ftl) has no JobPosting. It carries the posting
+    in its `initialHistory` field, in the encoding jobsearch.ajax answers in, with the
+    segments' `!$!` written `!%24!` (HDR, 2026-12-21). The description is the posting
+    record's rich-text fields (`!*!`); a tenant can instead send its job pages to a site
+    of its own (Arup, to jobs.arup.com)."""
+
+    MODULE = taleo
+    BOARD = {"type": "taleo", "url": "https://acme.taleo.net/careersection/ex/jobsearch.ftl"}
+    JOB_URL = "https://acme.taleo.net/careersection/ex/jobdetail.ftl?job=786436&lang=en"
+    # The record segment, then the metadata naming it, then the page's callouts: the
+    # equal-opportunity one is rich text too, but not the posting's. The benefits field
+    # is plain text, which can't be told from the other columns.
+    HISTORY = (
+        "ftlx0!|!ftlUtil_resetPage!%24!requisitionDescriptionInterface!|!descRequisition"
+        "!|!rdPager!%24!786436!|!true!|!786436!|!false!|!Submission for the position%5C: "
+        "Data Intern - (Job Number%5C: 193931)!|!false!|!Data Intern!|!193931"
+        "!|!!*!%3Cp%3EBuild things%5C: ship %26amp; learn.%3C/p%3E"
+        "!|!!*!%3Cdiv%3E%3Cb%3ERequired Qualifications%3C/b%3E%3C/div%3E"
+        "%3Cul%3E%3Cli%3EPython%3C/li%3E%3C/ul%3E"
+        "!|!We provide benefits.!|!!|!Canada-Ontario-Toronto!|!Jul 7, 2026!|!true"
+        "!%24!ftlerrors!|!!|!descRequisition.size!|!1!|!descRequisition.nbElements!|!1"
+        "!|!sortby!|!11!%24!requisitionDescriptionInterface!|!!|!BusinessClass"
+        "!|!!*!%3Cp%3EEqual opportunity.%3C/p%3E!|!Apply for this position online")
+
+    def page(self, history):
+        return ('<form name="ftlform" id="ftlform" method="post" action="jobdetail.ftl">'
+                '<input type="hidden" name="initialHistory" id="initialHistory" '
+                f'value="{history}" /></form>')
+
+    def test_posting_record_rich_text(self):
+        text, calls = self.describe(self.page(self.HISTORY))
+        self.assertEqual(text, "Build things: ship & learn.\n\nRequired Qualifications"
+                               "\n\n- Python")
+        self.assertEqual(calls, [self.JOB_URL])
+
+    def test_record_without_rich_text_is_blank(self):
+        history = self.HISTORY.replace("!|!!*!%3Cp%3EBuild", "!|!%3Cp%3EBuild").replace(
+            "!|!!*!%3Cdiv%3E", "!|!%3Cdiv%3E")
+        text, _ = self.describe(self.page(history))
+        self.assertEqual(text, "")
+
+    def test_unknown_posting_is_blank(self):
+        """An unknown job number gets a page with no posting on it (HDR, 2026-12-21)."""
+        text, _ = self.describe('<form id="ftlform"><input type="hidden" name="lang" '
+                                'id="lang" value="en" /></form><p>Job not found</p>')
+        self.assertEqual(text, "")
+
+    def test_tenants_own_site(self):
+        """Arup's jobdetail.ftl redirects to its own site, which marks the description
+        with a `job_description` div (2026-12-21)."""
+        page = ('<div class="job_details"><h1>Data Intern</h1>'
+                '<input type="hidden" class="jUserRefreshJobId" value="37793">'
+                '<div class="job_description">\n<p><strong>Joining Acme</strong></p>'
+                '<p>Build things.</p><p>&nbsp;<iframe src="https://example.com/v"></iframe></p>'
+                '</div><div class="capsule_content similar_jobs"><a>Other job</a></div></div>')
+        text, _ = self.describe(page)
+        self.assertEqual(text, "Joining Acme\n\nBuild things.")
+
+    def test_tenants_own_site_with_a_job_posting(self):
+        text, _ = self.describe(job_posting_page("<p>From the JobPosting.</p>")
+                                + '<div class="job_description"><p>Markup.</p></div>')
+        self.assertEqual(text, "From the JobPosting.")
+
+
 class TestTaleoEnterpriseShortfall(unittest.TestCase):
     """What an Enterprise career section reports about how much of it was read,
     through make_fetcher's fetch_board (#111). A job is only found by the id run it
@@ -5411,6 +5699,40 @@ class TestTaleoBusinessEdition(AdapterTestCase):
             self.run_adapter(taleo, taleo.fetch_taleo,
                              {"url": "https://tre.tbe.taleo.net/tre01/ats/careers/v2/"
                                      "jobSearch?org=CNLLTD"}, [])
+
+
+class TestTaleoBusinessDescribe(MarkupDescribeCase, unittest.TestCase):
+    """A Business Edition job page (viewRequisition) has no JobPosting; the description
+    is its `cwsJobDescription` div, not the summary beside it whose class also ends in
+    `job-description` (CNL, 2026-12-21)."""
+
+    MODULE = taleo
+    BOARD = {"type": "taleo", "url": "https://tre.tbe.taleo.net/tre01/ats/careers/v2/"
+                                     "jobSearch?act=redirectCwsV2&cws=42&org=ACME"}
+    JOB_URL = ("https://tre.tbe.taleo.net/tre01/ats/careers/v2/viewRequisition"
+               "?org=ACME&cws=42&rid=9244")
+    PAGE = (
+        '<div class="col-xs-12 col-sm-12 col-md-4">'
+        '<div class="well oracletaleocwsv2-job-description" tabindex="0">'
+        '<strong>\nData Intern\n</strong><div class="row"><span class="small">'
+        'Position Number</span><strong>1372</strong></div></div>'
+        '<a href="https://tre.tbe.taleo.net/apply" class="btn">Apply Now</a></div>'
+        '<div class="col-xs-12 col-sm-12 col-md-8"><div name="cwsJobDescription" tabindex="0" '
+        'class="col-xs-12 row"><div style="all: unset;"> <p><span>Build things &amp; ship.'
+        '</span></p><hr /><ul><li>Python</li></ul> </div></div>'
+        '<div class="oracletaleocwsv2-button-navigation oracletaleocwsv2-job-description '
+        'clearfix"><a href="/back" class="btn">Back</a></div></div>')
+
+    def test_description_div(self):
+        text, calls = self.describe(self.PAGE)
+        self.assertEqual(text, "Build things & ship.\n\n- Python")
+        self.assertEqual(calls, [self.JOB_URL])
+
+    def test_closed_posting_is_blank(self):
+        """An unknown rid gets a page with no description (CNL, 2026-12-21)."""
+        text, _ = self.describe('<div class="well oracletaleocwsv2-job-description">'
+                                '<strong>Search</strong></div>')
+        self.assertEqual(text, "")
 
 
 class TestTaleoBusinessShortfall(unittest.TestCase):

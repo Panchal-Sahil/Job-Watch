@@ -3,12 +3,18 @@
 The read is reported (common.report_read) against the latest `totalCount` from a page
 with postings: a page past the end declares 0. Postings are counted by their `Id`; a
 row that isn't a posting object counts as received but unreadable.
+
+The job page carries no JobPosting data: it hands the posting to its script as JSON, in
+`new US.Opportunity.CandidateOpportunityDetail({...})`. `describe` reads that object's
+`Description`. An unknown opportunity gets a page without it.
 """
 
+import json
 from urllib.parse import urlparse
 
 from adapters.common import (BROWSER_UA, HTTP, TIMEOUT, declared_total, distinct_postings,
-                             latest_total, polite_sleep, report_read)
+                             html_to_text, job_page_html, latest_total, polite_sleep,
+                             report_read)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 _PAGE_SIZE = 100
@@ -70,3 +76,18 @@ def fetch_ukg(board):
     report_read(board, read=distinct_postings(rows, "Id") + unreadable, total=declared,
                 unreadable=unreadable)
     return jobs
+
+
+_POSTING_CALL = "new US.Opportunity.CandidateOpportunityDetail("
+
+
+def describe(job, board):
+    """The job's description: the `Description` of the posting its page embeds, as
+    plain text, or "" for a page without one. Raises when the page fails, or when the
+    embedded posting isn't JSON."""
+    page = job_page_html(job, board)
+    start = page.find(_POSTING_CALL)
+    if start < 0:
+        return ""
+    posting, _ = json.JSONDecoder().raw_decode(page, start + len(_POSTING_CALL))
+    return html_to_text((drop_nulls(posting) or {}).get("Description") or "")

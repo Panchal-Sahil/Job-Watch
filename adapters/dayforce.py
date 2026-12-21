@@ -4,13 +4,19 @@ GET landing page (cookies) -> GET /api/auth/csrf -> POST search with X-CSRF-TOKE
 The read is reported (common.report_read) against the latest `maxCount` from a page
 with postings. Postings are counted by their `jobPostingId`; a row that isn't a
 posting object counts as received but unreadable.
+
+The job page carries no JobPosting data. `describe` reads the posting from the page's
+__NEXT_DATA__ JSON (props.pageProps.jobData), its description in three parts under
+jobPostingContent: header, description, footer. An unknown posting answers 404.
 """
 
+import json
 import re
 from urllib.parse import urlparse
 
 from adapters.common import (BROWSER_UA, TIMEOUT, declared_total, distinct_postings,
-                             latest_total, name_from_slug, new_session, report_read)
+                             job_page_html, latest_total, name_from_slug, new_session,
+                             report_read, sections_text)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 PAGE_SIZE = 25
@@ -93,6 +99,23 @@ def fetch_dayforce(board):
     report_read(board, read=distinct_postings(rows, "jobPostingId") + unreadable,
                 total=declared, unreadable=unreadable)
     return jobs
+
+
+_NEXT_DATA = re.compile(r'<script[^>]*\bid="__NEXT_DATA__"[^>]*>(.*?)</script\s*>', re.S)
+_CONTENT_PARTS = ("jobDescriptionHeader", "jobDescription", "jobDescriptionFooter")
+
+
+def describe(job, board):
+    """The job's description from its page's __NEXT_DATA__ (module docstring): its parts
+    as plain text, or "" for a page without them. Raises when the page fails, or when
+    its __NEXT_DATA__ isn't JSON."""
+    m = _NEXT_DATA.search(job_page_html(job, board))
+    if not m:
+        return ""
+    data = drop_nulls(json.loads(m.group(1)))
+    job_data = ((data.get("props") or {}).get("pageProps") or {}).get("jobData") or {}
+    content = job_data.get("jobPostingContent") or {}
+    return sections_text(("", content.get(part) or "") for part in _CONTENT_PARTS)
 
 
 def probe_entry(url, page_html, slug, on_ats):

@@ -29,6 +29,19 @@ only found by its id run, so it has no unreadable rows to report. Business Editi
 reads each row from its job link up to the next one, and counts a job link its row
 pattern can't read as unreadable, without touching the rows around it. A page that
 isn't a job list, or declares no total, still fails the board.
+
+Descriptions (`describe`): neither product's job page has JobPosting data. An
+Enterprise job page (jobdetail.ftl) carries the posting in its `initialHistory` field,
+in jobsearch.ajax's encoding but with each segment's `!$!` written `!%24!`. The
+posting is the segment before the one declaring descRequisition.size, and its
+description is that record's rich-text fields (marked `!*!`): the role, then its
+qualifications. Plain-text fields such as a benefits blurb are left out, since they
+can't be told from the section's other columns; so is the equal-opportunity callout
+after the metadata, which is the page's, not the posting's. A tenant can send its job
+pages to a site of its own (Arup: jobs.arup.com), so a page without `initialHistory`
+is read for a JobPosting, else for a `job_description` div, as Arup's site marks it.
+A Business Edition job page (viewRequisition) holds the description in its
+`cwsJobDescription` div.
 """
 
 import html
@@ -36,8 +49,9 @@ import re
 from datetime import datetime
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
-from adapters.common import (BROWSER_UA, HTTP, latest_total, name_from_slug, new_session,
-                             polite_sleep, report_read, TIMEOUT)
+from adapters.common import (BROWSER_UA, elements_html, has_class, html_to_text, HTTP,
+                             job_page_html, latest_total, ld_description, name_from_slug,
+                             new_session, polite_sleep, report_read, sections_text, TIMEOUT)
 from adapters.record import make_job
 
 # The career section's own list call. Unlike the REST job board it needs no portal
@@ -299,6 +313,44 @@ def fetch_taleo(board):
     m = _SECTION_PATH.search(parsed.path)
     section = board.get("section") or (m.group(1) if m else None) or _resolve_section(host)
     return _fetch_enterprise(board, host, section, company)
+
+
+# A job page's initialHistory field: its segments are split by `!$!` written `!%24!`, and
+# a field that opens `!*!` is rich text.
+_HISTORY_INPUT = re.compile(r'<input\b[^>]*\bid="initialHistory"[^>]*>')
+_VALUE = re.compile(r'\bvalue="([^"]*)"')
+_HISTORY_SEGMENT = re.compile(r"!(?:\$|%24)!")
+_RICH = "!*!"
+
+
+def _history_description(history):
+    """The rich-text fields of the posting record in an initialHistory value, as plain
+    text: the record is the segment before the one declaring descRequisition.size."""
+    segments = [seg.split(_FIELD) for seg in _HISTORY_SEGMENT.split(history)]
+    meta = next((i for i, fields in enumerate(segments) if "descRequisition.size" in fields), 0)
+    if not meta:  # no metadata, or nothing before it: no posting on the page
+        return ""
+    return sections_text(("", _decode(field[len(_RICH):]))
+                         for field in segments[meta - 1] if field.startswith(_RICH))
+
+
+def _first_text(page, match):
+    found = elements_html(page, match)
+    return html_to_text(found[0]) if found else ""
+
+
+def describe(job, board):
+    """The job's description from its page (module docstring), or "" for a page
+    without one (an unknown job number gets such a page). Raises when the page fails."""
+    page = job_page_html(job, board)
+    if _is_business_edition(board["url"]):
+        return _first_text(page, lambda tag, attrs: attrs.get("name") == "cwsJobDescription")
+    field = _HISTORY_INPUT.search(page)
+    value = _VALUE.search(field.group(0)) if field else None
+    if value:
+        return _history_description(html.unescape(value.group(1)))
+    return ld_description(page) or _first_text(
+        page, lambda tag, attrs: has_class(attrs, "job_description"))
 
 
 def probe_entry(url, page_html, slug, on_ats):

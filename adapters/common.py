@@ -176,9 +176,9 @@ def job_page_html(job, board):
     return page_html(job["url"])
 
 
-def _ld_description(page):
+def ld_description(page):
     """The description of the first schema.org JobPosting in `page`'s ld+json, as
-    plain text, or "" when it has none."""
+    plain text, or "" when it has none. For a hook that has the page already."""
     for block in _LD_JSON.findall(page):
         try:
             data = drop_nulls(json.loads(block))
@@ -193,13 +193,13 @@ def _ld_description(page):
 def page_description(url):
     """The description of the first schema.org JobPosting in the page at `url`, as
     plain text, or "" when the page has none."""
-    return _ld_description(page_html(url))
+    return ld_description(page_html(url))
 
 
 def job_page_description(job, board):
     """`page_description` of the job's own page (`job_page_html`): a `describe` hook for
     a type whose job pages carry a JobPosting."""
-    return _ld_description(job_page_html(job, board))
+    return ld_description(job_page_html(job, board))
 
 
 def _job_postings(node):
@@ -213,6 +213,74 @@ def _job_postings(node):
         if kind == "JobPosting" or (isinstance(kind, list) and "JobPosting" in kind):
             yield node
         yield from _job_postings(node.get("@graph"))
+
+
+def has_class(attrs, name):
+    """Whether an element's `attrs` (as `elements_html` passes them) list the class
+    `name`, as one whole class: "job-description" is not "well-job-description"."""
+    return name in (attrs.get("class") or "").split()
+
+
+# Elements with no content: one matched holds its value in an attribute, and opening it
+# must not start an element that never closes.
+_VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
+              "source", "track", "wbr"}
+
+
+class _Elements(HTMLParser):
+    """Collects the inner HTML of each element `match(tag, attrs)` accepts, as written:
+    the element's own tag name is counted open and closed, so a <div> nested in a
+    matched <div> doesn't end it early. One inside another is part of the outer."""
+
+    def __init__(self, match):
+        super().__init__(convert_charrefs=False)
+        self.match, self.found, self._tag, self._depth, self._buf = match, [], None, 0, []
+
+    def handle_starttag(self, tag, attrs):
+        if self._tag is None:
+            if tag not in _VOID_TAGS and self.match(tag, dict(attrs)):
+                self._tag, self._depth, self._buf = tag, 1, []
+            return
+        if tag == self._tag:
+            self._depth += 1
+        self._buf.append(self.get_starttag_text())
+
+    def handle_startendtag(self, tag, attrs):
+        if self._tag is not None:
+            self._buf.append(self.get_starttag_text())
+
+    def handle_endtag(self, tag):
+        if self._tag is None:
+            return
+        if tag == self._tag:
+            self._depth -= 1
+            if not self._depth:
+                self.found.append("".join(self._buf))
+                self._tag = None
+                return
+        self._buf.append(f"</{tag}>")
+
+    def handle_data(self, data):
+        if self._tag is not None:
+            self._buf.append(data)
+
+    def handle_entityref(self, name):
+        self.handle_data(f"&{name};")
+
+    def handle_charref(self, name):
+        self.handle_data(f"&#{name};")
+
+
+def elements_html(page, match):
+    """The inner HTML of each element in `page` that `match(tag, attrs)` accepts, in page
+    order: `tag` is the lower-cased tag name and `attrs` a dict of its attributes (None
+    for one written without a value). For a job page that marks its description by
+    markup; `has_class` matches a class. An element with no content (<meta>, <input>)
+    is never matched, and one inside a matched element is part of it."""
+    parser = _Elements(match)
+    parser.feed(page or "")
+    parser.close()
+    return parser.found
 
 
 # Tags that start a new paragraph, or a new line inside a list, a table row or a

@@ -3,13 +3,17 @@
 Jobvite hosts company boards at jobs.jobvite.com/<slug>. There is no public
 JSON API; jobs are server-rendered into HTML tables. All postings appear on a
 single page (no pagination). No posted-date is exposed in the listing HTML.
+
+`describe` reads a job's description from its page's `jv-job-detail-description` div,
+which every tenant's job page has; only some add a schema.org JobPosting.
 """
 
 import re
 from html import unescape
 from urllib.parse import urlparse
 
-from adapters.common import BROWSER_UA, HTTP, TIMEOUT, name_from_slug
+from adapters.common import (BROWSER_UA, elements_html, has_class, html_to_text, HTTP,
+                             job_page_html, name_from_slug, TIMEOUT)
 from adapters.record import is_blank, make_job
 
 
@@ -52,6 +56,15 @@ def fetch_jobvite(board):
             company=company,
         ))
     return jobs
+
+
+def describe(job, board):
+    """The job's description: its page's description div as plain text, or "" for a
+    page without one (an unknown posting redirects to the listing). Raises when the
+    page fails."""
+    found = elements_html(job_page_html(job, board),
+                          lambda tag, attrs: has_class(attrs, "jv-job-detail-description"))
+    return html_to_text(found[0]) if found else ""
 
 
 def probe_entry(url, page_html, slug, on_ats):
