@@ -17,7 +17,13 @@ from runtime import write_atomic
 
 NOT_FETCHED = "Description not fetched — paste it from the link above."
 ID_DIGITS = 4  # fewer trailing digits than this aren't a requisition number (UUID tails)
-ROLE_LENGTH = 40  # the Role part is cut at the last whole word that fits
+ROLE_LENGTH = 24  # the Role part is cut at the last whole word that fits
+# Words nearly every match shares, so they don't tell one pick from another: the kind
+# of term, the season, the year and small joining words. Dropped from the Role part.
+_FILLER = re.compile(
+    r"\b(?:internships?|interns?|co-?ops?|students?|stagiaires?|stages?|terms?"
+    r"|summer|fall|autumn|winter|spring|[0-9]+\s*months?|months?|(?:19|20)[0-9]{2}"
+    r"|and|of|the|in|for|to|at|en|et|de|des|du|la|le|les)\b", re.IGNORECASE)
 FALLBACK = {"company": "Company", "role": "Job"}  # for a part with no letters or digits
 _PICK = re.compile(r"([0-9]+)(?:-([0-9]+))?")  # ASCII digits only: int() takes others
 
@@ -107,10 +113,13 @@ def _free_path(folder, job):
 
 def _stem(job):
     """`<Company>-<Role>`: ASCII letters and digits only, so exactly one hyphen. The
-    Role is the title in word-initial capitals (`AI` stays `AI`), cut to ROLE_LENGTH."""
+    Role is the title without its _FILLER words (all of them, when that leaves
+    nothing), in word-initial capitals (`AI` stays `AI`), cut to ROLE_LENGTH."""
     company = "".join(_words(job["company"])) or FALLBACK["company"]
+    title = job["title"] or ""
+    words = _words(_FILLER.sub(" ", title)) or _words(title)
     role = ""
-    for word in (w[0].upper() + w[1:] for w in _words(job["title"])):
+    for word in (w[0].upper() + w[1:] for w in words):
         if len(role) + len(word) > ROLE_LENGTH:
             role = role or word[:ROLE_LENGTH]
             break

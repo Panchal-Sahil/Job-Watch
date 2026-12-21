@@ -146,8 +146,10 @@ After the results, jobwatch asks:
   `URL:` lines. Below them goes the job description where jobwatch can fetch it. Where it
   can't, the file says `Description not fetched — paste it from the link above.`, and
   the list printed after the prompt marks that file `(description not fetched)`.
-- Files are named `<Company>-<Role>.md`: only letters and digits in each part, the role
-  in capitals per word (`SummerAIDataScientistIntern`) and cut to about 40 characters.
+- Files are named `<Company>-<Role>.md`, with only letters and digits in each part. The
+  role is the title without the words most matches share (intern, co-op, student, the
+  season, the year, and small words like "and"), in capitals per word and cut to about
+  24 characters: `Summer AI Data Scientist Intern` becomes `AIDataScientist`.
   If that name is taken, the posting's number is added when its id ends in one (four or
   more digits, `...Intern00417.md`), then a counter (`...Intern2.md`). A file already in the folder is never changed or overwritten.
 - The list of files written also goes at the end of the saved log.
