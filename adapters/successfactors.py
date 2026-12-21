@@ -49,8 +49,8 @@ from urllib.parse import quote, unquote, urlparse
 import requests
 
 from adapters.common import (BROWSER_UA, declared_total, elements_html, html_to_text, HTTP,
-                             job_page_html, latest_total, new_session, polite_sleep,
-                             report_read, TIMEOUT)
+                             job_page_html, js_unescape, latest_total, new_session,
+                             polite_sleep, report_read, TIMEOUT)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 CA_PROV = {"ON", "BC", "QC", "AB", "MB", "SK", "NS", "NB", "NL", "PE", "YT", "NT", "NU"}
@@ -125,12 +125,6 @@ def _detect_locale(html):
 # The landing page renders the board URL's filters into `var appParams = {...}`
 # as JS string literals (facetFilters \x-escaped JSON).
 _APP_PARAMS = re.compile(r"var\s+appParams\s*=\s*\{(.*?)\};", re.S)
-_JS_ESCAPE = re.compile(r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|(.))", re.S)
-
-
-def _js_unescape(s):
-    return _JS_ESCAPE.sub(lambda m: chr(int(m.group(1) or m.group(2), 16))
-                          if (m.group(1) or m.group(2)) else m.group(3), s)
 
 
 def _page_filters(page_html):
@@ -143,8 +137,8 @@ def _page_filters(page_html):
     params = {}
     for m in re.finditer(r"\b(\w+)\s*:\s*(?:\"((?:[^\"\\]|\\.)*)\"|'((?:[^'\\]|\\.)*)')",
                          block.group(1)):
-        params[m.group(1)] = _js_unescape(m.group(2) if m.group(2) is not None
-                                          else m.group(3)).strip()
+        params[m.group(1)] = js_unescape(m.group(2) if m.group(2) is not None
+                                         else m.group(3)).strip()
     out = {}
     if params.get("categoryId", "").isdigit():
         out["categoryId"] = int(params["categoryId"])

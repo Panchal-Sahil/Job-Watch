@@ -6180,7 +6180,6 @@ class TestPinpoint(AdapterTestCase):
         self.assertEqual(jobs, [])
 
 
-
 class TestPinpointDescribe(JobPageDescribeCase, unittest.TestCase):
     """The posting page carries a JobPosting with every part postings.json sends
     (description, responsibilities, skills, benefits) under their headings; a posting's
