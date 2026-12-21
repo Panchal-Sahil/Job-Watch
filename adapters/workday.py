@@ -35,9 +35,12 @@ as "<descriptor>, <country>".
 
 The inbox step's description (`describe`) comes from the same detail endpoint: its
 `jobDescription` HTML, as plain text. The job page's JobPosting data is not used: its
-description comes flattened, with no paragraph or list breaks (SOTI), and on a
-myworkdaysite.com board the job URL the adapter builds drops `recruiting/<tenant>/`
-and returns a 500 (Magna; both 2026-12-20).
+description comes flattened, with no paragraph or list breaks (SOTI, 2026-12-20).
+
+A job's URL is the board's host, its site and the posting's `externalPath`. On a
+myworkdaysite.com board (<pod>.myworkdaysite.com/[locale/]recruiting/<tenant>/<site>)
+it keeps `recruiting/<tenant>/` from the board URL, pinned `tenant`/`site` or not:
+without it the job page returns a 500 (Magna, SS&C, GFL, Guidewire; 2026-12-20, #160).
 """
 
 import re
@@ -342,10 +345,19 @@ def _fetch_capped(pool, endpoint, root):
                                    "unreadable": unreadable, "limit": capped}
 
 
+class _Site(NamedTuple):
+    host: str
+    tenant: str
+    site: str
+    from_host: bool  # the tenant is the host's first label, not read or pinned
+    page_path: str   # a job page's URL path is this plus the posting's `externalPath`
+
+
 def _board_site(board):
-    """`(host, tenant, site, from_host)` from the board's URL and pins: the tenant is
-    `"tenant"`, else the `recruiting/<tenant>/` path of a myworkdaysite.com URL, else the
-    host's first label (`from_host`), which may need its hyphens as underscores."""
+    """The board's `_Site` from its URL and pins: the tenant is `"tenant"`, else the
+    `recruiting/<tenant>/` path of a myworkdaysite.com URL, else the host's first label
+    (`from_host`), which may need its hyphens as underscores. A myworkdaysite.com job page
+    keeps that `recruiting/<tenant>/` (without it the page returns a 500), pinned or not."""
     url = board["url"]
     parsed = urlparse(url)
     host = parsed.netloc
@@ -354,10 +366,13 @@ def _board_site(board):
     if segs and re.fullmatch(r"[a-z]{2}-[A-Z]{2}", segs[0]):
         segs = segs[1:]  # drop locale
 
-    tenant = board.get("tenant")
-    if not tenant and len(segs) >= 2 and segs[0] == "recruiting":
-        tenant = segs[1]
+    recruiting = ""
+    url_tenant = None
+    if len(segs) >= 2 and segs[0] == "recruiting":
+        url_tenant = segs[1]
+        recruiting = f"/recruiting/{url_tenant}"
         segs = segs[2:]
+    tenant = board.get("tenant") or url_tenant
     from_host = not tenant
     if not tenant:
         tenant = host.split(".")[0]
@@ -365,7 +380,7 @@ def _board_site(board):
     site = board.get("site") or (segs[0] if segs else None)
     if not site:
         raise ValueError(f"Could not determine Workday site slug from URL: {url}")
-    return host, tenant, site, from_host
+    return _Site(host, tenant, site, from_host, f"{recruiting}/{site}")
 
 
 def describe(job, board):
@@ -373,19 +388,19 @@ def describe(job, board):
     `jobDescription` (HTML) as plain text (why not the job page: module docstring); ""
     for a posting without a path of its own. Raises when the endpoint fails. The tenant
     is the job id's prefix: the one the list fetch settled on after any underscore retry."""
-    host, _, site, _ = _board_site(board)
+    where = _board_site(board)
     path = urlparse(job["url"]).path
-    ext = path.removeprefix(f"/{site}")
-    if not path.startswith(f"/{site}/") or not ext.strip("/"):
+    ext = path.removeprefix(where.page_path)
+    if not path.startswith(f"{where.page_path}/") or not ext.strip("/"):
         return ""  # the job's URL is the board's: the posting had no path
     tenant = job["id"].partition(":")[0]  # make_job's `<prefix>:<site id>`
-    info = _detail(host, tenant, site, ext)
+    info = _detail(where.host, tenant, where.site, ext)
     return html_to_text(info.get("jobDescription") or "")
 
 
 def fetch_workday(board):
     """Fetch all postings from one Workday board."""
-    host, tenant, site, from_host = _board_site(board)
+    host, tenant, site, from_host, page_path = _board_site(board)
     endpoint = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
     name = board.get("name")
 
@@ -434,7 +449,7 @@ def fetch_workday(board):
             board, tenant, _job_key(ext, p.get("bulletFields")),
             title=p.get("title"), location=p.get("locationsText"),
             posted=p.get("postedOn"),
-            url=f"https://{host}/{site}{ext.removesuffix('/apply')}" if ext else "",
+            url=f"https://{host}{page_path}{ext.removesuffix('/apply')}" if ext else "",
             company=name or tenant)
         jobs.append(job)
         # Some tenants' list view omits locationsText entirely (Accenture,

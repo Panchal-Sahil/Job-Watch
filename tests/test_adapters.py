@@ -1347,6 +1347,32 @@ class TestWorkday(AdapterTestCase):
         self.assertEqual(jobs[0]["url"], "https://acme.wd5.myworkdayjobs.com/External_Careers/job/0")
         self.assertEqual(len([c for c in fake.calls if c[0] == "POST"]), 2)
 
+    def test_myworkdaysite_job_url_keeps_recruiting_tenant(self):
+        """A myworkdaysite.com job page lives under `recruiting/<tenant>/<site>`: without
+        that part the URL returns a 500 (Magna, SS&C, GFL, Guidewire; 2026-12-20). It
+        holds whether `tenant`/`site` are pinned (Magna) or read from the URL; the id
+        doesn't use the URL, so seen.json is unaffected."""
+        posting = {"title": "Intern", "externalPath": "/job/Aurora/Intern_R00274061/apply",
+                   "bulletFields": ["R00274061"], "locationsText": "Aurora"}
+        boards = {
+            "pinned": {"url": "https://wd3.myworkdaysite.com/en-US/recruiting/magna/Magna",
+                       "tenant": "magna", "site": "Magna"},
+            "tenant pinned": {"url": "https://wd3.myworkdaysite.com/en-US/recruiting/magna/Magna",
+                              "tenant": "magna"},
+            "unpinned": {"url": "https://wd3.myworkdaysite.com/recruiting/magna/Magna"
+                                "/details/Intern_R1?q=Intern"},
+        }
+        for label, board in boards.items():
+            with self.subTest(label):
+                jobs, _ = self.run_adapter(
+                    workday, workday.fetch_workday, board,
+                    [("POST", "https://wd3.myworkdaysite.com/wday/cxs/magna/Magna/jobs",
+                      jresp(payload={"total": 1, "jobPostings": [posting]}))])
+                self.assert_contract(jobs)
+                self.assertEqual(jobs[0]["url"], "https://wd3.myworkdaysite.com/recruiting"
+                                                 "/magna/Magna/job/Aurora/Intern_R00274061")
+                self.assertEqual(jobs[0]["id"], "magna:R00274061")
+
     def test_fans_out_remaining_pages_in_offset_order(self):
         """Past page 0 the offsets are all computable from `total`, so they are
         issued in parallel — but the returned list must still read in offset order,
@@ -1897,7 +1923,7 @@ class TestWorkday(AdapterTestCase):
 class TestWorkdayDescribe(AdapterTestCase):
     """The inbox's description hook reads the job detail endpoint the adapter already
     uses for locations: its `jobDescription` is HTML, where the job page's JobPosting
-    text comes flattened and fails on myworkdaysite.com boards (2026-12-20)."""
+    text comes flattened (2026-12-20)."""
 
     DETAIL = {"jobPostingInfo": {
         "title": "Data Intern", "location": "Toronto",
@@ -1926,14 +1952,20 @@ class TestWorkdayDescribe(AdapterTestCase):
         self.assertEqual(len(fake.calls), 1)
 
     def test_myworkdaysite_board(self):
-        """The job URL drops `recruiting/<tenant>/` (Magna), but the endpoint doesn't
-        need it."""
-        board = {"url": "https://wd3.myworkdaysite.com/en-US/recruiting/magna/Magna",
-                 "tenant": "magna", "site": "Magna"}  # as config.json pins it
-        text, _ = self.describe(self.job(board), board, [
-            ("GET", "https://wd3.myworkdaysite.com/wday/cxs/magna/Magna"
-                    "/job/Toronto/Data-Intern_R1", jresp(payload=self.DETAIL))])
-        self.assertTrue(text.startswith("About"))
+        """The job URL keeps `recruiting/<tenant>/` (#160), but the endpoint doesn't
+        take it: the job's path is what follows `recruiting/<tenant>/<site>`."""
+        boards = {
+            "pinned": {"url": "https://wd3.myworkdaysite.com/en-US/recruiting/magna/Magna",
+                       "tenant": "magna", "site": "Magna"},  # as config.json pins it
+            "unpinned": {"url": "https://wd3.myworkdaysite.com/en-US/recruiting/magna/Magna"},
+        }
+        for label, board in boards.items():
+            with self.subTest(label):
+                text, fake = self.describe(self.job(board), board, [
+                    ("GET", "https://wd3.myworkdaysite.com/wday/cxs/magna/Magna"
+                            "/job/Toronto/Data-Intern_R1", jresp(payload=self.DETAIL))])
+                self.assertTrue(text.startswith("About"))
+                self.assertEqual(len(fake.calls), 1)
 
     def test_tenant_the_list_fetch_settled_on(self):
         """A hyphenated host label may only work as the underscored tenant: the list
@@ -1950,7 +1982,8 @@ class TestWorkdayDescribe(AdapterTestCase):
 
     def test_job_without_a_path_is_blank_without_a_request(self):
         for url in ["https://acme.wd5.myworkdayjobs.com/en-US/External_Careers",
-                    "https://acme.wd5.myworkdayjobs.com/External_Careers/"]:
+                    "https://acme.wd5.myworkdayjobs.com/External_Careers/",
+                    "https://wd3.myworkdaysite.com/en-US/recruiting/magna/Magna"]:
             with self.subTest(url=url):
                 job = self.job({"url": url}, external_path=None)
                 text, fake = self.describe(job, {"url": url}, [])
