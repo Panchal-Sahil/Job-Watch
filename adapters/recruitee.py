@@ -7,11 +7,14 @@ one "City, State, Country" per office
 (`Waterloo, Ontario, Canada; Markham, Ontario, Canada`).
 A company page that only links to its Recruitee site isn't detected by probe:
 probe the recruitee.com link instead.
+
+The inbox step's description (`describe`) comes from the offer page's schema.org
+JobPosting data (huaweicanada.recruitee.com, 2026-12-20).
 """
 
 from urllib.parse import urlparse
 
-from adapters.common import HEADERS, HTTP, TIMEOUT
+from adapters.common import HEADERS, HTTP, job_page_description, TIMEOUT
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 
@@ -51,3 +54,8 @@ def fetch_recruitee(board):
             company=board.get("name") or _clean(offer.get("company_name")) or host,
         ))
     return jobs
+
+
+def describe(job, board):
+    """The job's description, from its offer page (module docstring)."""
+    return job_page_description(job, board)

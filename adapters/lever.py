@@ -1,8 +1,17 @@
-"""Lever ATS adapter."""
+"""Lever ATS adapter.
 
+The inbox step's description (`describe`) comes from the per-posting API, which sends
+the posting in parts: `description`, then `lists` (a heading and its <li> items
+each), then `additional`, joined here as Lever's own job page shows them. The job
+page's JobPosting data is not used: it joins those parts with a literal "\\n" that
+reads as text (Achievers, 2026-12-20).
+"""
+
+import html
 import time
+from urllib.parse import quote
 
-from adapters.common import HEADERS, HTTP, TIMEOUT, _slug_from_url, pin_slug
+from adapters.common import HEADERS, HTTP, html_to_text, TIMEOUT, _slug_from_url, pin_slug
 from adapters.record import drop_nulls, join_places, make_job
 
 # Config field a white-labelled board pins its real slug in.
@@ -42,3 +51,20 @@ def fetch_lever(board):
 
 def probe_entry(url, page_html, slug, on_ats):
     return pin_slug(SLUG_FIELD, slug, on_ats)
+
+
+def describe(job, board):
+    """The job's description, from the per-posting API (module docstring). Raises when
+    the API fails."""
+    slug = _slug_from_url(board["url"], SLUG_FIELD, board)
+    posting_id = job["id"].removeprefix(f"lever:{slug}:")
+    api = f"https://api.lever.co/v0/postings/{slug}/{quote(posting_id, safe='')}?mode=json"
+    resp = HTTP.get(api, headers=HEADERS, timeout=TIMEOUT)
+    resp.raise_for_status()
+    posting = drop_nulls(resp.json())
+    parts = [posting.get("description") or ""]
+    for section in posting.get("lists") or []:
+        parts.append(f"<h3>{html.escape(section.get('text') or '')}</h3>"
+                     f"<ul>{section.get('content') or ''}</ul>")
+    parts.append(posting.get("additional") or "")
+    return html_to_text("".join(parts))

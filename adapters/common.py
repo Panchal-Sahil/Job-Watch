@@ -174,6 +174,15 @@ def page_description(url):
     return ""
 
 
+def job_page_description(job, board):
+    """`page_description` of the job's own page: a `describe` hook for a type whose job
+    pages carry a JobPosting. "" without a request for a job with the board's URL, which
+    make_job gives a posting with no link of its own: that page is the listing."""
+    if job["url"] == (board.get("url") or "").strip():
+        return ""
+    return page_description(job["url"])
+
+
 def _job_postings(node):
     """The JobPosting objects in ld+json `node`, in order: `node` itself, the entries
     of a list, or those of an `@graph`."""

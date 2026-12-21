@@ -9,13 +9,17 @@ stopped the read: a page with no new jobs before the last declared one
 (`stopped_at`), or the fixed page limit on a site that declares no count (`limit`).
 A job anchor without a job link can't be read, and is reported as unreadable unless
 its job was read from another link.
+
+The inbox step's description (`describe`) comes from the job page's schema.org
+JobPosting data (Intuit, 2026-12-20).
 """
 
 import html
 import re
 from urllib.parse import urlparse
 
-from adapters.common import BROWSER_UA, HTTP, polite_sleep, report_read, TIMEOUT
+from adapters.common import (BROWSER_UA, HTTP, job_page_description, polite_sleep,
+                             report_read, TIMEOUT)
 from adapters.record import is_blank, make_job
 
 # Page limit for a results page that declares no page count, so a broken page
@@ -124,3 +128,8 @@ def fetch_radancy(board):
                 limit=at_limit, stopped_at=stopped_at,
                 pages=last_page if stopped_at is not None else None)
     return jobs
+
+
+def describe(job, board):
+    """The job's description, from its job page (module docstring)."""
+    return job_page_description(job, board)

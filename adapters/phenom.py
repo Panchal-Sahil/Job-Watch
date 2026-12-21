@@ -5,16 +5,30 @@ It searches by keyword: each term in the board's `"query"` (else the top-level
 `query_terms`, which make_fetcher injects) is one search, and results are merged
 by the site's own id. With no terms at all it runs one empty search, which
 returns every job on the site.
+
+The inbox step's description (`describe`) follows the job's link. A Workday link
+(most of them) goes through Workday's own hook, as the Workday page's JobPosting text
+is flattened: the link is `<host>/<site>/job/...` and the job id carries the tenant
+as its prefix (1398 of 1398 Workday links on 2026-12-20). A link to any other site
+is read for its JobPosting (Snowflake's Ashby pages). A posting without a link has
+the board's URL, the search page, so it gets no description.
 """
 
 import html
 import json
 from urllib.parse import urlparse
 
-from adapters.common import BROWSER_UA, HTTP, declared_total, polite_sleep, TIMEOUT
+from adapters import workday
+from adapters.common import (BROWSER_UA, HTTP, declared_total, job_page_description,
+                             polite_sleep, TIMEOUT)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 _PAGE_SIZE = 100
+
+
+def _on_workday(host):
+    """Whether a job link's host is a Workday board's."""
+    return "myworkdayjobs.com" in host
 
 
 def _extract_js_object(text, marker):
@@ -87,7 +101,7 @@ def fetch_phenom(board):
                 apply = p.get("applyUrl") or ""
                 # Phenom sites fronting Workday: use Workday ID format for cross-adapter dedup.
                 ap = urlparse(apply)
-                on_workday = "myworkdayjobs.com" in ap.netloc
+                on_workday = _on_workday(ap.netloc)
                 prefix = ap.netloc.split(".")[0] if on_workday else f"phenom:{host}"
                 # Multi-location postings carry the primary city in
                 # cityStateCountry and every city in multi_location.
@@ -110,3 +124,12 @@ def fetch_phenom(board):
                 break
             polite_sleep(0.3)
     return list(by_id.values())
+
+
+def describe(job, board):
+    """The job's description, by where its link goes (module docstring)."""
+    link = urlparse(job["url"])
+    if _on_workday(link.netloc):
+        site = link.path.strip("/").partition("/")[0]
+        return workday.describe(job, {"url": f"https://{link.netloc}/{site}"})
+    return job_page_description(job, board)

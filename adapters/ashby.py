@@ -1,6 +1,13 @@
-"""Ashby ATS adapter."""
+"""Ashby ATS adapter.
 
-from adapters.common import HEADERS, HTTP, TIMEOUT, _slug_from_url, pin_slug
+The inbox step's description (`describe`) comes from the job page's schema.org
+JobPosting data, which keeps its paragraphs and lists (Cohere, Snowflake,
+2026-12-20). The board API sends descriptions too, but only in the whole board's
+list, too heavy to fetch again for one job.
+"""
+
+from adapters.common import (HEADERS, HTTP, job_page_description, TIMEOUT, _slug_from_url,
+                             pin_slug)
 from adapters.record import drop_nulls, join_places, make_job
 
 # Config field a white-labelled board pins its real slug in.
@@ -32,3 +39,8 @@ def fetch_ashby(board):
 
 def probe_entry(url, page_html, slug, on_ats):
     return pin_slug(SLUG_FIELD, slug, on_ats)
+
+
+def describe(job, board):
+    """The job's description, from its job page (module docstring)."""
+    return job_page_description(job, board)

@@ -7,13 +7,16 @@ Row IDs encode the posting timestamp: row_job_YYYYMMDDHHMMSS_<internalid>.
 The short alphanumeric job slug (e.g. hKQA66W5Ad) from the detail URL is
 used as the stable dedup key. The patterns also match a field left empty, so a
 posting with no slug or timestamp is still read.
+
+The inbox step's description (`describe`) comes from the job page's schema.org
+JobPosting data (Rodan Energy Solutions, 2026-12-20).
 """
 
 import re
 from html import unescape
 from urllib.parse import urlparse
 
-from adapters.common import BROWSER_UA, HTTP, TIMEOUT
+from adapters.common import BROWSER_UA, HTTP, job_page_description, TIMEOUT
 from adapters.record import make_job
 
 
@@ -57,3 +60,8 @@ def fetch_jazzhr(board):
             company=company,
         ))
     return jobs
+
+
+def describe(job, board):
+    """The job's description, from its job page (module docstring)."""
+    return job_page_description(job, board)
