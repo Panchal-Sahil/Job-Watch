@@ -5,7 +5,8 @@ career page. jobwatch polls each company's applicant tracking system (ATS) board
 prints the postings that pass your filters and appeared since your last run. It runs in
 a terminal, with no accounts and no database.
 
-Reads public career board APIs for personal use.
+Reads public career board APIs for personal use. This is a personal project, not
+intended or supported for general use. It deliberately paces its requests to each site.
 
 ## Supported platforms
 
