@@ -388,13 +388,13 @@ def describe(job, board):
     `jobDescription` (HTML) as plain text (why not the job page: module docstring); ""
     for a posting without a path of its own. Raises when the endpoint fails. The tenant
     is the job id's prefix: the one the list fetch settled on after any underscore retry."""
-    host, _, site, _, page_path = _board_site(board)
+    where = _board_site(board)
     path = urlparse(job["url"]).path
-    ext = path.removeprefix(page_path)
-    if not path.startswith(f"{page_path}/") or not ext.strip("/"):
+    ext = path.removeprefix(where.page_path)
+    if not path.startswith(f"{where.page_path}/") or not ext.strip("/"):
         return ""  # the job's URL is the board's: the posting had no path
     tenant = job["id"].partition(":")[0]  # make_job's `<prefix>:<site id>`
-    info = _detail(host, tenant, site, ext)
+    info = _detail(where.host, tenant, where.site, ext)
     return html_to_text(info.get("jobDescription") or "")
 
 

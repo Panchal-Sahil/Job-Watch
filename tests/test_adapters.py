@@ -1982,7 +1982,8 @@ class TestWorkdayDescribe(AdapterTestCase):
 
     def test_job_without_a_path_is_blank_without_a_request(self):
         for url in ["https://acme.wd5.myworkdayjobs.com/en-US/External_Careers",
-                    "https://acme.wd5.myworkdayjobs.com/External_Careers/"]:
+                    "https://acme.wd5.myworkdayjobs.com/External_Careers/",
+                    "https://wd3.myworkdaysite.com/en-US/recruiting/magna/Magna"]:
             with self.subTest(url=url):
                 job = self.job({"url": url}, external_path=None)
                 text, fake = self.describe(job, {"url": url}, [])
