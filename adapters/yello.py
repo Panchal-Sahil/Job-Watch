@@ -21,14 +21,19 @@ unreadable.
 Rows repeat across pages when the site's ordering shifts mid-read (EY Global,
 2026-12: 1812 rows, 1805 distinct, of "1812 Results"), and the postings they push out
 never arrive. Counting distinct postings against the total reports that gap.
+
+The job page carries no JobPosting data. `describe` reads its description from the
+page's `job-details__description` section; an unknown posting redirects to the board's
+listing, which has none.
 """
 
 import re
 from html import unescape
 from urllib.parse import urlparse
 
-from adapters.common import (HEADERS, HTTP, TIMEOUT, distinct_postings, fill_blank_locations,
-                             polite_sleep, report_read)
+from adapters.common import (HEADERS, HTTP, TIMEOUT, distinct_postings, element_text,
+                             fill_blank_locations, has_class, job_page_html, polite_sleep,
+                             report_read)
 from adapters.record import drop_nulls, is_blank, make_job
 
 # Pages read at most (25 postings each), so a board that always says more remain
@@ -152,3 +157,10 @@ def fetch_yello(board):
     fill_blank_locations(board, with_page, lambda job: _job_page_location(
         job["url"], job["id"].rsplit(":", 1)[1]))
     return jobs
+
+
+def describe(job, board):
+    """The job's description: its page's description section as plain text, or "" for
+    a page without one. Raises when the page fails."""
+    return element_text(job_page_html(job, board),
+                        lambda tag, attrs: has_class(attrs, "job-details__description"))

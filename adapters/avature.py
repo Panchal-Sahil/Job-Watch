@@ -23,13 +23,23 @@ number (its id field, or the end of its link; with neither, by title and locatio
 unlike Workday's, no two postings share one. The portal declares no job total, so
 the report only says whether the page limit (_PAGE_CAP) stopped the read with a Next
 link left, and how many results had no title link to read a job from.
+
+The job page carries no JobPosting data. It lays the posting out in `article--details`
+articles of fields: an article with a labelled field is metadata (job id, worker type,
+and sometimes an unlabelled locations line beside them), and one with no label at all
+is the description. `describe` reads each of those whole, its heading included. A
+portal that writes its labels into the text ("Location: Taiwan", lululemon; National
+Bank's "Location(s): Quebec" article) can't be told apart that way, so its lines lead
+the description: they are still the posting's own (2026-12-21). No portal seen had a
+JobPosting.
 """
 
 import re
 from html import unescape
 from urllib.parse import urljoin, urlparse
 
-from adapters.common import BROWSER_UA, HTTP, report_read, TIMEOUT
+from adapters.common import (BROWSER_UA, elements_html, has_class, HTTP, job_page_html,
+                             report_read, sections_text, TIMEOUT)
 from adapters.record import is_blank, join_places, make_job
 
 # Pages read at most, so a portal whose Next link never runs out can't loop forever.
@@ -216,3 +226,17 @@ def fetch_avature(board):
     report_read(board, read=len(seen_ids) + unreadable, total=None, unreadable=unreadable,
                 limit=limit)
     return jobs
+
+
+def _has_label(article):
+    return bool(elements_html(article, lambda tag, attrs: has_class(
+        attrs, "article__content__view__field__label")))
+
+
+def describe(job, board):
+    """The job's description: the page's unlabelled `article--details` articles (module
+    docstring) as plain text, or "" for a page with none. Raises when the page fails
+    (an unknown posting answers 403)."""
+    articles = elements_html(job_page_html(job, board),
+                             lambda tag, attrs: has_class(attrs, "article--details"))
+    return sections_text(("", article) for article in articles if not _has_label(article))
