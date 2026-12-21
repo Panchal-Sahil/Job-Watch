@@ -17,6 +17,7 @@ scripts responses by (method, url-substring), and assert:
 import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
@@ -28,6 +29,7 @@ from adapters import (adp, ashby, avature, bamboohr, dayforce, eightfold, gem, g
                       radancy, recruitee, ripplematch, rippling, smartrecruiters, successfactors,
                       taleo, teamtailor, ukg, workable, workday, yello,
                       zohorecruit)
+import inbox
 import jobwatch
 from tests import fakehttp, faults
 from tests.fakehttp import FakeRequests, jresp
@@ -1289,6 +1291,95 @@ class TestWorkday(AdapterTestCase):
             self.run_adapter(
                 workday, workday.fetch_workday,
                 {"url": "https://acme.wd5.myworkdayjobs.com/"}, [])
+
+
+class TestWorkdayDescribe(AdapterTestCase):
+    """The inbox's description hook reads the job detail endpoint the adapter already
+    uses for locations: its `jobDescription` is HTML, where the job page's JobPosting
+    text comes flattened and fails on myworkdaysite.com boards (2026-12-20)."""
+
+    DETAIL = {"jobPostingInfo": {
+        "title": "Data Intern", "location": "Toronto",
+        "jobDescription": "<p></p><h2>About</h2><p>Build things &amp; ship.</p>"
+                          "<ul><li>Python</li><li>SQL</li></ul>"}}
+
+    def job(self, board, external_path="/job/Toronto/Data-Intern_R1"):
+        """A job as fetch_workday builds it for `board`."""
+        posting = {"title": "Data Intern", "externalPath": external_path,
+                   "bulletFields": ["R1"], "locationsText": "Toronto"}
+        [job], _ = self.run_adapter(
+            workday, workday.fetch_workday, board,
+            [("POST", "/jobs", jresp(payload={"total": 1, "jobPostings": [posting]}))])
+        return job
+
+    def describe(self, job, board, rules):
+        with fakehttp.offline(workday, rules) as fake:
+            return workday.describe(job, board), fake
+
+    def test_description_from_the_detail_endpoint(self):
+        board = {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"}
+        text, fake = self.describe(self.job(board), board, [
+            ("GET", "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External_Careers"
+                    "/job/Toronto/Data-Intern_R1", jresp(payload=self.DETAIL))])
+        self.assertEqual(text, "About\n\nBuild things & ship.\n\n- Python\n- SQL")
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_myworkdaysite_board(self):
+        """The job URL drops `recruiting/<tenant>/` (Magna), but the endpoint doesn't
+        need it."""
+        board = {"url": "https://wd3.myworkdaysite.com/en-US/recruiting/magna/Magna",
+                 "tenant": "magna", "site": "Magna"}  # as config.json pins it
+        text, _ = self.describe(self.job(board), board, [
+            ("GET", "https://wd3.myworkdaysite.com/wday/cxs/magna/Magna"
+                    "/job/Toronto/Data-Intern_R1", jresp(payload=self.DETAIL))])
+        self.assertTrue(text.startswith("About"))
+
+    def test_tenant_the_list_fetch_settled_on(self):
+        """A hyphenated host label may only work as the underscored tenant: the list
+        fetch retries with it, and the job id keeps the one that worked."""
+        board = {"url": "https://vhr-genband.wd1.myworkdayjobs.com/Careers"}
+        posting = {"title": "Data Intern", "externalPath": "/job/X_R1", "bulletFields": ["R1"],
+                   "locationsText": "Toronto"}
+        [job], _ = self.run_adapter(workday, workday.fetch_workday, board, [
+            ("POST", "/cxs/vhr-genband/", jresp(status=404)),
+            ("POST", "/cxs/vhr_genband/", jresp(payload={"total": 1, "jobPostings": [posting]}))])
+        text, _ = self.describe(job, board, [
+            ("GET", "/wday/cxs/vhr_genband/Careers/job/X_R1", jresp(payload=self.DETAIL))])
+        self.assertTrue(text.startswith("About"))
+
+    def test_job_without_a_path_is_blank_without_a_request(self):
+        for url in ["https://acme.wd5.myworkdayjobs.com/en-US/External_Careers",
+                    "https://acme.wd5.myworkdayjobs.com/External_Careers/"]:
+            with self.subTest(url=url):
+                job = self.job({"url": url}, external_path=None)
+                text, fake = self.describe(job, {"url": url}, [])
+                self.assertEqual((text, fake.calls), ("", []))
+
+    def test_no_description_is_blank(self):
+        board = {"url": "https://acme.wd5.myworkdayjobs.com/External_Careers"}
+        for payload in [{"jobPostingInfo": {"title": "x"}}, {"jobPostingInfo": None}, {}]:
+            with self.subTest(payload=payload):
+                text, _ = self.describe(self.job(board), board,
+                                        [("GET", "/job/", jresp(payload=payload))])
+                self.assertEqual(text, "")
+
+    def test_failing_response_raises(self):
+        """The inbox step treats a raised error as "not fetched"."""
+        board = {"url": "https://acme.wd5.myworkdayjobs.com/External_Careers"}
+        with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
+            self.describe(self.job(board), board, [("GET", "/job/", jresp(status=404))])
+
+    def test_picked_job_file_holds_the_description(self):
+        """Through the inbox step's own lookup: jobwatch.describe_job finds the hook."""
+        board = {"type": "workday", "name": "Acme",
+                 "url": "https://acme.wd5.myworkdayjobs.com/External_Careers"}
+        job = self.job(board)
+        with tempfile.TemporaryDirectory() as folder, fakehttp.offline(
+                workday, [("GET", "/job/", jresp(payload=self.DETAIL))]):
+            [written] = inbox.send([job], "1", folder, lambda j: jobwatch.describe_job(j, board))
+            content = written.path.read_text(encoding="utf-8")
+        self.assertTrue(written.described)
+        self.assertTrue(content.endswith("\n\nAbout\n\nBuild things & ship.\n\n- Python\n- SQL\n"))
 
 
 class TestWorkdayCap(AdapterTestCase):

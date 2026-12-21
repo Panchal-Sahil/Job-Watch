@@ -1,6 +1,9 @@
 """Shared constants and helpers used across ATS adapters."""
 
+import json
+import re
 import time
+from html.parser import HTMLParser
 from http import cookiejar
 from urllib.parse import urlparse
 
@@ -8,7 +11,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from adapters.record import is_blank
+from adapters.record import drop_nulls, is_blank
 
 TIMEOUT = (5, 20)  # (connect, read) — split so reads stay generous
 
@@ -146,3 +149,127 @@ def pin_slug(field, slug, on_ats):
     if not slug:
         return {}
     return {"name": name_from_slug(slug)} if on_ats else {field: slug}
+
+
+_LD_JSON = re.compile(
+    r"<script[^>]*\btype\s*=\s*[\"']?application/ld\+json[^>]*>(.*?)</script\s*>",
+    re.IGNORECASE | re.DOTALL)
+
+
+def page_description(url):
+    """The description of the first schema.org JobPosting in the page at `url`, as
+    plain text, or "" when the page has none."""
+    resp = HTTP.get(url, headers={"User-Agent": BROWSER_UA}, timeout=TIMEOUT)
+    resp.raise_for_status()
+    if "charset" not in resp.headers.get("Content-Type", "").lower():
+        resp.encoding = "utf-8"  # requests would read an undeclared charset as Latin-1
+    for block in _LD_JSON.findall(resp.text):
+        try:
+            data = drop_nulls(json.loads(block))
+        except ValueError:
+            continue  # a malformed block: a later one may still hold the posting
+        for item in _job_postings(data):
+            description = item.get("description")
+            return html_to_text(description) if isinstance(description, str) else ""
+    return ""
+
+
+def _job_postings(node):
+    """The JobPosting objects in ld+json `node`, in order: `node` itself, the entries
+    of a list, or those of an `@graph`."""
+    if isinstance(node, list):
+        for entry in node:
+            yield from _job_postings(entry)
+    elif isinstance(node, dict):
+        kind = node.get("@type")
+        if kind == "JobPosting" or (isinstance(kind, list) and "JobPosting" in kind):
+            yield node
+        yield from _job_postings(node.get("@graph"))
+
+
+# Tags that start a new paragraph, or a new line inside a list, a table row or a
+# definition list. A list item starts a line that opens with "- ".
+_PARAGRAPH_TAGS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "dl",
+                   "table", "section", "article", "header", "footer", "blockquote",
+                   "pre", "hr", "main", "aside", "figure", "form"}
+_LINE_TAGS = {"br", "tr", "dt", "dd"}
+_CELLS = {"td", "th"}  # kept apart by a space
+_LISTS = {"ul", "ol"}
+_SKIPPED = {"script", "style", "template", "noscript"}
+
+
+class _Text(HTMLParser):
+    """Collects an HTML fragment's text, one paragraph or line at a time. A tag asks for
+    a break before the next text: a line break (1) or a paragraph break (2). Requests
+    in a row merge into the largest, so nesting (<li><p>) or empty paragraphs don't
+    stack blank lines, except that <br>s add up: <br><br> is a paragraph break."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.pending = 0  # newlines owed before the next text
+        self.lists = 0  # how many lists deep: inside one, a paragraph is just a line
+        self.skipping = 0  # how many skipped tags deep (script, style)
+        self.bullet = False  # a list item opened; its first text gets the "- "
+
+    def handle_starttag(self, tag, attrs):
+        if tag in _SKIPPED:
+            self.skipping += 1
+        elif tag == "br":
+            self.pending = min(self.pending + 1, 2)
+        elif tag == "li":
+            self._break(1)
+            self.bullet = True
+        elif tag in _CELLS:
+            self.handle_data(" ")
+        else:
+            self._block(tag)
+        if tag in _LISTS:
+            self.lists += 1
+
+    def handle_endtag(self, tag):
+        if tag in _LISTS:
+            self.lists = max(0, self.lists - 1)
+        if tag in _SKIPPED:
+            self.skipping = max(0, self.skipping - 1)
+        elif tag == "li":
+            self.bullet = False
+        elif tag != "br":  # </br> is a typo for <br>, not a second break
+            self._block(tag)
+
+    def _block(self, tag):
+        if tag in _LINE_TAGS or (tag in _PARAGRAPH_TAGS and self.lists):  # nested lists too
+            self._break(1)
+        elif tag in _PARAGRAPH_TAGS:
+            self._break(2)
+
+    def _break(self, newlines):
+        self.pending = max(self.pending, newlines)
+
+    def handle_data(self, data):
+        if self.skipping:
+            return
+        text = re.sub(r"\s+", " ", data)  # \s takes in the &nbsp; character too
+        if not text.strip():
+            if not self.pending:
+                self.parts.append(text)  # a space between two inline words
+            return
+        if self.pending:
+            self.parts.append("\n" * self.pending if self.parts else "")
+            self.pending = 0
+        if self.bullet:
+            text = "- " + text.lstrip()
+            self.bullet = False
+        self.parts.append(text)
+
+
+def html_to_text(html):
+    """`html` as plain text, stdlib only: paragraphs (and headings) separated by a blank
+    line, list items (nested ones too) as lines starting "- ", <br> as a line break,
+    table cells kept apart by a space, entities decoded,
+    runs of whitespace collapsed, script and style dropped. Plain text passes through
+    with its whitespace collapsed."""
+    parser = _Text()
+    parser.feed(html or "")
+    parser.close()
+    return "\n".join(" ".join(line.split()) for line in "".join(parser.parts).split("\n")).strip()

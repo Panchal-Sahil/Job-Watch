@@ -8,16 +8,31 @@ responses lets us pin behavior without hitting the network.
 
 import contextlib
 import json as _json
+import re
 from unittest import mock
 
 
 class FakeResponse:
-    def __init__(self, url="", status=200, text="", payload=None, headers=None):
+    """`body` is the raw bytes, for a test of how they are decoded: `.text` then decodes
+    them with `.encoding`, as requests does. That starts as the Content-Type charset,
+    or ISO-8859-1 when there is none (requests' default for text/*), and setting it
+    re-decodes. Without `body`, `.text` is `text` as given."""
+
+    def __init__(self, url="", status=200, text="", payload=None, headers=None, body=None):
         self.url = url
         self.status_code = status
-        self.text = text
+        self._text = text
+        self._body = body
         self._payload = payload
         self.headers = headers or {}  # e.g. Retry-After on a 429
+        charset = re.search(r"charset=([\w-]+)", self.headers.get("Content-Type", ""))
+        self.encoding = charset[1] if charset else "ISO-8859-1"
+
+    @property
+    def text(self):
+        if self._body is None:
+            return self._text
+        return self._body.decode(self.encoding, errors="replace")
 
     @property
     def ok(self):
@@ -130,10 +145,10 @@ class _FakeReqSession:
         return self._parent._route("POST", url, **kw)
 
 
-def jresp(payload=None, text="", status=200, headers=None):
+def jresp(payload=None, text="", status=200, headers=None, body=None):
     """A static JSON/text response usable directly as a route target (no lambda —
     FakeRequests returns non-callable targets as-is, so kwargs don't matter)."""
-    return FakeResponse(status=status, text=text, payload=payload, headers=headers)
+    return FakeResponse(status=status, text=text, payload=payload, headers=headers, body=body)
 
 
 @contextlib.contextmanager

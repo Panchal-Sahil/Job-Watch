@@ -69,7 +69,10 @@ from. Return the posting's description as plain text, or "" when there isn't one
 It is called one job at a time, for picked jobs only, so use the shared `HTTP`
 session and `TIMEOUT`, and pass a site's JSON through `drop_nulls` as above. The
 caller treats a raised exception like "": the job's file says the description wasn't
-fetched. Without the hook every file the type produces says that.
+fetched. Without the hook every file the type produces says that. Two helpers in
+common.py do the usual work: `page_description(url)` reads the description from a job
+page's schema.org JobPosting data, and `html_to_text(html)` turns a description an API
+sends as HTML into plain text.
 
 `adapter_hook(type, name)` finds either hook: it looks in the module that defines
 `ADAPTERS[type]`.
