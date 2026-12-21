@@ -18,6 +18,17 @@ extra pages; the board is reported short instead. Postings are counted by their
 `Id`; a row that isn't a posting object counts as received but unreadable. Some
 boards declare a posting or two more than any sort or page size lists (DTCC 398,
 listing 397; seen 2026-12-20): jobwatch.IGNORED_GAP keeps that from printing.
+
+The inbox step's description (`describe`) comes from the requisition-details finder
+(recruitingCEJobRequisitionDetails, `ById`). Its description is five HTML fields: the
+role's own (external description, responsibilities, qualifications) come first, then
+the corporate and organization descriptions; the Internal* ones are not for
+candidates. Tenants use those last two for different things (Seaspan: its company
+intro, then its security-clearance requirement; Definity: pay and hiring notes, then
+its company blurb; Fortinet and Metrolinx left them empty; 2026-12-20), and the JSON
+doesn't give the job page's order, so the role reads first. The host is the one in the job id, which the fetch already
+resolved, so a vanity board costs no page fetch. An id the site doesn't have comes
+back as 200 with no items, which is raised as not found.
 """
 
 import re
@@ -26,7 +37,7 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 from adapters.common import (BROWSER_UA, HTTP, TIMEOUT, declared_total, distinct_postings,
-                             latest_total, polite_sleep, report_read)
+                             latest_total, polite_sleep, report_read, sections_text)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 # Vanity domains proxy the UI but not /hcmRestApi; the real API host is on
@@ -63,14 +74,29 @@ def _pool():
         return _POOL
 
 
+def _rest(host, resource):
+    """A Candidate Experience REST resource on `host`."""
+    return f"https://{host}/hcmRestApi/resources/latest/{resource}"
+
+
+def _site(board):
+    """The career site the board names: `"site"`, else its URL's /sites/<SITE>/ path."""
+    segs = [s for s in urlparse(board["url"]).path.split("/") if s]
+    site = board.get("site")
+    if not site and "sites" in segs:
+        site = segs[segs.index("sites") + 1]
+    if not site:
+        raise ValueError(f"Could not find Oracle site in URL: {board['url']}")
+    return site
+
+
 def _get_page(host, site, offset):
     finder = (f"findReqs;siteNumber={site},sortBy=POSTING_DATES_DESC,"
               f"limit={_PAGE_LIMIT},offset={offset}")
     params = {"onlyData": "true",
               "expand": "requisitionList.secondaryLocations,flexFieldsFacet.values",
               "finder": finder}
-    url = f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions"
-    r = HTTP.get(url, headers={"User-Agent": BROWSER_UA}, params=params, timeout=TIMEOUT)
+    r = HTTP.get(_rest(host, "recruitingCEJobRequisitions"), headers={"User-Agent": BROWSER_UA}, params=params, timeout=TIMEOUT)
     r.raise_for_status()
     return r
 
@@ -116,12 +142,7 @@ def fetch_oracle(board):
     parsed = urlparse(board["url"])
     host = board.get("host") or parsed.netloc
     company = board.get("name", host)
-    segs = [s for s in parsed.path.split("/") if s]
-    site = board.get("site")
-    if not site and "sites" in segs:
-        site = segs[segs.index("sites") + 1]
-    if not site:
-        raise ValueError(f"Could not find Oracle site in URL: {board['url']}")
+    site = _site(board)
 
     # Non-oraclecloud hosts can't serve /hcmRestApi; resolve upfront.
     tried_resolve = False
@@ -172,3 +193,29 @@ def probe_entry(url, page_html, slug, on_ats):
     host = urlparse(url).netloc.lower()
     real = extract_oracle_host(page_html)
     return {"host": real} if real and real != host else {}
+
+
+# (heading, field) for each part of a requisition's description, in order.
+_DESCRIPTION = (("", "ExternalDescriptionStr"),
+                ("Responsibilities", "ExternalResponsibilitiesStr"),
+                ("Qualifications", "ExternalQualificationsStr"),
+                ("", "CorporateDescriptionStr"), ("", "OrganizationDescriptionStr"))
+
+
+def describe(job, board):
+    """The job's description, from the requisition-details finder (module docstring).
+    The id is `oracle:<host>:<requisition id>`. Raises when the request fails or finds
+    no requisition, and is "" for a posting with no id, which make_job keyed on its
+    title and location instead (the "|" between them is never in Oracle's ids)."""
+    _, host, req_id = job["id"].split(":", 2)
+    if "|" in req_id:
+        return ""
+    params = {"onlyData": "true", "finder": f'ById;Id="{req_id}",siteNumber={_site(board)}'}
+    r = HTTP.get(_rest(host, "recruitingCEJobRequisitionDetails"),
+                 headers={"User-Agent": BROWSER_UA}, params=params, timeout=TIMEOUT)
+    r.raise_for_status()
+    items = drop_nulls(r.json())["items"]
+    if not items:
+        raise LookupError(f"Oracle has no requisition {req_id} on {host}")
+    detail = items[0]
+    return sections_text((heading, detail.get(field) or "") for heading, field in _DESCRIPTION)

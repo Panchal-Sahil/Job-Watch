@@ -1,5 +1,6 @@
 """Shared constants and helpers used across ATS adapters."""
 
+import html
 import json
 import re
 import time
@@ -300,3 +301,17 @@ def html_to_text(html):
     parser.feed(html or "")
     parser.close()
     return "\n".join(" ".join(line.split()) for line in "".join(parser.parts).split("\n")).strip()
+
+
+def sections_text(sections):
+    """`html_to_text` of a description a site sends in parts: `sections` is
+    `(heading, html)` pairs in page order, a blank heading for a part shown without one.
+    A part with no text is left out, heading and all."""
+    parts = []
+    for heading, body in sections:
+        if is_blank(html_to_text(body)):
+            continue
+        if not is_blank(heading):
+            parts.append(f"<h3>{html.escape(heading)}</h3>")
+        parts.append(f"<div>{body}</div>")
+    return html_to_text("".join(parts))

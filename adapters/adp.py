@@ -19,14 +19,21 @@ from a page with postings, counting distinct `itemID`s: a posting added mid-read
 pushes a row onto the next page twice. A row that isn't a posting object counts as received but unreadable.
 `_PAGE_CAP` guards against a server that never stops; hitting it with pages left is
 reported, not silent.
+
+The inbox step's description (`describe`) comes from the requisition by key,
+`job-requisitions/<key>` with the board's query, whose `requisitionDescription` is
+HTML. It takes the ExternalJobID a job is keyed on as well as the itemID (Empire Life
+and VanderLande, 2026-12-20). An unknown key, or a request without `locale`, comes back
+as 200 with an empty requisition (no `itemID`), which is raised as not found.
 """
 
 import html
 import re
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 from adapters.common import (BROWSER_UA, HTTP, TIMEOUT, declared_total,
-                             distinct_postings, latest_total, polite_sleep, report_read)
+                             distinct_postings, html_to_text, latest_total, polite_sleep,
+                             report_read)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 _BASE = "https://workforcenow.adp.com/mascsr/default"
@@ -55,6 +62,15 @@ def _board_params(board):
     return cid, pick("ccId"), pick("lang") or "en_US"
 
 
+def _query(board):
+    """(cid, the query every request sends): the API returns nothing without `locale`."""
+    cid, cc_id, lang = _board_params(board)
+    query = {"cid": cid, "lang": lang, "locale": lang}
+    if cc_id:
+        query["ccId"] = cc_id
+    return cid, query
+
+
 # The helpers below read a requisition that has been through drop_nulls.
 
 def _string_field(req, code):
@@ -71,11 +87,8 @@ def _location(req):
 
 
 def fetch_adp(board):
-    cid, cc_id, lang = _board_params(board)
+    cid, base_q = _query(board)
     company = board.get("name", "")
-    base_q = {"cid": cid, "lang": lang, "locale": lang}
-    if cc_id:
-        base_q["ccId"] = cc_id
 
     reqs, unreadable, skip, declared, limit = [], 0, 1, None, False
     for _ in range(_PAGE_CAP):
@@ -128,3 +141,21 @@ def probe_entry(url, page_html, slug, on_ats):
         return {}
     q = parse_qs(urlparse(html.unescape(m.group(0))).query)
     return {k: q[k][0] for k in ("cid", "ccId", "lang") if q.get(k)}
+
+
+def describe(job, board):
+    """The job's description, from the requisition by key (module docstring). Raises
+    when the request fails or finds no requisition, and is "" for a posting with no
+    key, which make_job keyed on its title and location instead (the "|" between them
+    was in none of the sampled keys)."""
+    cid, query = _query(board)
+    key = job["id"].removeprefix(f"adp:{cid}:")
+    if "|" in key:
+        return ""
+    r = HTTP.get(f"{_API}/{quote(key, safe='')}?{urlencode(query)}", headers=_HEADERS,
+                 timeout=TIMEOUT)
+    r.raise_for_status()
+    req = drop_nulls(r.json())
+    if is_blank(req.get("itemID")):
+        raise LookupError(f"ADP has no requisition {key} for cid {cid}")
+    return html_to_text(req.get("requisitionDescription") or "")
