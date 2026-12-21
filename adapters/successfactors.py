@@ -309,7 +309,7 @@ def _parse_tile(board, tile, netloc, company):
     ml = _TILE_LOCATION.search(tile)
     if ml:
         location = html.unescape(re.sub(r"<[^>]+>|\s+", " ", ml.group(1)).strip())
-    else:  # TELUS-style: recover City+PROV from slug
+    else:  # TELUS-style: recover City+PROV from slug (data_url is already unescaped)
         parts = unquote(data_url).split("/job/")[-1].rsplit("/", 2)[0].split("-")
         city = parts[0] if parts else ""
         prov = next((p for p in reversed(parts) if p in CA_PROV), "")
