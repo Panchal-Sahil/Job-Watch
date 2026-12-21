@@ -31,9 +31,9 @@ import re
 from html import unescape
 from urllib.parse import urlparse
 
-from adapters.common import (HEADERS, HTTP, TIMEOUT, distinct_postings, elements_html,
-                             fill_blank_locations, has_class, html_to_text, job_page_html,
-                             polite_sleep, report_read)
+from adapters.common import (HEADERS, HTTP, TIMEOUT, distinct_postings, element_text,
+                             fill_blank_locations, has_class, job_page_html, polite_sleep,
+                             report_read)
 from adapters.record import drop_nulls, is_blank, make_job
 
 # Pages read at most (25 postings each), so a board that always says more remain
@@ -162,6 +162,5 @@ def fetch_yello(board):
 def describe(job, board):
     """The job's description: its page's description section as plain text, or "" for
     a page without one. Raises when the page fails."""
-    sections = elements_html(job_page_html(job, board),
-                             lambda tag, attrs: has_class(attrs, "job-details__description"))
-    return html_to_text(sections[0]) if sections else ""
+    return element_text(job_page_html(job, board),
+                        lambda tag, attrs: has_class(attrs, "job-details__description"))

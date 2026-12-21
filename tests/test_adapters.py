@@ -1127,6 +1127,16 @@ class TestUKGDescribe(MarkupDescribeCase, unittest.TestCase):
         text, _ = self.describe(self.page({"Id": "9b8e", "Description": None}))
         self.assertEqual(text, "")
 
+    def test_posting_after_whitespace(self):
+        page = self.page({"Description": "<p>Text.</p>"}).replace("Detail({", "Detail(\n  {")
+        text, _ = self.describe(page)
+        self.assertEqual(text, "Text.")
+
+    def test_embedded_posting_that_isnt_json_raises(self):
+        with self.assertRaises(ValueError):
+            self.describe("<script>new US.Opportunity.CandidateOpportunityDetail({Id: 1});"
+                          "</script>")
+
     def test_closed_posting_is_blank(self):
         """An unknown opportunity gets a page with no posting on it (MNP, 2026-12-21)."""
         text, _ = self.describe('<script>var x = 1;</script><h1>Opportunity not found</h1>')
@@ -2151,6 +2161,11 @@ class TestDayforceDescribe(MarkupDescribeCase, unittest.TestCase):
         """Only the posting's own jobData is read, not the page's cached queries."""
         text, _ = self.describe(self.page({"jobPostingId": 5959, "jobPostingContent": ""}))
         self.assertEqual(text, "")
+
+    def test_next_data_that_isnt_json_raises(self):
+        with self.assertRaises(ValueError):
+            self.describe('<script id="__NEXT_DATA__" type="application/json">{props: 1}'
+                          '</script>')
 
     def test_page_without_next_data_is_blank(self):
         text, _ = self.describe("<html><p>Something else</p></html>")
@@ -5474,6 +5489,11 @@ class TestTaleoEnterpriseDescribe(MarkupDescribeCase, unittest.TestCase):
             "!|!!*!%3Cdiv%3E", "!|!%3Cdiv%3E")
         text, _ = self.describe(self.page(history))
         self.assertEqual(text, "")
+
+    def test_data_value_attribute_is_not_the_value(self):
+        page = self.page(self.HISTORY).replace(' value="', ' data-value="x" value="')
+        text, _ = self.describe(page)
+        self.assertTrue(text.startswith("Build things"))
 
     def test_unknown_posting_is_blank(self):
         """An unknown job number gets a page with no posting on it (HDR, 2026-12-21)."""

@@ -49,9 +49,9 @@ import re
 from datetime import datetime
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
-from adapters.common import (BROWSER_UA, elements_html, has_class, html_to_text, HTTP,
-                             job_page_html, latest_total, ld_description, name_from_slug,
-                             new_session, polite_sleep, report_read, sections_text, TIMEOUT)
+from adapters.common import (BROWSER_UA, element_text, has_class, HTTP, job_page_html,
+                             latest_total, ld_description, name_from_slug, new_session,
+                             polite_sleep, report_read, sections_text, TIMEOUT)
 from adapters.record import make_job
 
 # The career section's own list call. Unlike the REST job board it needs no portal
@@ -318,7 +318,7 @@ def fetch_taleo(board):
 # A job page's initialHistory field: its segments are split by `!$!` written `!%24!`, and
 # a field that opens `!*!` is rich text.
 _HISTORY_INPUT = re.compile(r'<input\b[^>]*\bid="initialHistory"[^>]*>')
-_VALUE = re.compile(r'\bvalue="([^"]*)"')
+_VALUE = re.compile(r'\svalue="([^"]*)"')  # not data-value
 _HISTORY_SEGMENT = re.compile(r"!(?:\$|%24)!")
 _RICH = "!*!"
 
@@ -327,16 +327,12 @@ def _history_description(history):
     """The rich-text fields of the posting record in an initialHistory value, as plain
     text: the record is the segment before the one declaring descRequisition.size."""
     segments = [seg.split(_FIELD) for seg in _HISTORY_SEGMENT.split(history)]
-    meta = next((i for i, fields in enumerate(segments) if "descRequisition.size" in fields), 0)
-    if not meta:  # no metadata, or nothing before it: no posting on the page
+    meta_at = next((i for i, fields in enumerate(segments)
+                    if "descRequisition.size" in fields), 0)
+    if not meta_at:  # no metadata, or nothing before it: no posting on the page
         return ""
     return sections_text(("", _decode(field[len(_RICH):]))
-                         for field in segments[meta - 1] if field.startswith(_RICH))
-
-
-def _first_text(page, match):
-    found = elements_html(page, match)
-    return html_to_text(found[0]) if found else ""
+                         for field in segments[meta_at - 1] if field.startswith(_RICH))
 
 
 def describe(job, board):
@@ -344,12 +340,12 @@ def describe(job, board):
     without one (an unknown job number gets such a page). Raises when the page fails."""
     page = job_page_html(job, board)
     if _is_business_edition(board["url"]):
-        return _first_text(page, lambda tag, attrs: attrs.get("name") == "cwsJobDescription")
+        return element_text(page, lambda tag, attrs: attrs.get("name") == "cwsJobDescription")
     field = _HISTORY_INPUT.search(page)
     value = _VALUE.search(field.group(0)) if field else None
     if value:
         return _history_description(html.unescape(value.group(1)))
-    return ld_description(page) or _first_text(
+    return ld_description(page) or element_text(
         page, lambda tag, attrs: has_class(attrs, "job_description"))
 
 

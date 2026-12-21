@@ -12,8 +12,8 @@ import re
 from html import unescape
 from urllib.parse import urlparse
 
-from adapters.common import (BROWSER_UA, elements_html, has_class, html_to_text, HTTP,
-                             job_page_html, name_from_slug, TIMEOUT)
+from adapters.common import (BROWSER_UA, element_text, has_class, HTTP, job_page_html,
+                             name_from_slug, TIMEOUT)
 from adapters.record import is_blank, make_job
 
 
@@ -62,9 +62,8 @@ def describe(job, board):
     """The job's description: its page's description div as plain text, or "" for a
     page without one (an unknown posting redirects to the listing). Raises when the
     page fails."""
-    found = elements_html(job_page_html(job, board),
-                          lambda tag, attrs: has_class(attrs, "jv-job-detail-description"))
-    return html_to_text(found[0]) if found else ""
+    return element_text(job_page_html(job, board),
+                        lambda tag, attrs: has_class(attrs, "jv-job-detail-description"))
 
 
 def probe_entry(url, page_html, slug, on_ats):

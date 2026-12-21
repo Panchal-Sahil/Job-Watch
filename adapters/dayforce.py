@@ -109,10 +109,10 @@ def describe(job, board):
     """The job's description from its page's __NEXT_DATA__ (module docstring): its parts
     as plain text, or "" for a page without them. Raises when the page fails, or when
     its __NEXT_DATA__ isn't JSON."""
-    m = _NEXT_DATA.search(job_page_html(job, board))
-    if not m:
+    script = _NEXT_DATA.search(job_page_html(job, board))
+    if not script:
         return ""
-    data = drop_nulls(json.loads(m.group(1)))
+    data = drop_nulls(json.loads(script.group(1)))
     job_data = ((data.get("props") or {}).get("pageProps") or {}).get("jobData") or {}
     content = job_data.get("jobPostingContent") or {}
     return sections_text(("", content.get(part) or "") for part in _CONTENT_PARTS)

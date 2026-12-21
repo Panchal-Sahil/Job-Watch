@@ -10,6 +10,7 @@ The job page carries no JobPosting data: it hands the posting to its script as J
 """
 
 import json
+import re
 from urllib.parse import urlparse
 
 from adapters.common import (BROWSER_UA, HTTP, TIMEOUT, declared_total, distinct_postings,
@@ -78,7 +79,7 @@ def fetch_ukg(board):
     return jobs
 
 
-_POSTING_CALL = "new US.Opportunity.CandidateOpportunityDetail("
+_POSTING_CALL = re.compile(r"new US\.Opportunity\.CandidateOpportunityDetail\(\s*")
 
 
 def describe(job, board):
@@ -86,8 +87,8 @@ def describe(job, board):
     plain text, or "" for a page without one. Raises when the page fails, or when the
     embedded posting isn't JSON."""
     page = job_page_html(job, board)
-    start = page.find(_POSTING_CALL)
-    if start < 0:
+    call = _POSTING_CALL.search(page)
+    if not call:
         return ""
-    posting, _ = json.JSONDecoder().raw_decode(page, start + len(_POSTING_CALL))
+    posting, _ = json.JSONDecoder().raw_decode(page, call.end())
     return html_to_text((drop_nulls(posting) or {}).get("Description") or "")

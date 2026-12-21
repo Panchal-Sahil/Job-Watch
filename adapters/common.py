@@ -283,6 +283,13 @@ def elements_html(page, match):
     return parser.found
 
 
+def element_text(page, match):
+    """`html_to_text` of the first element `elements_html(page, match)` finds, or ""
+    when there is none."""
+    found = elements_html(page, match)
+    return html_to_text(found[0]) if found else ""
+
+
 # Tags that start a new paragraph, or a new line inside a list, a table row or a
 # definition list. A list item starts a line that opens with "- ".
 _PARAGRAPH_TAGS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "dl",
