@@ -32,6 +32,12 @@ only be shown as "[location unknown]"); "N Locations" only when it is set. If th
 view had no location and the detail's `location` and `additionalLocations` are
 blank too (Ryan), the last resort is the detail's `jobRequisitionLocation`, read
 as "<descriptor>, <country>".
+
+The inbox step's description (`describe`) comes from the same detail endpoint: its
+`jobDescription` HTML, as plain text. The job page's JobPosting data is not used: its
+description comes flattened, with no paragraph or list breaks (SOTI), and on a
+myworkdaysite.com board the job URL the adapter builds drops `recruiting/<tenant>/`
+and returns a 500 (Magna; both 2026-12-20).
 """
 
 import re
@@ -41,7 +47,8 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 from urllib.parse import urlparse
 
-from adapters.common import declared_total, HEADERS, HTTP, polite_sleep, report_read, TIMEOUT
+from adapters.common import (declared_total, HEADERS, html_to_text, HTTP, polite_sleep,
+                             report_read, TIMEOUT)
 from adapters.record import drop_nulls, join_places, make_job
 
 # Workday collapses multi-office postings into "2 Locations" placeholders.
@@ -137,16 +144,22 @@ def _resolve_locations(host, tenant, site, ext, last_resort=False):
     view gave no location at all), a detail whose two are blank falls back to
     `jobRequisitionLocation`."""
     try:
-        detail = f"https://{host}/wday/cxs/{tenant}/{site}{ext}"
-        resp = _request(lambda: HTTP.get(detail, headers=HEADERS, timeout=TIMEOUT))
-        resp.raise_for_status()
-        # `or {}`: a site can send "" or [] for an object it doesn't have.
-        info = drop_nulls(resp.json()).get("jobPostingInfo") or {}
+        info = _detail(host, tenant, site, ext)
         resolved = join_places(", ", [info.get("location"),
                                       *(info.get("additionalLocations") or [])])
         return resolved or (_requisition_location(info) if last_resort else "")
     except Exception:
         return ""
+
+
+def _detail(host, tenant, site, ext):
+    """A job's `jobPostingInfo` from its detail endpoint ({} when it has none). Raises
+    on a bad status."""
+    detail = f"https://{host}/wday/cxs/{tenant}/{site}{ext}"
+    resp = _request(lambda: HTTP.get(detail, headers=HEADERS, timeout=TIMEOUT))
+    resp.raise_for_status()
+    # `or {}`: a site can send "" or [] for an object it doesn't have.
+    return drop_nulls(resp.json()).get("jobPostingInfo") or {}
 
 
 def _requisition_location(info):
@@ -329,8 +342,10 @@ def _fetch_capped(pool, endpoint, root):
                                    "unreadable": unreadable, "limit": capped}
 
 
-def fetch_workday(board):
-    """Fetch all postings from one Workday board."""
+def _board_site(board):
+    """`(host, tenant, site, from_host)` from the board's URL and pins: the tenant is
+    `"tenant"`, else the `recruiting/<tenant>/` path of a myworkdaysite.com URL, else the
+    host's first label (`from_host`), which may need its hyphens as underscores."""
     url = board["url"]
     parsed = urlparse(url)
     host = parsed.netloc
@@ -350,7 +365,25 @@ def fetch_workday(board):
     site = board.get("site") or (segs[0] if segs else None)
     if not site:
         raise ValueError(f"Could not determine Workday site slug from URL: {url}")
+    return host, tenant, site, from_host
 
+
+def describe(job, board):
+    """The description of one of this board's jobs, from its detail endpoint's
+    `jobDescription` (HTML) as plain text (why not the job page: module docstring); ""
+    for a posting without a path of its own. Raises when the endpoint fails. The tenant
+    is the job id's prefix: the one the list fetch settled on after any underscore retry."""
+    host, _, site, _ = _board_site(board)
+    path = urlparse(job["url"]).path
+    if not path.startswith(f"/{site}/"):
+        return ""  # the job's URL is the board's: the posting had no path
+    info = _detail(host, job["id"].partition(":")[0], site, path.removeprefix(f"/{site}"))
+    return html_to_text(info.get("jobDescription") or "")
+
+
+def fetch_workday(board):
+    """Fetch all postings from one Workday board."""
+    host, tenant, site, from_host = _board_site(board)
     endpoint = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
     name = board.get("name")
 
