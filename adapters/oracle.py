@@ -26,9 +26,9 @@ the corporate and organization descriptions; the Internal* ones are not for
 candidates. Tenants use those last two for different things (Seaspan: its company
 intro, then its security-clearance requirement; Definity: pay and hiring notes, then
 its company blurb; Fortinet and Metrolinx left them empty; 2026-12-20), and the JSON
-doesn't give the job page's order, so the role reads first. The host is the one in the job id, which the fetch already
-resolved, so a vanity board costs no page fetch. An id the site doesn't have comes
-back as 200 with no items, which is raised as not found.
+doesn't give the job page's order, so the role reads first. The host is the one in
+the job id, which the fetch already resolved, so a vanity board costs no page fetch.
+An id the site doesn't have comes back as 200 with no items, raised as not found.
 """
 
 import re
@@ -96,7 +96,8 @@ def _get_page(host, site, offset):
     params = {"onlyData": "true",
               "expand": "requisitionList.secondaryLocations,flexFieldsFacet.values",
               "finder": finder}
-    r = HTTP.get(_rest(host, "recruitingCEJobRequisitions"), headers={"User-Agent": BROWSER_UA}, params=params, timeout=TIMEOUT)
+    r = HTTP.get(_rest(host, "recruitingCEJobRequisitions"), headers={"User-Agent": BROWSER_UA},
+                 params=params, timeout=TIMEOUT)
     r.raise_for_status()
     return r
 

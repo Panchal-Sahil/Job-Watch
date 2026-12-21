@@ -62,7 +62,7 @@ def _board_params(board):
     return cid, pick("ccId"), pick("lang") or "en_US"
 
 
-def _query(board):
+def _cid_and_query(board):
     """(cid, the query every request sends): the API returns nothing without `locale`."""
     cid, cc_id, lang = _board_params(board)
     query = {"cid": cid, "lang": lang, "locale": lang}
@@ -87,7 +87,7 @@ def _location(req):
 
 
 def fetch_adp(board):
-    cid, base_q = _query(board)
+    cid, base_q = _cid_and_query(board)
     company = board.get("name", "")
 
     reqs, unreadable, skip, declared, limit = [], 0, 1, None, False
@@ -146,11 +146,12 @@ def probe_entry(url, page_html, slug, on_ats):
 def describe(job, board):
     """The job's description, from the requisition by key (module docstring). Raises
     when the request fails or finds no requisition, and is "" for a posting with no
-    key, which make_job keyed on its title and location instead (the "|" between them
-    was in none of the sampled keys)."""
-    cid, query = _query(board)
+    key, which make_job keyed on its title and location instead. That key is matched
+    whole: ExternalJobID is free text, so a "|" alone doesn't mark it, and nothing
+    changes a job's title or location after make_job."""
+    cid, query = _cid_and_query(board)
     key = job["id"].removeprefix(f"adp:{cid}:")
-    if "|" in key:
+    if key == f"{job['title']}|{job['location']}":
         return ""
     r = HTTP.get(f"{_API}/{quote(key, safe='')}?{urlencode(query)}", headers=_HEADERS,
                  timeout=TIMEOUT)

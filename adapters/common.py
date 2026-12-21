@@ -1,9 +1,9 @@
 """Shared constants and helpers used across ATS adapters."""
 
-import html
 import json
 import re
 import time
+from html import escape
 from html.parser import HTMLParser
 from http import cookiejar
 from urllib.parse import urlparse
@@ -312,6 +312,6 @@ def sections_text(sections):
         if is_blank(html_to_text(body)):
             continue
         if not is_blank(heading):
-            parts.append(f"<h3>{html.escape(heading)}</h3>")
+            parts.append(f"<h3>{escape(heading)}</h3>")
         parts.append(f"<div>{body}</div>")
     return html_to_text("".join(parts))

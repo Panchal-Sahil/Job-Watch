@@ -4620,6 +4620,12 @@ class TestADPDescribe(ApiDescribeCase):
                                 [("GET", "job-requisitions/", jresp(payload=self.DETAIL))])
         self.assertEqual([c[1] for c in fake.calls], [f"{self.API}/R%26D%2F12{self.QUERY}"])
 
+    def test_key_with_a_bar_is_still_asked_for(self):
+        """A "|" alone doesn't mark a posting with no key: ExternalJobID is free text."""
+        _, fake = self.describe(adp, self.job(ext_id="A|B"), self.BOARD,
+                                [("GET", "job-requisitions/", jresp(payload=self.DETAIL))])
+        self.assertEqual([c[1] for c in fake.calls], [f"{self.API}/A%7CB{self.QUERY}"])
+
     def test_empty_requisition_raises(self):
         """ADP answers an unknown key (or a request without `locale`) with 200 and an
         empty requisition, no itemID: not fetched, rather than a blank description."""
