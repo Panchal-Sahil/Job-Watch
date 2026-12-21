@@ -31,18 +31,26 @@ Either generation reports the read (common.report_read) once, after its last pas
 so a board still short of its total keeps its jobs and reports the gap. It fails
 the board on a page that won't fetch or isn't a job list, or a classic search page
 that declares no total while it serves tiles or after the first sort order.
+
+The inbox step's description (`describe`) comes from the job's own page, which both
+generations render the same way: no ld+json, but schema.org microdata, where each
+element with `itemprop="description"` is one section of the description. A classic
+page has one; a modern page has several (OPG: posting end date, overview, values),
+joined as paragraphs. A closed posting's page has none: CSB serves it empty and
+classic redirects to an error page (OPG, CN, Hydro One, OEB, 2026-12-20).
 """
 
 import html
 import json
 import math
 import re
+from html.parser import HTMLParser
 from urllib.parse import quote, unquote, urlparse
 
 import requests
 
-from adapters.common import (BROWSER_UA, declared_total, HTTP, latest_total, new_session,
-                             polite_sleep, report_read, TIMEOUT)
+from adapters.common import (BROWSER_UA, declared_total, html_to_text, HTTP, latest_total,
+                             new_session, polite_sleep, report_read, TIMEOUT)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 CA_PROV = {"ON", "BC", "QC", "AB", "MB", "SK", "NS", "NB", "NL", "PE", "YT", "NT", "NU"}
@@ -388,3 +396,71 @@ def _fetch_classic(board, parsed, company):
             break
     report_read(board, read=received(), total=total, unreadable=unreadable())
     return list(jobs.values())
+
+
+# Elements with no content: an itemprop on one of these holds its value in an
+# attribute, and opening one must not start a section that never closes.
+_VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
+         "source", "track", "wbr"}
+
+
+class _Descriptions(HTMLParser):
+    """Collects the inner HTML of each element whose itemprop lists "description", as
+    written: the element's own tag name is counted open and closed, so the spans nested
+    in a description span don't end it early. One inside another is part of the outer."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.sections, self._tag, self._depth, self._buf = [], None, 0, []
+
+    def handle_starttag(self, tag, attrs):
+        if self._tag is None:
+            itemprop = (dict(attrs).get("itemprop") or "").split()
+            if "description" in itemprop and tag not in _VOID:
+                self._tag, self._depth, self._buf = tag, 1, []
+            return
+        if tag == self._tag:
+            self._depth += 1
+        self._buf.append(self.get_starttag_text())
+
+    def handle_startendtag(self, tag, attrs):
+        if self._tag is not None:
+            self._buf.append(self.get_starttag_text())
+
+    def handle_endtag(self, tag):
+        if self._tag is None:
+            return
+        if tag == self._tag:
+            self._depth -= 1
+            if not self._depth:
+                self.sections.append("".join(self._buf))
+                self._tag = None
+                return
+        self._buf.append(f"</{tag}>")
+
+    def handle_data(self, data):
+        if self._tag is not None:
+            self._buf.append(data)
+
+    def handle_entityref(self, name):
+        self.handle_data(f"&{name};")
+
+    def handle_charref(self, name):
+        self.handle_data(f"&#{name};")
+
+
+def describe(job, board):
+    """The job's description, from its job page's microdata (module docstring): each
+    section as plain text, a blank line between them. "" without a request for a job
+    with the board's URL (no link of its own), and for a page with no description.
+    Raises when the page fails."""
+    if job["url"] == (board.get("url") or "").strip():
+        return ""
+    resp = HTTP.get(job["url"], headers={"User-Agent": BROWSER_UA}, timeout=TIMEOUT)
+    resp.raise_for_status()
+    if "charset" not in resp.headers.get("Content-Type", "").lower():
+        resp.encoding = "utf-8"  # requests would read an undeclared charset as Latin-1
+    parser = _Descriptions()
+    parser.feed(resp.text)
+    parser.close()
+    return "\n\n".join(text for text in map(html_to_text, parser.sections) if text)

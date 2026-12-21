@@ -97,7 +97,7 @@ class TestDescribeHooks(unittest.TestCase):
         """jobwatch.describe_job looks a type's hook up with adapter_hook."""
         from adapters import adapter_hook
         for kind in ["workday", "recruitee", "phenom", "radancy", "lever", "ashby",
-                     "eightfold", "jazzhr"]:
+                     "eightfold", "jazzhr", "successfactors"]:
             with self.subTest(kind=kind):
                 self.assertIsNotNone(adapter_hook(kind, "describe"))
 
@@ -3168,6 +3168,99 @@ class TestSuccessFactorsClassicShortfall(unittest.TestCase):
     def test_a_tile_page_that_errors_fails(self):
         result = self._fetch(lambda start, sort: 500 if start == 10 else range(start, start + 10))
         self.assertEqual((result.jobs, result.error), ([], "HTTP 500"))
+
+
+class TestSuccessFactorsDescribe(AdapterTestCase):
+    """The inbox's description hook reads the job page's schema.org microdata: neither
+    product's job page has ld+json. Each `itemprop="description"` element is one section
+    of the description; a classic page has one, a modern page several (OPG, CN,
+    2026-12-20)."""
+
+    BOARD = {"type": "successfactors", "url": "https://jobs.acme.com/search/"}
+    CLASSIC_URL = "https://jobs.acme.com/job/Toronto-Data-Intern-ON/1291861147/"
+    MODERN_URL = "https://jobs.acme.com/job/Data%20Intern/58354-en_GB"
+
+    # Classic RMK (Hydro One, OEB): one description, its text in an inner span with
+    # spans of its own, then other microdata that isn't the description.
+    CLASSIC = (
+        '<div class="jobDisplayShell" itemscope="itemscope" '
+        'itemtype="http://schema.org/JobPosting">'
+        '<meta itemprop="hiringOrganization" content="Acme">'
+        '<h1 id="job-title" itemprop="title">Data Intern</h1>'
+        '<span xml:lang="en-US" lang="en-US" itemprop="description" '
+        'data-careersite-propertyid="description" class="rtltextaligneligible">'
+        '<span class="jobdescription"><p><strong><span contenteditable="false">52454</span>'
+        ' - <span contenteditable="false">Toronto</span></strong></p>'
+        '<p>Build things &amp; ship.</p><ul><li>Python</li></ul></span></span>'
+        '<span itemprop="industry">Energy</span></div>')
+
+    # Career Site Builder (OPG): three sections, each its own span; the first is bare
+    # text, which must not run into the next.
+    MODERN = (
+        '<div class="jobDisplayShell" itemscope="itemscope">'
+        '<span itemprop="title">Data Intern</span>'
+        '<span itemprop="description" class="rtltextaligneligible">'
+        '<strong>Posting End Date: </strong>08/01/2027</span>'
+        '<div class="joblayouttoken"><span itemprop="description">'
+        '<div><H2 style="font-size:1.0em"><b>Job Overview</b></H2><div><br>Lead the network.'
+        '</div></div></span></div>'
+        '<span itemprop="description"><p>About Acme.</p></span></div>')
+
+    def job(self, url):
+        return {"id": "sf:jobs.acme.com:1", "title": "Data Intern", "location": "Toronto",
+                "posted": "", "url": url, "company": "Acme"}
+
+    def describe(self, job, rules):
+        with fakehttp.offline(successfactors, rules) as fake:
+            return successfactors.describe(job, self.BOARD), fake
+
+    def test_classic_job_page(self):
+        text, fake = self.describe(self.job(self.CLASSIC_URL),
+                                   [("GET", self.CLASSIC_URL, jresp(text=self.CLASSIC))])
+        self.assertEqual(text, "52454 - Toronto\n\nBuild things & ship.\n\n- Python")
+        self.assertEqual([c[1] for c in fake.calls], [self.CLASSIC_URL])
+
+    def test_modern_job_page_joins_its_sections(self):
+        text, fake = self.describe(self.job(self.MODERN_URL),
+                                   [("GET", self.MODERN_URL, jresp(text=self.MODERN))])
+        self.assertEqual(text, "Posting End Date: 08/01/2027\n\nJob Overview\n\n"
+                               "Lead the network.\n\nAbout Acme.")
+        self.assertEqual([c[1] for c in fake.calls], [self.MODERN_URL])
+
+    def test_page_without_a_description_is_blank(self):
+        """A closed posting: CSB serves its job page with no description, classic RMK
+        redirects to an error page (OPG, Hydro One, 2026-12-20)."""
+        page = '<html><title>Job Details</title><meta name="description" content="Jobs"></html>'
+        text, _ = self.describe(self.job(self.MODERN_URL),
+                                [("GET", self.MODERN_URL, jresp(text=page))])
+        self.assertEqual(text, "")
+
+    def test_meta_description_is_not_a_section(self):
+        """A void element has no content to read; it must not swallow the page after it."""
+        page = ('<meta itemprop="description" content="Short blurb">'
+                '<span itemprop="description"><p>The posting.</p></span>')
+        text, _ = self.describe(self.job(self.MODERN_URL),
+                                [("GET", self.MODERN_URL, jresp(text=page))])
+        self.assertEqual(text, "The posting.")
+
+    def test_undeclared_charset_reads_as_utf8(self):
+        page = '<span itemprop="description"><p>Poste à Montréal</p></span>'
+        text, _ = self.describe(self.job(self.MODERN_URL), [
+            ("GET", self.MODERN_URL, jresp(body=page.encode(),
+                                           headers={"Content-Type": "text/html"}))])
+        self.assertEqual(text, "Poste à Montréal")
+
+    def test_failing_page_raises(self):
+        """The inbox step treats a raised error as "not fetched"."""
+        with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
+            self.describe(self.job(self.CLASSIC_URL),
+                          [("GET", self.CLASSIC_URL, jresp(status=404))])
+
+    def test_job_with_the_board_url_is_blank_without_a_request(self):
+        """make_job gives a posting with no link of its own the board's URL: that page
+        is the listing, not the job's."""
+        text, fake = self.describe(self.job(self.BOARD["url"]), [])
+        self.assertEqual((text, fake.calls), ("", []))
 
 
 class TestJazzHR(AdapterTestCase):
