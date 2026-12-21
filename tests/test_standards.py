@@ -20,7 +20,7 @@ RUNTIME_DEPS = {"requests", "urllib3"}
 
 @functools.cache
 def repo_python_files():
-    """Tracked and new-but-unignored .py paths; ignored dirs (output/, .claude/) stay out."""
+    """Tracked and new-but-unignored .py paths; ignored dirs (output/) stay out."""
     out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard",
                           "*.py"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
     return tuple(out.split())

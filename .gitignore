@@ -27,4 +27,5 @@ CLAUDE.md
 .python-version
 .vscode
 *.txt
-docs/agents/
+docs/agents/*
+!docs/agents/work-queue.md
