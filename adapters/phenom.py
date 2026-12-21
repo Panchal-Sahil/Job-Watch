@@ -72,20 +72,19 @@ def fetch_phenom(board):
     page_id = cfg.get("pageId") or "page1"
 
     # Some sites serve different job pools under a path prefix (e.g. /campus/).
-    # phApp.widgetApiEndpoint always points to root /widgets.
-    # A posting with no applyUrl has its own page at <baseUrl>job/<jobId>, under the
-    # same prefix. With no baseUrl it keeps the board's URL.
+    # phApp.widgetApiEndpoint always points to root /widgets; job pages sit under the
+    # prefix too (module docstring).
     base_url = cfg.get("baseUrl")
     job_base = None
     if base_url:
         url_path = urlparse(url).path
-        base = urlparse(base_url)
-        idx = url_path.find(base.path)
+        site_root = urlparse(base_url)
+        idx = url_path.find(site_root.path)
         if idx > 0:
             ep = urlparse(endpoint)
             endpoint = ep._replace(path=url_path[:idx] + ep.path).geturl()
-            base = base._replace(path=url_path[:idx] + base.path)
-        job_base = base.geturl().rstrip("/") + "/job/"
+            site_root = site_root._replace(path=url_path[:idx] + site_root.path)
+        job_base = site_root.geturl().rstrip("/") + "/job/"
 
     terms = board.get("query") or [""]
     if isinstance(terms, str):
@@ -147,8 +146,12 @@ def describe(job, board):
         site = link.path.strip("/").partition("/")[0]
         return workday.describe(job, {"url": f"https://{link.netloc}/{site}"})
     page = job_page_html(job, board)
+    return _ddo_description(page) or ld_description(page)
+
+
+def _ddo_description(page):
+    """The description of the job a Phenom job page embeds in `phApp.ddo`, as plain
+    text, or "" when the page has none."""
     detail = (_extract_js_object(page, "phApp.ddo") or {}).get("jobDetail") or {}
     description = ((detail.get("data") or {}).get("job") or {}).get("description")
-    if isinstance(description, str) and not is_blank(description):
-        return html_to_text(description)
-    return ld_description(page)
+    return html_to_text(description) if isinstance(description, str) else ""

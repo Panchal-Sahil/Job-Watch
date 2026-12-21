@@ -2979,14 +2979,15 @@ class TestPhenomDescribe(AdapterTestCase):
         self.assertEqual([c[1] for c in calls], [url])
 
     @staticmethod
-    def phenom_page(ld_description, description):
-        """A Phenom job page: its JobPosting's description is `ld_description` as the
-        site writes it, and `phApp.ddo` holds the job with `description` (HTML)."""
+    def phenom_page(posting_text, description):
+        """A Phenom job page: its JobPosting's description is `posting_text` as the
+        site writes it (None: an empty JobPosting block), and `phApp.ddo` holds the job
+        with `description` (HTML)."""
         ddo = {"jobDetail": {"status": 200, "data": {"job": {
             "jobId": "J0", "description": description}}}}
-        ld = ("" if ld_description is None else json.dumps(
+        ld = ("" if posting_text is None else json.dumps(
             {"@context": "https://schema.org", "@type": "JobPosting",
-             "title": "Data Intern", "description": ld_description}))
+             "title": "Data Intern", "description": posting_text}))
         return (f'<html><script type="application/ld+json">{ld}</script>'
                 f'<script>phApp.ddo = {json.dumps(ddo)}; phApp.x = {{}};</script></html>')
 
