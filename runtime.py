@@ -31,11 +31,11 @@ def run_cli(main):
 
 
 def write_atomic(path, text):
-    """Replace `path` with `text` in one step, so an interrupt leaves the old file or
-    the new one, never a truncated one."""
+    """Replace `path` with `text` (UTF-8) in one step, so an interrupt leaves the old
+    file or the new one, never a truncated one."""
     tmp = path.with_name(path.name + ".tmp")
     try:
-        tmp.write_text(text)
+        tmp.write_text(text, encoding="utf-8")
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)

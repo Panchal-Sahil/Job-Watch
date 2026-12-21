@@ -1,12 +1,11 @@
 """The detection pipeline: probe(url) and its slug/name/config helpers."""
 
 import re
-import sys
 from urllib.parse import urlparse
 
 import requests
 
-from adapters import ADAPTERS
+from adapters import adapter_hook
 from adapters.common import BROWSER_UA, name_from_slug
 from probe.confirm import CONFIRMERS, _greenhouse_name
 from probe.result import DetectionResult
@@ -174,9 +173,7 @@ def _build_config(res, url, slug, html=""):
 
 def _adapter_fields(atype, url, html, slug, on_ats):
     """Fields the adapter's optional probe_entry hook wants pinned (see adapters/)."""
-    fetch = ADAPTERS.get(atype)
-    module = sys.modules.get(getattr(fetch, "__module__", None))
-    hook = getattr(module, "probe_entry", None)
+    hook = adapter_hook(atype, "probe_entry")
     return dict(hook(url, html, slug, on_ats)) if hook else {}
 
 

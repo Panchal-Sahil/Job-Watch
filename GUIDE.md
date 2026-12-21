@@ -76,7 +76,7 @@ Fetching 696 boards (up to 32 at a time)...
 
   3 new matching job(s):
 
-  • Software Developer Intern
+  1. Software Developer Intern
       Shopify — Ottawa, ON  (Posted 2 days ago)
       https://shopify.wd3.myworkdayjobs.com/...
 
@@ -113,12 +113,55 @@ How to read it:
   that declares postings (or more pages) but returns none, or whose rows all came back
   unreadable, counts as failed, not incomplete. Both blocks also go in the saved log.
 - The block at the bottom is the payoff: **new jobs that matched your filters**, since the
-  last time you ran it.
+  last time you ran it. They're numbered, so you can pick some for your inbox (below).
 
 **Run it as often as you like.** Each run only surfaces what's new.
 
 **Ctrl+C stops it immediately.** Results fetched so far are dropped and `seen.json` is left
 as it was, so your next run still shows everything the interrupted one would have.
+
+### Sending picked jobs to an inbox folder (optional)
+
+If you keep a folder of postings to work through, jobwatch can put the matches you pick
+there, one Markdown file per job. Point the top-level `inbox_dir` in `config.json` at an
+existing folder (a leading `~` stands for your home folder):
+
+```json
+"inbox_dir": "/path/to/inbox"
+```
+
+After the results, jobwatch asks:
+
+```
+  Add to inbox (e.g. 1 3 5-7, "all", Enter for none): 1 3 5-7
+  5 file(s) added to /path/to/inbox:
+    + Shopify-SoftwareDeveloperIntern.md
+    ...
+```
+
+- Type numbers, ranges or `all`, separated by spaces or commas. **Enter** adds nothing.
+  A typo, a number that isn't on the list or a backwards range adds nothing, and the
+  question is asked again.
+- Each file starts with the job's title and `Company:`, `Location:`, `Posted:` and
+  `URL:` lines. Below them goes the job description where jobwatch can fetch it. Where it
+  can't, the file says `Description not fetched — paste it from the link above.`, and
+  the list printed after the prompt marks that file `(description not fetched)`.
+- Files are named `<Company>-<Role>.md`, with only letters and digits in each part. The
+  role is the title without the words most matches share (intern, co-op, student, the
+  season, the year, and small words like "and"), in capitals per word and cut to about
+  24 characters: `Summer AI Data Scientist Intern` becomes `AIDataScientist`.
+  If that name is taken, the posting's number is added when its id ends in one (four or
+  more digits, `...Intern00417.md`), then a counter (`...Intern2.md`). A file already in the folder is never changed or overwritten.
+- The list of files written also goes at the end of the saved log.
+- The results, the log and `seen.json` are saved **before** the question, so Ctrl+C there
+  loses only the inbox step. Every shown match is marked seen, picked or not.
+- There's no question when nothing matched, on a `--raw` run, or when jobwatch isn't
+  running in a terminal (redirected or scheduled), so an unattended run never waits for
+  an answer. `--board` and `--type` runs ask as usual.
+- A folder that doesn't exist is reported as an error and the step is skipped.
+  jobwatch never creates it.
+
+Without `inbox_dir`, none of this happens.
 
 ### Checking only some boards
 
@@ -444,6 +487,11 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
    to the same file. It returns the fields to pin. The contract is in
    `adapters/__init__.py`, and `adapters/oracle.py` is a short example.
 
+   To let the inbox step (§3) fill in job descriptions for this system, add an optional
+   `describe(job, board)` that returns one job's description as plain text, or `""`.
+   Without it, that system's inbox files say the description wasn't fetched. The
+   contract is in `adapters/__init__.py` too.
+
 2. **Register it in `adapters/__init__.py`**: add an import and a line in the `ADAPTERS`
    dict (`"<name>": fetch_<name>`). Both jobwatch and probe read this one registry.
 
@@ -474,6 +522,7 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
 jobwatch.py         The main program — run this to check for jobs.
 probe.py            Thin launcher for the probe tool (python3 probe.py ...).
 snapshot.py         Before/after per-job location snapshots and their diff.
+inbox.py            Writes the matches you pick into your inbox folder (§3).
 runtime.py          Ctrl+C handling and safe file writes, shared by both.
 config.json         YOUR data: the list of boards + your filters. Edit this.
 seen.json           jobwatch's memory of jobs already shown (auto-managed, deletable).

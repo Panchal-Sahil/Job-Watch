@@ -58,7 +58,24 @@ and `on_ats` whether `url` is on the ATS's own host (a HOST_RULES match). Return
 the fields this type needs pinned in the entry (e.g. {"host": ...}); a "name"
 key is a display-name guess, used only when no API-provided name is known.
 Without the hook the entry is just name (from the host), type and url.
+
+An adapter module may also define one optional description hook, used by the inbox
+step for the matches a user picks:
+
+    describe(job, board) -> str
+
+`job` is one of the adapter's own six-key jobs and `board` the config entry it came
+from. Return the posting's description as plain text, or "" when there isn't one.
+It is called one job at a time, for picked jobs only, so use the shared `HTTP`
+session and `TIMEOUT`, and pass a site's JSON through `drop_nulls` as above. The
+caller treats a raised exception like "": the job's file says the description wasn't
+fetched. Without the hook every file the type produces says that.
+
+`adapter_hook(type, name)` finds either hook: it looks in the module that defines
+`ADAPTERS[type]`.
 """
+
+import sys
 
 from adapters.adp import fetch_adp
 from adapters.ashby import fetch_ashby
@@ -119,3 +136,10 @@ ADAPTERS = {
     "recruitee": fetch_recruitee,
     "pinpoint": fetch_pinpoint,
 }
+
+
+def adapter_hook(kind, name):
+    """The optional hook `name` (`probe_entry`, `describe`) from the module of
+    ADAPTERS[kind], or None when the type or the hook doesn't exist."""
+    module = sys.modules.get(getattr(ADAPTERS.get(kind), "__module__", None))
+    return getattr(module, name, None)
