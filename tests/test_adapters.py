@@ -2391,7 +2391,9 @@ class TestPhenomDescribe(AdapterTestCase):
             ("GET", "https://acme.wd3.myworkdayjobs.com/wday/cxs/acme/External"
                     "/job/Toronto/Data-Intern_R1", jresp(payload=detail))])
         self.assertEqual(text, "Build things.\n\n- SQL")
-        self.assertEqual(len(calls), 1)
+        self.assertEqual([c[1] for c in calls],  # the link's "/apply" is not the job's path
+                         ["https://acme.wd3.myworkdayjobs.com/wday/cxs/acme/External"
+                          "/job/Toronto/Data-Intern_R1"])
 
     def test_other_link_reads_the_job_page(self):
         url = "https://jobs.ashbyhq.com/acme/3136a5a5"
@@ -2406,9 +2408,11 @@ class TestPhenomDescribe(AdapterTestCase):
 
     def test_failing_response_raises(self):
         """The inbox step treats a raised error as "not fetched"."""
-        for url in [self.WORKDAY_URL, "https://jobs.ashbyhq.com/acme/3136a5a5"]:
-            with self.subTest(url=url), self.assertRaises(RuntimeError):
-                self.describe(self.job(url), [("GET", "", jresp(status=500))])
+        for link, requested in [
+                (self.WORKDAY_URL, "/wday/cxs/acme/External/job/Toronto/Data-Intern_R1"),
+                ("https://jobs.ashbyhq.com/acme/3136a5a5", "https://jobs.ashbyhq.com/acme/3136a5a5")]:
+            with self.subTest(link=link), self.assertRaises(RuntimeError):
+                self.describe(self.job(link), [("GET", requested, jresp(status=500))])
 
 
 class TestEightfold(AdapterTestCase):
