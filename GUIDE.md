@@ -148,8 +148,8 @@ After the results, jobwatch asks:
   the list printed after the prompt marks that file `(description not fetched)`.
 - Files are named `<Company>-<Role>.md`: only letters and digits in each part, the role
   in capitals per word (`SummerAIDataScientistIntern`) and cut to about 40 characters.
-  If that name is taken, the job's id digits are added (`...Intern00417.md`), then a
-  number. A file already in the folder is never changed or overwritten.
+  If that name is taken, the posting's number is added when its id ends in one (four or
+  more digits, `...Intern00417.md`), then a counter (`...Intern2.md`). A file already in the folder is never changed or overwritten.
 - The list of files written also goes at the end of the saved log.
 - The results, the log and `seen.json` are saved **before** the question, so Ctrl+C there
   loses only the inbox step. Every shown match is marked seen, picked or not.

@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import inbox
 
 
-def job(jid="lever:123", title="Software Intern", company="Acme",
+def job(jid="greenhouse:acme:4123", title="Software Intern", company="Acme",
         location="Toronto, ON", posted="2026-12-01"):
     return {"id": jid, "title": title, "location": location, "posted": posted,
             "url": f"https://jobs.example/{jid}", "company": company}
@@ -127,18 +127,28 @@ class TestCollisions(InboxCase):
         self.assertEqual(self.written([job(jid="workday:R-2026_00417")]),
                          ["Acme-SoftwareIntern00417.md"])
 
+    def test_too_few_trailing_digits_go_straight_to_the_counter(self):
+        # A UUID's last hex character, or a short run, isn't a requisition number.
+        for jid in ("lever:acceldata:3b6d3dfe-5e49-41c9-98a5-f732fa63fdf4",
+                    "ashby:acme:7f1c-042", "gem:acme:abc-def", "acme2026:x"):
+            with self.subTest(id=jid):
+                self.existing("Acme-SoftwareIntern.md")
+                [name] = self.written([job(jid=jid)])
+                self.assertEqual(name, "Acme-SoftwareIntern2.md")
+                (self.folder / name).unlink()
+
     def test_an_existing_file_is_never_touched(self):
         self.existing("Acme-SoftwareIntern.md")
-        self.existing("Acme-SoftwareIntern123.md", "also mine\n")
-        self.assertEqual(self.written([job(jid="lever:123")]), ["Acme-SoftwareIntern2.md"])
+        self.existing("Acme-SoftwareIntern4123.md", "also mine\n")
+        self.assertEqual(self.written([job()]), ["Acme-SoftwareIntern2.md"])
         self.assertEqual((self.folder / "Acme-SoftwareIntern.md").read_text(encoding="utf-8"),
                          "edited by hand\n")
-        self.assertEqual((self.folder / "Acme-SoftwareIntern123.md").read_text(encoding="utf-8"),
+        self.assertEqual((self.folder / "Acme-SoftwareIntern4123.md").read_text(encoding="utf-8"),
                          "also mine\n")
 
     def test_a_dangling_link_counts_as_taken(self):
         (self.folder / "Acme-SoftwareIntern.md").symlink_to(self.folder / "gone.md")
-        self.assertEqual(self.written([job()]), ["Acme-SoftwareIntern123.md"])
+        self.assertEqual(self.written([job()]), ["Acme-SoftwareIntern4123.md"])
         self.assertTrue((self.folder / "Acme-SoftwareIntern.md").is_symlink())
 
     def test_the_counter_climbs_past_every_taken_name(self):
@@ -148,11 +158,11 @@ class TestCollisions(InboxCase):
         self.assertEqual(self.written([job(jid="gem:abc-def")]), ["Acme-SoftwareIntern4.md"])
 
     def test_a_batch_never_collides_with_itself(self):
-        jobs = [job(jid="lever:123"), job(jid="greenhouse:123"), job(jid="ashby:x"),
-                job(jid="lever:456")]
+        jobs = [job(jid="greenhouse:acme:4123"), job(jid="workday:acme:R4123"),
+                job(jid="ashby:acme:x"), job(jid="greenhouse:acme:4567")]
         self.assertEqual(self.written(jobs), [
-            "Acme-SoftwareIntern.md", "Acme-SoftwareIntern123.md",
-            "Acme-SoftwareIntern2.md", "Acme-SoftwareIntern456.md"])
+            "Acme-SoftwareIntern.md", "Acme-SoftwareIntern4123.md",
+            "Acme-SoftwareIntern2.md", "Acme-SoftwareIntern4567.md"])
         self.assertEqual(len(self.names()), 4)
 
 
@@ -166,7 +176,7 @@ class TestContent(InboxCase):
             "Company: Acme\n"
             "Location: Toronto, ON\n"
             "Posted: 2026-12-01\n"
-            "URL: https://jobs.example/lever:123\n"
+            "URL: https://jobs.example/greenhouse:acme:4123\n"
             "\n"
             "Description not fetched — paste it from the link above.\n"))
 
@@ -174,7 +184,7 @@ class TestContent(InboxCase):
         [written] = self.send([job()], "1", describe=lambda j: "Build things.\n\n- Python")
         self.assertTrue(written.described)
         self.assertTrue(written.path.read_text(encoding="utf-8").endswith(
-            "URL: https://jobs.example/lever:123\n\nBuild things.\n\n- Python\n"))
+            "URL: https://jobs.example/greenhouse:acme:4123\n\nBuild things.\n\n- Python\n"))
 
     def test_blank_location_reads_location_unknown(self):
         for loc in ("", "  ", None):

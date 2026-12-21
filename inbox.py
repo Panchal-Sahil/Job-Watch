@@ -16,6 +16,7 @@ from adapters.record import is_blank
 from runtime import write_atomic
 
 NOT_FETCHED = "Description not fetched — paste it from the link above."
+ID_DIGITS = 4  # fewer trailing digits than this aren't a requisition number (UUID tails)
 ROLE_LENGTH = 40  # the Role part is cut at the last whole word that fits
 FALLBACK = {"company": "Company", "role": "Job"}  # for a part with no letters or digits
 _PICK = re.compile(r"([0-9]+)(?:-([0-9]+))?")  # ASCII digits only: int() takes others
@@ -91,12 +92,13 @@ def _description(job, describe):
 
 def _free_path(folder, job):
     """A path in `folder` nothing holds yet: the job's stem, then the stem plus its site
-    id's trailing digits, then the stem plus 2, 3, ... Appended bare, to keep one
-    hyphen. Each file is written before the next is named, so a batch can't collide
+    id's trailing digits when there are at least ID_DIGITS of them (Workday's
+    R-00417, not a UUID's last character), then the stem plus 2, 3, ... Appended
+    bare, to keep one hyphen. Each file is written before the next is named, so a batch can't collide
     with itself either."""
     stem = _stem(job)
-    digits = re.search(r"[0-9]*$", job["id"].partition(":")[2])[0]
-    tries = itertools.chain([stem], [stem + digits] if digits else [],
+    digits = re.search(r"[0-9]*$", job["id"].rpartition(":")[2])[0]
+    tries = itertools.chain([stem], [stem + digits] if len(digits) >= ID_DIGITS else [],
                             (f"{stem}{n}" for n in itertools.count(2)))
     # lexists: a dangling link is taken too, or os.replace would swap it out.
     return next(path for path in (folder / f"{name}.md" for name in tries)
