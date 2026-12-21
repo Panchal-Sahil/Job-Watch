@@ -6,17 +6,26 @@ needed), but requires following a session redirect, so we use a fresh session.
 
 URL pattern: https://<org>.zohorecruit.com/jobs/<PageName>
              https://<org>.zohorecruit.ca/jobs/<PageName>
+
+The listing's jobs carry `Job_Description` only on some tenants (Karbon Digital, not
+SquareShift, 2026-12). A job's own page always does: it hands its record to its
+script as `var jobs = JSON.parse('[...]')`, JSON inside a single-quoted JS string
+(`\\x22` for `"`), so `describe` reads that page.
 """
 
 import html
 import json
 import re
 
-from adapters.common import TIMEOUT, new_session
+from adapters.common import TIMEOUT, html_to_text, job_page_html, new_session
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 _JOBS_RE = re.compile(r'value="([^"]*)"[^>]*id="jobs"|id="jobs"[^>]*value="([^"]*)"')
 _META_RE = re.compile(r'value="([^"]*)"[^>]*id="meta"|id="meta"[^>]*value="([^"]*)"')
+_JOB_RECORDS = re.compile(r"\bvar\s+jobs\s*=\s*JSON\.parse\(\s*'((?:[^'\\]|\\.)*)'\s*\)")
+_JS_ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)", re.DOTALL)
+_JS_CHARS = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0",
+             "\n": ""}
 
 _HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) jobwatch/1.0",
@@ -66,3 +75,27 @@ def fetch_zohorecruit(board):
             company=company,
         ))
     return jobs
+
+
+def _js_string(body):
+    """The value of a single-quoted JS string literal, given what's between its quotes."""
+    def char(m):
+        esc = m.group(1)
+        return chr(int(esc[1:], 16)) if len(esc) > 1 else _JS_CHARS.get(esc, esc)
+    return _JS_ESCAPE.sub(char, body)
+
+
+def describe(job, board):
+    """The job's description: the `Job_Description` of its record on its own page
+    (module docstring) as plain text, or "" for a page without the record (an unknown
+    job id gets such a page) and, without a request, for a posting with no id, which
+    make_job gives the board's URL. Raises when the page fails, or when the record
+    isn't JSON."""
+    records = _JOB_RECORDS.search(job_page_html(job, board))
+    if not records:
+        return ""
+    job_id = job["id"].removeprefix("zohorecruit:")
+    for record in drop_nulls(json.loads(_js_string(records.group(1)))):
+        if str(record.get("id")) == job_id:
+            return html_to_text(record.get("Job_Description") or "")
+    return ""

@@ -7,6 +7,9 @@ origin is used, so any page on the site works as the board URL.
 Locations sit in the feed's `tt:` namespace as structured city/country fields,
 read as one "City, Country" per office (`München, Germany; London, United Kingdom`),
 else the office's own label.
+
+The job page carries a JobPosting whose description is the feed item's
+`<description>`, so `describe` reads the page rather than the whole feed.
 """
 
 import re
@@ -14,7 +17,7 @@ import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
-from adapters.common import HEADERS, HTTP, TIMEOUT
+from adapters.common import HEADERS, HTTP, TIMEOUT, job_page_description
 from adapters.record import join_places, make_job
 
 _TT = "{https://teamtailor.com/locations}"
@@ -73,3 +76,8 @@ def fetch_teamtailor(board):
             company=company,
         ))
     return jobs
+
+
+def describe(job, board):
+    """The job's description, from its job page (module docstring)."""
+    return job_page_description(job, board)
