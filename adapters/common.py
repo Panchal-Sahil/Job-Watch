@@ -169,7 +169,8 @@ def page_description(url):
         except ValueError:
             continue  # a malformed block: a later one may still hold the posting
         for item in _job_postings(data):
-            return html_to_text(item.get("description") or "")
+            description = item.get("description")
+            return html_to_text(description) if isinstance(description, str) else ""
     return ""
 
 
@@ -192,6 +193,7 @@ _PARAGRAPH_TAGS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "
                    "table", "section", "article", "header", "footer", "blockquote",
                    "pre", "hr", "main", "aside", "figure", "form"}
 _LINE_TAGS = {"br", "tr", "dt", "dd"}
+_CELLS = {"td", "th"}  # kept apart by a space
 _LISTS = {"ul", "ol"}
 _SKIPPED = {"script", "style", "template", "noscript"}
 
@@ -218,6 +220,8 @@ class _Text(HTMLParser):
         elif tag == "li":
             self._break(1)
             self.bullet = True
+        elif tag in _CELLS:
+            self.handle_data(" ")
         else:
             self._block(tag)
         if tag in _LISTS:
@@ -234,7 +238,7 @@ class _Text(HTMLParser):
             self._block(tag)
 
     def _block(self, tag):
-        if tag in _LINE_TAGS or (tag in _PARAGRAPH_TAGS and self.lists and tag not in _LISTS):
+        if tag in _LINE_TAGS or (tag in _PARAGRAPH_TAGS and self.lists):  # nested lists too
             self._break(1)
         elif tag in _PARAGRAPH_TAGS:
             self._break(2)
@@ -261,7 +265,8 @@ class _Text(HTMLParser):
 
 def html_to_text(html):
     """`html` as plain text, stdlib only: paragraphs (and headings) separated by a blank
-    line, list items as lines starting "- ", <br> as a line break, entities decoded,
+    line, list items (nested ones too) as lines starting "- ", <br> as a line break,
+    table cells kept apart by a space, entities decoded,
     runs of whitespace collapsed, script and style dropped. Plain text passes through
     with its whitespace collapsed."""
     parser = _Text()

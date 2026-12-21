@@ -17,6 +17,7 @@ scripts responses by (method, url-substring), and assert:
 import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
@@ -28,6 +29,7 @@ from adapters import (adp, ashby, avature, bamboohr, dayforce, eightfold, gem, g
                       radancy, recruitee, ripplematch, rippling, smartrecruiters, successfactors,
                       taleo, teamtailor, ukg, workable, workday, yello,
                       zohorecruit)
+import inbox
 import jobwatch
 from tests import fakehttp, faults
 from tests.fakehttp import FakeRequests, jresp
@@ -1346,10 +1348,12 @@ class TestWorkdayDescribe(AdapterTestCase):
         self.assertTrue(text.startswith("About"))
 
     def test_job_without_a_path_is_blank_without_a_request(self):
-        board = {"url": "https://acme.wd5.myworkdayjobs.com/en-US/External_Careers"}
-        job = self.job(board, external_path=None)
-        text, fake = self.describe(job, board, [])
-        self.assertEqual((text, fake.calls), ("", []))
+        for url in ["https://acme.wd5.myworkdayjobs.com/en-US/External_Careers",
+                    "https://acme.wd5.myworkdayjobs.com/External_Careers/"]:
+            with self.subTest(url=url):
+                job = self.job({"url": url}, external_path=None)
+                text, fake = self.describe(job, {"url": url}, [])
+                self.assertEqual((text, fake.calls), ("", []))
 
     def test_no_description_is_blank(self):
         board = {"url": "https://acme.wd5.myworkdayjobs.com/External_Careers"}
@@ -1367,8 +1371,6 @@ class TestWorkdayDescribe(AdapterTestCase):
 
     def test_picked_job_file_holds_the_description(self):
         """Through the inbox step's own lookup: jobwatch.describe_job finds the hook."""
-        import inbox
-        import tempfile
         board = {"type": "workday", "name": "Acme",
                  "url": "https://acme.wd5.myworkdayjobs.com/External_Careers"}
         job = self.job(board)

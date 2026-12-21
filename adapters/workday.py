@@ -375,9 +375,11 @@ def describe(job, board):
     is the job id's prefix: the one the list fetch settled on after any underscore retry."""
     host, _, site, _ = _board_site(board)
     path = urlparse(job["url"]).path
-    if not path.startswith(f"/{site}/"):
+    ext = path.removeprefix(f"/{site}")
+    if not path.startswith(f"/{site}/") or not ext.strip("/"):
         return ""  # the job's URL is the board's: the posting had no path
-    info = _detail(host, job["id"].partition(":")[0], site, path.removeprefix(f"/{site}"))
+    tenant = job["id"].partition(":")[0]  # make_job's `<prefix>:<site id>`
+    info = _detail(host, tenant, site, ext)
     return html_to_text(info.get("jobDescription") or "")
 
 

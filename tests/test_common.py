@@ -58,6 +58,11 @@ class TestPageDescription(unittest.TestCase):
         html = ld({"@type": "Organization", "description": "We make anvils."})
         self.assertEqual(self.describe(html), "")
 
+    def test_description_that_is_not_text_is_blank(self):
+        for description in [["a", "b"], {"text": "a"}, 42]:
+            with self.subTest(description=description):
+                self.assertEqual(self.describe(ld(posting(description))), "")
+
     def test_no_ld_json_is_blank(self):
         html = '<script type="application/json">{"description": "x"}</script><p>Hi</p>'
         self.assertEqual(self.describe(html), "")
@@ -108,6 +113,14 @@ class TestHtmlToText(unittest.TestCase):
         html = "<p>You have:</p><ul><li>Python</li><li><p>SQL &amp; dbt</p></li></ul><p>Apply.</p>"
         self.assertEqual(common.html_to_text(html),
                          "You have:\n\n- Python\n- SQL & dbt\n\nApply.")
+
+    def test_nested_list_items_are_lines_too(self):
+        html = "<ul><li>A<ul><li>B</li><li>C</li></ul></li><li>D</li></ul><p>After</p>"
+        self.assertEqual(common.html_to_text(html), "- A\n- B\n- C\n- D\n\nAfter")
+
+    def test_table_cells_are_kept_apart(self):
+        html = "<table><tr><th>Pay</th><th>Hours</th></tr><tr><td>$25</td><td>40</td></tr></table>"
+        self.assertEqual(common.html_to_text(html), "Pay Hours\n$25 40")
 
     def test_br_is_a_line_break(self):
         self.assertEqual(common.html_to_text("<p>Line one<br>Line two<br/></p>"),
