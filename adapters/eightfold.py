@@ -5,13 +5,19 @@ Like Phenom it searches by keyword: each term in the board's `"query"` (else the
 top-level `query_terms`) is one search, merged by position id, and no terms means
 one empty search for the whole site. Pin the API domain as `"domain":
 "company.com"` when the page doesn't declare it.
+
+The inbox step's description (`describe`) comes from /api/pcsx/position_details,
+whose `jobDescription` is HTML; it needs no CSRF token. The job page's JobPosting
+data is not used: its description comes flattened and cut short (Microsoft: 3452
+characters of text against the API's 10761, 2026-12-20).
 """
 
 import re
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
-from adapters.common import BROWSER_UA, declared_total, new_session, TIMEOUT
+from adapters.common import (BROWSER_UA, declared_total, html_to_text, HTTP, new_session,
+                             TIMEOUT)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 # First match is the site's own domain; the cookie block also has a "domain".
@@ -85,3 +91,18 @@ def fetch_eightfold(board):
             if received < PAGE or start >= total or start > 2000:
                 break
     return list(by_id.values())
+
+
+def describe(job, board):
+    """The job's description, from its position details (module docstring). The id is
+    `ef:<domain>:<position id>`, with the domain the list fetch used. Raises when the
+    endpoint fails."""
+    _, domain, position = job["id"].split(":", 2)
+    host = urlparse(board["url"]).netloc
+    resp = HTTP.get(f"https://{host}/api/pcsx/position_details",
+                    params={"position_id": position, "domain": domain},
+                    headers={"User-Agent": BROWSER_UA, "Accept": "application/json"},
+                    timeout=TIMEOUT)
+    resp.raise_for_status()
+    details = drop_nulls(resp.json()).get("data") or {}
+    return html_to_text(details.get("jobDescription") or "")

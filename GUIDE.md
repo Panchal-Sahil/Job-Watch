@@ -492,8 +492,10 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
    Without it, that system's inbox files say the description wasn't fetched. The
    contract is in `adapters/__init__.py` too. Two helpers in `adapters/common.py` do most
    of the work: if the system's job pages carry schema.org `JobPosting` data,
-   `page_description(job["url"])` is the whole hook; if its API sends the description as
-   HTML, pass that through `html_to_text`, as `adapters/workday.py` does.
+   `return job_page_description(job, board)` is the whole hook, as in
+   `adapters/recruitee.py`; if its API sends the description as HTML, pass that through
+   `html_to_text`, as `adapters/workday.py` does. Check the page's text first: some
+   sites' `JobPosting` description is flattened or cut short, and their API is better.
 
 2. **Register it in `adapters/__init__.py`**: add an import and a line in the `ADAPTERS`
    dict (`"<name>": fetch_<name>`). Both jobwatch and probe read this one registry.

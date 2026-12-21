@@ -24,8 +24,8 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from adapters import (adp, ashby, avature, bamboohr, dayforce, eightfold, gem, greenhouse,
-                      icims, jazzhr, jobvite, lever, oracle, phenom, pinpoint,
+from adapters import (adp, ashby, avature, bamboohr, common, dayforce, eightfold, gem,
+                      greenhouse, icims, jazzhr, jobvite, lever, oracle, phenom, pinpoint,
                       radancy, recruitee, ripplematch, rippling, smartrecruiters, successfactors,
                       taleo, teamtailor, ukg, workable, workday, yello,
                       zohorecruit)
@@ -51,6 +51,55 @@ class AdapterTestCase(unittest.TestCase):
             self.assertEqual(set(j), REQUIRED_KEYS,
                              f"job dict keys {set(j)} != contract {REQUIRED_KEYS}")
             self.assertTrue(j["id"], "job id must be non-empty (it's the dedup key)")
+
+
+def job_posting_page(description):
+    """A job page whose ld+json JobPosting has `description` (HTML)."""
+    data = {"@context": "https://schema.org", "@type": "JobPosting",
+            "title": "Data Intern", "description": description}
+    return f'<html><script type="application/ld+json">{json.dumps(data)}</script></html>'
+
+
+class JobPageDescribeCase:
+    """Mixin: the inbox's description hook, for a type whose job pages carry a
+    schema.org JobPosting: the hook reads the job's own page through
+    common.page_description. A test class mixes it into unittest.TestCase and sets
+    MODULE, BOARD and JOB_URL (a job page on that board)."""
+
+    def job(self, url=None):
+        return {"id": "x:1", "title": "Data Intern", "location": "Toronto", "posted": "",
+                "url": url or self.JOB_URL, "company": "Acme"}
+
+    def describe(self, job, rules):
+        with fakehttp.offline(common, rules) as fake:
+            return self.MODULE.describe(job, self.BOARD), fake
+
+    def test_description_from_the_job_page(self):
+        page = job_posting_page("<p>Build things &amp; ship.</p><ul><li>Python</li></ul>")
+        text, fake = self.describe(self.job(), [("GET", self.JOB_URL, jresp(text=page))])
+        self.assertEqual(text, "Build things & ship.\n\n- Python")
+        self.assertEqual([c[1] for c in fake.calls], [self.JOB_URL])
+
+    def test_failing_page_raises(self):
+        """The inbox step treats a raised error as "not fetched"."""
+        with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
+            self.describe(self.job(), [("GET", self.JOB_URL, jresp(status=404))])
+
+    def test_job_with_the_board_url_is_blank_without_a_request(self):
+        """make_job gives a posting with no link of its own the board's URL: that page
+        is the listing, not the job's."""
+        text, fake = self.describe(self.job(self.BOARD["url"]), [])
+        self.assertEqual((text, fake.calls), ("", []))
+
+
+class TestDescribeHooks(unittest.TestCase):
+    def test_the_inbox_step_finds_each_types_hook(self):
+        """jobwatch.describe_job looks a type's hook up with adapter_hook."""
+        from adapters import adapter_hook
+        for kind in ["workday", "recruitee", "phenom", "radancy", "lever", "ashby",
+                     "eightfold", "jazzhr"]:
+            with self.subTest(kind=kind):
+                self.assertIsNotNone(adapter_hook(kind, "describe"))
 
 
 class TestGem(AdapterTestCase):
@@ -285,6 +334,62 @@ class TestLever(AdapterTestCase):
             "Toronto, ON ; Pittsburgh, PA ; San Francisco, CA")
 
 
+class TestLeverDescribe(AdapterTestCase):
+    """The inbox's description hook reads the per-posting API, which sends the posting
+    in parts: `description`, then `lists` (a heading and its <li> items each), then
+    `additional`. The job page's JobPosting joins them with a literal "\\n" (Achievers,
+    2026-12-20)."""
+
+    POSTING = {
+        "id": "abc-1", "text": "Data Intern",
+        "description": "<div>Build things &amp; ship.</div>",
+        "lists": [{"text": "What you'll do in R&D", "content": "<li>Python</li><li>SQL</li>"},
+                  {"text": "Nice to have", "content": "<li>Go</li>"}],
+        "additional": "<div>We hire everywhere.</div>"}
+
+    def job(self, board):
+        """A job as fetch_lever builds it for `board`."""
+        listed = {"id": "abc-1", "text": "Data Intern", "categories": {"location": "Remote"},
+                  "hostedUrl": "https://jobs.lever.co/acme/abc-1"}
+        [job], _ = self.run_adapter(lever, lever.fetch_lever, board, [
+            ("GET", "api.lever.co/v0/postings/acme", jresp(payload=[listed]))])
+        return job
+
+    def describe(self, job, board, rules):
+        with fakehttp.offline(lever, rules) as fake:
+            return lever.describe(job, board), fake
+
+    def test_description_lists_and_closing_from_the_posting_api(self):
+        board = {"url": "https://jobs.lever.co/acme"}
+        text, fake = self.describe(self.job(board), board, [
+            ("GET", "https://api.lever.co/v0/postings/acme/abc-1?mode=json",
+             jresp(payload=self.POSTING))])
+        self.assertEqual(text, "Build things & ship.\n\nWhat you'll do in R&D\n\n- Python\n- SQL"
+                               "\n\nNice to have\n\n- Go\n\nWe hire everywhere.")
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_white_labelled_board_uses_its_pinned_slug(self):
+        board = {"url": "https://www.acme.com/careers", "company": "acme"}
+        text, _ = self.describe(self.job(board), board, [
+            ("GET", "api.lever.co/v0/postings/acme/abc-1", jresp(payload=self.POSTING))])
+        self.assertTrue(text.startswith("Build things & ship."))
+
+    def test_missing_parts_are_skipped(self):
+        board = {"url": "https://jobs.lever.co/acme"}
+        posting = {"id": "abc-1", "description": "<p>Only this.</p>", "lists": None,
+                   "additional": None}
+        text, _ = self.describe(self.job(board), board,
+                                [("GET", "/postings/acme/abc-1", jresp(payload=posting))])
+        self.assertEqual(text, "Only this.")
+
+    def test_failing_response_raises(self):
+        """The inbox step treats a raised error as "not fetched"."""
+        board = {"url": "https://jobs.lever.co/acme"}
+        with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
+            self.describe(self.job(board), board,
+                          [("GET", "/postings/acme/abc-1", jresp(status=404))])
+
+
 class TestAshby(AdapterTestCase):
     def test_normalizes(self):
         payload = {"jobs": [{
@@ -316,6 +421,16 @@ class TestAshby(AdapterTestCase):
             [("GET", "api.ashbyhq.com/posting-api/job-board/acme", jresp(payload=payload))])
         self.assert_contract(jobs)
         self.assertEqual(jobs[0]["location"], "San Francisco ; Toronto ; Remote (US)")
+
+
+class TestAshbyDescribe(JobPageDescribeCase, unittest.TestCase):
+    """The job page carries a JobPosting with its paragraphs and lists (Cohere,
+    Snowflake, 2026-12-20). The board API sends descriptions too, but only in the
+    whole board's list."""
+
+    MODULE = ashby
+    BOARD = {"type": "ashby", "url": "https://jobs.ashbyhq.com/cohere"}
+    JOB_URL = "https://jobs.ashbyhq.com/cohere/3136a5a5-06fd-4c82-8b72-a43467e6b128"
 
 
 class TestBambooHR(AdapterTestCase):
@@ -2244,6 +2359,62 @@ class TestPhenom(AdapterTestCase):
         self.assertEqual(jobs[0]["id"], "phenom:careers.acme.com:J0")
 
 
+class TestPhenomDescribe(AdapterTestCase):
+    """The inbox's description hook follows the job's link. Most Phenom postings link
+    to Workday (1398 of 1398 Workday links in 2026-12-20's config were
+    `<host>/<site>/job/...`, under the tenant id prefix): those go through Workday's own
+    hook, as the Workday page's JobPosting text is flattened. A link to any other site
+    is read for its JobPosting (Snowflake's Ashby pages). A posting without a link
+    carries the board's URL, the search page."""
+
+    BOARD = {"type": "phenom", "url": "https://careers.acme.com/careers"}
+    WORKDAY_URL = "https://acme.wd3.myworkdayjobs.com/External/job/Toronto/Data-Intern_R1"
+
+    def job(self, apply_url):
+        """A job as fetch_phenom builds it from a posting with `apply_url`."""
+        posting = {"jobId": "R1", "title": "Data Intern", "cityStateCountry": "Toronto",
+                   "applyUrl": apply_url}
+        data = {"refineSearch": {"totalHits": 1, "data": {"jobs": [posting]}}}
+        [job], _ = self.run_adapter(phenom, phenom.fetch_phenom, self.BOARD, [
+            ("GET", "careers.acme.com/careers", jresp(text=TestPhenom.LANDING)),
+            ("POST", "careers.acme.com/api/widgets", jresp(payload=data))])
+        return job
+
+    def describe(self, job, rules):
+        """Pages are read through common's HTTP, Workday's API through workday's."""
+        with fakehttp.offline(common, rules) as pages, fakehttp.offline(workday, rules) as api:
+            return phenom.describe(job, self.BOARD), pages.calls + api.calls
+
+    def test_workday_link_uses_the_workday_detail_endpoint(self):
+        detail = {"jobPostingInfo": {"jobDescription": "<p>Build things.</p><ul><li>SQL</li></ul>"}}
+        text, calls = self.describe(self.job(self.WORKDAY_URL + "/apply"), [
+            ("GET", "https://acme.wd3.myworkdayjobs.com/wday/cxs/acme/External"
+                    "/job/Toronto/Data-Intern_R1", jresp(payload=detail))])
+        self.assertEqual(text, "Build things.\n\n- SQL")
+        self.assertEqual([c[1] for c in calls],  # the link's "/apply" is not the job's path
+                         ["https://acme.wd3.myworkdayjobs.com/wday/cxs/acme/External"
+                          "/job/Toronto/Data-Intern_R1"])
+
+    def test_other_link_reads_the_job_page(self):
+        url = "https://jobs.ashbyhq.com/acme/3136a5a5"
+        text, calls = self.describe(self.job(url), [
+            ("GET", url, jresp(text=job_posting_page("<p>Build things.</p>")))])
+        self.assertEqual(text, "Build things.")
+        self.assertEqual([c[1] for c in calls], [url])
+
+    def test_posting_without_a_link_is_blank_without_a_request(self):
+        text, calls = self.describe(self.job(""), [])
+        self.assertEqual((text, calls), ("", []))
+
+    def test_failing_response_raises(self):
+        """The inbox step treats a raised error as "not fetched"."""
+        for link, requested in [
+                (self.WORKDAY_URL, "/wday/cxs/acme/External/job/Toronto/Data-Intern_R1"),
+                ("https://jobs.ashbyhq.com/acme/3136a5a5", "https://jobs.ashbyhq.com/acme/3136a5a5")]:
+            with self.subTest(link=link), self.assertRaises(RuntimeError):
+                self.describe(self.job(link), [("GET", requested, jresp(status=500))])
+
+
 class TestEightfold(AdapterTestCase):
     """PCSX site: pulls _csrf token + API domain from the landing HTML, then pages
     /api/pcsx/search (10 per page)."""
@@ -2281,6 +2452,52 @@ class TestEightfold(AdapterTestCase):
                 eightfold, eightfold.fetch_eightfold,
                 {"url": "https://careers.acme.com/careers"},
                 [("GET", "careers.acme.com/careers", jresp(text="<html>no token</html>"))])
+
+
+class TestEightfoldDescribe(AdapterTestCase):
+    """The inbox's description hook reads /api/pcsx/position_details, which needs no
+    CSRF token: its `jobDescription` is HTML, where the job page's JobPosting text comes
+    flattened and cut short (Microsoft: 3452 characters of text against 10761, 2026-12-20)."""
+
+    BOARD = {"url": "https://careers.acme.com/careers"}
+
+    def job(self):
+        """A job as fetch_eightfold builds it, for a site declaring domain acme.com."""
+        position = {"id": 446718947455, "name": "Data Intern", "locations": ["Toronto"],
+                    "positionUrl": "/careers/job/446718947455"}
+        [job], _ = self.run_adapter(eightfold, eightfold.fetch_eightfold, self.BOARD, [
+            ("GET", "careers.acme.com/api/pcsx/search",
+             jresp(payload={"data": {"count": 1, "positions": [position]}})),
+            ("GET", "careers.acme.com/careers", jresp(text=TestEightfold.LANDING))])
+        return job
+
+    def describe(self, job, rules):
+        with fakehttp.offline(eightfold, rules) as fake:
+            return eightfold.describe(job, self.BOARD), fake
+
+    def test_description_from_position_details(self):
+        details = {"status": 200, "data": {
+            "id": 446718947455, "name": "Data Intern",
+            "jobDescription": "<h2><b>About</b></h2><p>Build things &amp; ship.</p>"
+                              "<ul><li>Python</li></ul>"}}
+        text, fake = self.describe(self.job(), [
+            ("GET", "https://careers.acme.com/api/pcsx/position_details",
+             jresp(payload=details))])
+        self.assertEqual(text, "About\n\nBuild things & ship.\n\n- Python")
+        [(_, _, kw)] = fake.calls
+        self.assertEqual(kw["params"], {"position_id": "446718947455", "domain": "acme.com"})
+
+    def test_no_description_is_blank(self):
+        for payload in [{"status": 200, "data": {"id": 1}}, {"status": 200, "data": None}, {}]:
+            with self.subTest(payload=payload):
+                text, _ = self.describe(self.job(), [
+                    ("GET", "/api/pcsx/position_details", jresp(payload=payload))])
+                self.assertEqual(text, "")
+
+    def test_failing_response_raises(self):
+        """The inbox step treats a raised error as "not fetched"."""
+        with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
+            self.describe(self.job(), [("GET", "/api/pcsx/position_details", jresp(status=404))])
 
 
 class TestRadancy(AdapterTestCase):
@@ -2535,6 +2752,14 @@ class TestRadancyShortfall(unittest.TestCase):
                 result = self._fetch({}, declared=declared, job_total=5, results_total=5)
                 self.assertEqual((result.jobs, result.error),
                                  ([], "declares 5 postings but returned none"))
+
+
+class TestRadancyDescribe(JobPageDescribeCase, unittest.TestCase):
+    """The job page carries a JobPosting (Intuit, 2026-12-20)."""
+
+    MODULE = radancy
+    BOARD = {"type": "radancy", "url": "https://jobs.intuit.com/search-jobs?orgIds=27595"}
+    JOB_URL = "https://jobs.intuit.com/job/california/senior-ai-scientist/27595/104868493264"
 
 
 class TestICIMSClassic(AdapterTestCase):
@@ -2981,6 +3206,14 @@ class TestJazzHR(AdapterTestCase):
         self.assertEqual(jobs[1]["id"], "jazzhr:acme:XcUOPF2PGf")
         self.assertEqual(jobs[1]["location"], "Remote")
         self.assertEqual(jobs[1]["posted"], "2026-06-01")
+
+
+class TestJazzHRDescribe(JobPageDescribeCase, unittest.TestCase):
+    """The job page carries a JobPosting (Rodan Energy Solutions, 2026-12-20)."""
+
+    MODULE = jazzhr
+    BOARD = {"type": "jazzhr", "url": "https://rodanenergysolutionsinc.applytojob.com/apply"}
+    JOB_URL = "https://rodanenergysolutionsinc.applytojob.com/apply/jobs/details/cqdxnEZFeY"
 
 
 class TestAvature(AdapterTestCase):
@@ -4980,6 +5213,14 @@ class TestRecruitee(AdapterTestCase):
     def test_empty_board(self):
         jobs, _ = self._run([])
         self.assertEqual(jobs, [])
+
+
+class TestRecruiteeDescribe(JobPageDescribeCase, unittest.TestCase):
+    """The offer page carries a JobPosting (huaweicanada.recruitee.com, 2026-12-20)."""
+
+    MODULE = recruitee
+    BOARD = {"type": "recruitee", "url": "https://huaweicanada.recruitee.com/"}
+    JOB_URL = "https://huaweicanada.recruitee.com/o/intern-engineer-ml-infrastructure"
 
 
 class TestPinpoint(AdapterTestCase):
