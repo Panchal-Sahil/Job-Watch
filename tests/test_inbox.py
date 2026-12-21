@@ -1,0 +1,221 @@
+"""The inbox step through its one entry point, inbox.send (offline, stdlib only).
+
+Jobs, a typed answer, a temp folder and a description lookup go in; the files in the
+folder and what send returns are checked.
+"""
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import inbox
+
+
+def job(jid="lever:123", title="Software Intern", company="Acme",
+        location="Toronto, ON", posted="2026-12-01"):
+    return {"id": jid, "title": title, "location": location, "posted": posted,
+            "url": f"https://jobs.example/{jid}", "company": company}
+
+
+def no_description(job):
+    return ""
+
+
+class InboxCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+
+    def send(self, jobs, answer, describe=no_description):
+        return inbox.send(jobs, answer, self.folder, describe)
+
+    def names(self):
+        return sorted(p.name for p in self.folder.iterdir())
+
+
+FIVE = [job(jid=f"lever:{n}", company=f"Co{n}") for n in range(1, 6)]
+
+
+class TestAnswer(InboxCase):
+    def picks(self, answer):
+        """The companies whose files `answer` writes, in the order send returns them."""
+        written = self.send(FIVE, answer)
+        for w in written:
+            w.path.unlink()
+        return [w.path.name.split("-")[0] for w in written]
+
+    def test_accepted_answers(self):
+        for answer, want in [
+                ("3", ["Co3"]),
+                ("1 3 5", ["Co1", "Co3", "Co5"]),
+                ("2-4", ["Co2", "Co3", "Co4"]),
+                ("1, 3,5", ["Co1", "Co3", "Co5"]),
+                ("  5\t1 ", ["Co1", "Co5"]),          # shown order, whatever the typed order
+                ("1-3 2 3", ["Co1", "Co2", "Co3"]),   # each job once
+                ("4-4", ["Co4"]),
+                ("all", ["Co1", "Co2", "Co3", "Co4", "Co5"]),
+                (" ALL ", ["Co1", "Co2", "Co3", "Co4", "Co5"]),
+                ("2 all", ["Co1", "Co2", "Co3", "Co4", "Co5"])]:
+            with self.subTest(answer=answer):
+                self.assertEqual(self.picks(answer), want)
+
+    def test_enter_sends_nothing(self):
+        for answer in ("", "   ", "\n", " , "):
+            with self.subTest(answer=answer):
+                self.assertEqual(self.send(FIVE, answer), [])
+                self.assertEqual(self.names(), [])
+
+    def test_a_bad_answer_applies_nothing(self):
+        for answer in ("6", "0", "-1", "1 6", "4-2", "2-9", "x", "1 x", "1-", "1--3",
+                       "1.5", "all3", "١"):
+            with self.subTest(answer=answer):
+                with self.assertRaises(inbox.InvalidAnswer):
+                    self.send(FIVE, answer)
+                self.assertEqual(self.names(), [])
+
+
+class TestNaming(InboxCase):
+    def name(self, **fields):
+        [written] = self.send([job(**fields)], "1")
+        written.path.unlink()
+        return written.path.name
+
+    def test_company_dash_role_in_word_initial_capitals(self):
+        for title, want in [
+                ("Summer AI Data Scientist Intern", "Acme-SummerAIDataScientistIntern.md"),
+                ("software engineer, co-op (Fall 2027)", "Acme-SoftwareEngineerCoOpFall2027.md"),
+                ("Data/ML Intern – Toronto", "Acme-DataMLInternToronto.md"),
+                ("Développeur·se stagiaire", "Acme-DeveloppeurSeStagiaire.md")]:
+            with self.subTest(title=title):
+                self.assertEqual(self.name(title=title), want)
+
+    def test_company_keeps_only_ascii_letters_and_digits(self):
+        for company, want in [("AT&T", "ATT"), ("Société Générale", "SocieteGenerale"),
+                              ("3M Co.", "3MCo"), ("Acme-Corp", "AcmeCorp")]:
+            with self.subTest(company=company):
+                self.assertEqual(self.name(company=company), f"{want}-SoftwareIntern.md")
+
+    def test_an_empty_part_gets_a_fixed_word(self):
+        self.assertEqual(self.name(company="株式会社", title="インターン"), "Company-Job.md")
+        self.assertEqual(self.name(company="", title="!!!"), "Company-Job.md")
+
+    def test_role_is_cut_at_a_word_near_forty_characters(self):
+        title = "Intern, Software Development Engineer in Test, Cloud Infrastructure"
+        self.assertEqual(self.name(title=title),
+                         "Acme-InternSoftwareDevelopmentEngineerInTest.md")
+        self.assertEqual(self.name(title="x" * 50), "Acme-X" + "x" * 39 + ".md")
+
+    def test_names_have_exactly_one_hyphen_and_only_letters_and_digits(self):
+        name = self.name(company="Ünïcödé — Labs, Inc.", title="Co-op: R&D / QA — 2027")
+        self.assertRegex(name, r"^[A-Za-z0-9]+-[A-Za-z0-9]+\.md$")
+
+
+class TestCollisions(InboxCase):
+    def existing(self, name, text="edited by hand\n"):
+        (self.folder / name).write_text(text, encoding="utf-8")
+
+    def written(self, jobs, answer="all"):
+        return [w.path.name for w in self.send(jobs, answer)]
+
+    def test_a_taken_name_gets_the_site_ids_trailing_digits(self):
+        self.existing("Acme-SoftwareIntern.md")
+        self.assertEqual(self.written([job(jid="workday:R-2026_00417")]),
+                         ["Acme-SoftwareIntern00417.md"])
+
+    def test_an_existing_file_is_never_touched(self):
+        self.existing("Acme-SoftwareIntern.md")
+        self.existing("Acme-SoftwareIntern123.md", "also mine\n")
+        self.assertEqual(self.written([job(jid="lever:123")]), ["Acme-SoftwareIntern2.md"])
+        self.assertEqual((self.folder / "Acme-SoftwareIntern.md").read_text(encoding="utf-8"),
+                         "edited by hand\n")
+        self.assertEqual((self.folder / "Acme-SoftwareIntern123.md").read_text(encoding="utf-8"),
+                         "also mine\n")
+
+    def test_the_counter_climbs_past_every_taken_name(self):
+        for name in ("Acme-SoftwareIntern.md", "Acme-SoftwareIntern2.md",
+                     "Acme-SoftwareIntern3.md"):
+            self.existing(name)
+        self.assertEqual(self.written([job(jid="gem:abc-def")]), ["Acme-SoftwareIntern4.md"])
+
+    def test_a_batch_never_collides_with_itself(self):
+        jobs = [job(jid="lever:123"), job(jid="greenhouse:123"), job(jid="ashby:x"),
+                job(jid="lever:456")]
+        self.assertEqual(self.written(jobs), [
+            "Acme-SoftwareIntern.md", "Acme-SoftwareIntern123.md",
+            "Acme-SoftwareIntern2.md", "Acme-SoftwareIntern456.md"])
+        self.assertEqual(len(self.names()), 4)
+
+
+class TestContent(InboxCase):
+    def test_placeholder_file_without_a_description(self):
+        [written] = self.send([job()], "1")
+        self.assertEqual(written.path, self.folder / "Acme-SoftwareIntern.md")
+        self.assertFalse(written.described)
+        self.assertEqual(written.path.read_text(encoding="utf-8"), (
+            "Software Intern\n"
+            "Company: Acme\n"
+            "Location: Toronto, ON\n"
+            "Posted: 2026-12-01\n"
+            "URL: https://jobs.example/lever:123\n"
+            "\n"
+            "Description not fetched — paste it from the link above.\n"))
+
+    def test_description_follows_the_header(self):
+        [written] = self.send([job()], "1", describe=lambda j: "Build things.\n\n- Python")
+        self.assertTrue(written.described)
+        self.assertTrue(written.path.read_text(encoding="utf-8").endswith(
+            "URL: https://jobs.example/lever:123\n\nBuild things.\n\n- Python\n"))
+
+    def test_blank_location_reads_location_unknown(self):
+        for loc in ("", "  ", None):
+            with self.subTest(location=loc):
+                [written] = self.send([job(jid=f"x:{loc!r}", location=loc)], "1")
+                self.assertIn("\nLocation: location unknown\n",
+                              written.path.read_text(encoding="utf-8"))
+                written.path.unlink()
+
+
+class TestLookup(InboxCase):
+    def test_a_failing_lookup_only_costs_that_job_its_description(self):
+        def describe(j):
+            if j["company"] == "Bust":
+                raise RuntimeError("HTTP 404")
+            return f"About {j['company']}."
+
+        jobs = [job(company="Acme"), job(company="Bust"), job(company="Corp")]
+        written = self.send(jobs, "all", describe)
+        self.assertEqual([(w.path.name, w.described) for w in written], [
+            ("Acme-SoftwareIntern.md", True),
+            ("Bust-SoftwareIntern.md", False),
+            ("Corp-SoftwareIntern.md", True)])
+        self.assertIn(inbox.NOT_FETCHED,
+                      (self.folder / "Bust-SoftwareIntern.md").read_text(encoding="utf-8"))
+
+    def test_only_picked_jobs_are_looked_up(self):
+        asked = []
+        self.send([job(company="Acme"), job(company="Bust"), job(company="Corp")], "2",
+                  lambda j: asked.append(j["company"]) or "")
+        self.assertEqual(asked, ["Bust"])
+        self.assertEqual(self.names(), ["Bust-SoftwareIntern.md"])
+
+
+class TestReport(InboxCase):
+    def test_lists_each_file_and_marks_those_missing_a_description(self):
+        written = self.send([job(company="Acme"), job(company="Bust")], "1-2",
+                            lambda j: "" if j["company"] == "Bust" else "Text.")
+        self.assertEqual(inbox.report_lines(written, self.folder), [
+            f"2 file(s) added to {self.folder}:",
+            "  + Acme-SoftwareIntern.md",
+            "  + Bust-SoftwareIntern.md  (description not fetched)"])
+
+    def test_nothing_picked(self):
+        self.assertEqual(inbox.report_lines([], self.folder), ["Nothing added to the inbox."])
+
+
+if __name__ == "__main__":
+    unittest.main()

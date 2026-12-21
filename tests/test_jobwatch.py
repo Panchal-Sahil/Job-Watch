@@ -561,6 +561,25 @@ class TestChooseJobs(unittest.TestCase):
         self.assertEqual(res.short, [("Zed", gap)])
         self.assertEqual(res.failed, [("Bust", "HTTP 500")])
 
+    def test_each_shown_job_finds_its_board(self):
+        acme, globex = {"name": "Acme", "type": "lever"}, {"name": "Globex", "type": "ashby"}
+        res = jobwatch.choose_jobs([
+            (acme, jobwatch.BoardResult("Acme", [
+                posting("a:1"), posting("a:2", title="Marketing Manager"), posting("a:3")])),
+            (globex, jobwatch.BoardResult("Globex", [posting("a:1"), posting("g:1")]))],
+            {"a:3"}, FILTERS)
+        # Not a:2 (filtered out) or a:3 (seen); a:1 belongs to the board that showed it.
+        self.assertEqual(res.boards, {"a:1": acme, "g:1": globex})
+        self.assertEqual(set(res.new_jobs[0]), {"id", "title", "location", "posted",
+                                                "url", "company"})
+
+    def test_raw_jobs_find_their_board_too(self):
+        acme = {"name": "Acme", "type": "lever"}
+        res = jobwatch.choose_jobs(
+            [(acme, jobwatch.BoardResult("Acme", [posting("a:1", title="Marketing Manager")]))],
+            set(), FILTERS, raw=True)
+        self.assertEqual(res.boards, {"a:1": acme})
+
 
 class TestFetchBoards(unittest.TestCase):
     """The fetch step on its own: every board comes back paired with its result."""
@@ -707,9 +726,16 @@ class TestReportLines(unittest.TestCase):
         res = jobwatch.RunResult(new_jobs=[posting("a:1")], failed=[], seen=set())
         lines = jobwatch.report_lines(res)
         self.assertEqual(lines[0], "1 new matching job(s):")
-        self.assertIn("• Software Intern", lines)
+        self.assertIn("1. Software Intern", lines)
         self.assertIn("    Acme — Toronto, ON  (2026-11-01)", lines)
         self.assertIn("    https://x/a:1", lines)
+
+    def test_numbers_each_job_from_one_in_order(self):
+        jobs = [posting(f"a:{i}", title=f"Intern {i}") for i in range(1, 12)]
+        res = jobwatch.RunResult(new_jobs=jobs, failed=[], seen=set())
+        titles = [line for line in jobwatch.report_lines(res) if "Intern" in line]
+        self.assertEqual(titles[:2], [" 1. Intern 1", " 2. Intern 2"])
+        self.assertEqual(titles[-1], "11. Intern 11")
 
     def test_blank_location_reads_location_unknown(self):
         for loc in ("", "   ", None):
@@ -870,7 +896,7 @@ class TestMain(unittest.TestCase):
             "",
             "  1 new matching job(s):",
             "",
-            "  • Software Intern",
+            "  1. Software Intern",
             "      Full — Toronto, ON  (2026-11-01)",
             "      https://x/Full:1",
             ""])
@@ -881,7 +907,7 @@ class TestMain(unittest.TestCase):
             "",
             "1 new matching job(s):",
             "",
-            "• Software Intern",
+            "1. Software Intern",
             "    Full — Toronto, ON  (2026-11-01)",
             "    https://x/Full:1",
             ""])

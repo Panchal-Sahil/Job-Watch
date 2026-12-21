@@ -13,11 +13,14 @@ from itertools import zip_longest
 from pathlib import Path
 from urllib.parse import urlparse
 
+import inbox
 from adapters import common
-from adapters import ADAPTERS
+from adapters import ADAPTERS, adapter_hook
 from adapters import workday as workday_mod
 from adapters.record import is_blank
 from runtime import run_cli, write_atomic
+
+INBOX_PROMPT = 'Add to inbox (e.g. 1 3 5-7, "all", Enter for none):'
 
 HERE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE / "config.json"
@@ -325,6 +328,7 @@ class RunResult:
     failed: list     # [(board name, error)], sorted
     seen: set        # seen ids to persist after this run
     short: list = field(default_factory=list)  # [(board name, Shortfall)], sorted
+    boards: dict = field(default_factory=dict)  # {shown job id: the board dict it came from}
 
 
 def fetch_boards(boards, fetch, *, workers, on_board=None):
@@ -360,9 +364,11 @@ def choose_jobs(results, seen, filters, *, raw=False):
     run shows new jobs that pass `filters` and marks only those seen — so loosening
     a filter later still surfaces what it used to hide. `raw` shows every new job
     and marks nothing seen: it's a read-only look. `seen` itself is not mutated.
+    `boards` maps each shown job's id to its board, so the job record keeps six keys.
     """
-    seen_after, shown, new_jobs, failed, short = set(seen), set(), [], [], []
-    for _board, result in results:
+    seen_after, new_jobs, failed, short = set(seen), [], [], []
+    shown = {}  # job id: board
+    for board, result in results:
         if result.error:
             failed.append((result.name, result.error))
             continue
@@ -372,14 +378,14 @@ def choose_jobs(results, seen, filters, *, raw=False):
             if job["id"] in seen or job["id"] in shown:
                 continue
             if raw or matches(job, filters):
-                shown.add(job["id"])
+                shown[job["id"]] = board
                 new_jobs.append(job)
                 if not raw:
                     seen_after.add(job["id"])
 
     new_jobs.sort(key=lambda j: (j["company"], j["title"]))
     return RunResult(new_jobs=new_jobs, failed=sorted(failed), seen=seen_after,
-                     short=sorted(short, key=lambda s: s[0]))
+                     short=sorted(short, key=lambda s: s[0]), boards=shown)
 
 
 def run(boards, fetch, seen, filters, *, workers, raw=False, on_board=None):
@@ -393,9 +399,11 @@ def report_lines(result):
     if not result.new_jobs:
         return ["No new matching jobs."]
     lines = [f"{len(result.new_jobs)} new matching job(s):", ""]
-    for job in result.new_jobs:
+    width = len(str(len(result.new_jobs)))
+    # Numbered from 1, so the inbox prompt can name matches by number.
+    for number, job in enumerate(result.new_jobs, 1):
         where = "[location unknown]" if is_blank(job["location"]) else job["location"]
-        lines += [f"• {job['title']}",
+        lines += [f"{number:>{width}}. {job['title']}",
                   f"    {job['company']} — {where}  ({job['posted']})",
                   f"    {job['url']}",
                   ""]
@@ -409,6 +417,40 @@ def short_lines(result):
         return []
     return ([f"{len(result.short)} board(s) came back incomplete:"]
             + [f"  ~ {name}: {gap_text(gap)}" for name, gap in result.short])
+
+
+def describe_job(job, board):
+    """The job's description from its adapter's optional `describe` hook, or "" for a
+    type without one. It may raise: inbox.send treats that as "not fetched"."""
+    hook = adapter_hook(board.get("type", "workday"), "describe")
+    return hook(job, board) if hook else ""
+
+
+def _inbox_step(folder, result, log_path):
+    """Ask which shown matches go to `folder`, write them, and report what was written
+    on stdout and at the end of the run log. A missing folder is an error, and is
+    never created."""
+    if not folder.is_dir():
+        lines = [f"! Inbox folder not found: {folder} (the inbox step is skipped)"]
+        print(f"\n  {lines[0]}", file=sys.stderr)
+    else:
+        print()
+        while True:
+            try:
+                answer = input(f"  {INBOX_PROMPT} ")
+            except EOFError:  # Ctrl+D: the same as Enter
+                answer = ""
+            try:
+                written = inbox.send(result.new_jobs, answer, folder,
+                                     lambda job: describe_job(job, result.boards[job["id"]]))
+                break
+            except inbox.InvalidAnswer as e:
+                print(f"  {e}. Nothing was added; try again.")
+        lines = inbox.report_lines(written, folder)
+        for line in lines:
+            print(f"  {line}")
+    with log_path.open("a", encoding="utf-8") as log:  # it already ends in a blank line
+        log.write("\n".join(lines) + "\n")
 
 
 def main():
@@ -474,10 +516,15 @@ def main():
         lines += [""] + short
     lines += [""] + body
 
-    out_path.write_text("\n".join(lines) + "\n")
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"  Saved to {out_path.relative_to(HERE)}")
 
     write_atomic(SEEN_PATH, json.dumps(sorted(result.seen), indent=0))
+
+    # Last, after the log and seen.json: a Ctrl+C at the prompt loses only this step.
+    inbox_dir = config.get("inbox_dir")
+    if inbox_dir and not args.raw and result.new_jobs and sys.stdin.isatty():
+        _inbox_step(Path(inbox_dir).expanduser(), result, out_path)
 
 
 if __name__ == "__main__":

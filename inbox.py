@@ -1,0 +1,135 @@
+"""The inbox step: write the matches a user picks into a folder, one Markdown file each.
+
+send() is the one entry point, and report_lines() words its result. jobwatch's main()
+prompts and calls them; everything else (reading the answer, naming files, rendering
+and writing them) happens here.
+"""
+
+import itertools
+import re
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+
+from adapters.record import is_blank
+from runtime import write_atomic
+
+NOT_FETCHED = "Description not fetched — paste it from the link above."
+ROLE_LENGTH = 40  # the Role part is cut at the last whole word that fits
+FALLBACK = {"company": "Company", "role": "Job"}  # for a part with no letters or digits
+_PICK = re.compile(r"([0-9]+)(?:-([0-9]+))?")  # ASCII digits only: int() takes others
+
+
+class InvalidAnswer(ValueError):
+    """The answer names no valid set of matches; nothing was written. Its message says
+    which part is wrong."""
+
+
+@dataclass(frozen=True)
+class Written:
+    path: Path
+    described: bool  # False: the file says to paste the description from the link
+
+
+def send(jobs, answer, folder, describe):
+    """Write a file in `folder` for each job `answer` picks; return a Written for each.
+
+    `jobs` are the shown matches, numbered from 1 in this order. `answer` is what the
+    user typed: numbers and ranges separated by spaces or commas (`1 3 5-7`), or `all`;
+    blank picks nothing. Raises InvalidAnswer, before writing anything, for any unknown
+    token, out-of-range number or reversed range. `describe(job)` returns the job's
+    description as text; "" or an exception means it wasn't fetched, and the file
+    says to paste it from the link.
+    """
+    picked = [jobs[i] for i in _picks(answer, len(jobs))]
+    written = []
+    for job in picked:
+        description = _description(job, describe)
+        path = _free_path(Path(folder), job)
+        write_atomic(path, _render(job, description))
+        written.append(Written(path, bool(description)))
+    return written
+
+
+def report_lines(written, folder):
+    """What send wrote, unindented, for stdout and the run log alike."""
+    if not written:
+        return ["Nothing added to the inbox."]
+    return ([f"{len(written)} file(s) added to {folder}:"]
+            + [f"  + {w.path.name}{'' if w.described else '  (description not fetched)'}"
+               for w in written])
+
+
+def _picks(answer, count):
+    """The sorted 0-based indexes `answer` picks out of `count` matches."""
+    picked = set()
+    for token in answer.replace(",", " ").split():
+        if token.lower() == "all":
+            picked.update(range(count))
+            continue
+        m = _PICK.fullmatch(token)
+        if not m:
+            raise InvalidAnswer(f"{token!r} isn't a number, a range like 5-7, or \"all\"")
+        first, last = int(m[1]), int(m[2] or m[1])
+        if first > last:
+            raise InvalidAnswer(f"{token!r} runs backwards")
+        if first < 1 or last > count:
+            raise InvalidAnswer(f"{token!r} is outside 1-{count}")
+        picked.update(range(first - 1, last))
+    return sorted(picked)
+
+
+def _description(job, describe):
+    """The job's description as text, or "" when the lookup has none or fails: one job's
+    failure costs only that job its description."""
+    try:
+        return (describe(job) or "").strip()
+    except Exception:
+        return ""
+
+
+def _free_path(folder, job):
+    """A path in `folder` nothing holds yet: the job's stem, then the stem plus its site
+    id's trailing digits, then the stem plus 2, 3, ... Appended bare, to keep one
+    hyphen. Each file is written before the next is named, so a batch can't collide
+    with itself either."""
+    stem = _stem(job)
+    digits = re.search(r"[0-9]*$", job["id"].partition(":")[2])[0]
+    tries = itertools.chain([stem], [stem + digits] if digits else [],
+                            (f"{stem}{n}" for n in itertools.count(2)))
+    return next(path for path in (folder / f"{name}.md" for name in tries)
+                if not path.exists())
+
+
+def _stem(job):
+    """`<Company>-<Role>`: ASCII letters and digits only, so exactly one hyphen. The
+    Role is the title in word-initial capitals (`AI` stays `AI`), cut to ROLE_LENGTH."""
+    company = "".join(_words(job["company"])) or FALLBACK["company"]
+    role = ""
+    for word in (w[0].upper() + w[1:] for w in _words(job["title"])):
+        if len(role) + len(word) > ROLE_LENGTH:
+            role = role or word[:ROLE_LENGTH]
+            break
+        role += word
+    return f"{company}-{role or FALLBACK['role']}"
+
+
+def _words(text):
+    """The ASCII letter-and-digit runs in `text`, accents folded first (é -> e). Any
+    other character, `·` or `株` alike, separates words."""
+    folded = "".join(c for c in unicodedata.normalize("NFKD", text or "")
+                     if not unicodedata.combining(c))
+    return re.findall(r"[A-Za-z0-9]+", folded)
+
+
+def _render(job, description):
+    where = "location unknown" if is_blank(job["location"]) else job["location"]
+    return "\n".join([
+        job["title"],
+        f"Company: {job['company']}",
+        f"Location: {where}",
+        f"Posted: {job['posted']}",
+        f"URL: {job['url']}",
+        "",
+        description or NOT_FETCHED,
+    ]) + "\n"
