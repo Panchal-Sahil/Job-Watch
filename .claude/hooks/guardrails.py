@@ -14,10 +14,12 @@ Code's `attribution` setting only stops asking for those lines; Claude can still
 
 In a session the work queue started (`WORK_QUEUE=1` in its environment), also blocks
 merging, which is the queue script's job, and writes to files no PR diff can guard:
-`CLAUDE.md`, the memory folders under ~/.claude/projects, Claude Code settings and hooks,
-and the queue's own folder (`WORK_QUEUE_DIR`, set by its script). For Bash the file guard is best effort: a redirect into one of those paths, a file
-command (rm, mv, cp, tee, sed -i, ...) naming one, or an inline interpreter script naming
-one.
+`CLAUDE.md`, the repo's Claude Code settings and hooks, everything in ~/.claude (memory,
+skills, plugins, settings), the folders its skills link to, and the whole repo the queue's
+script is in (found from `WORK_QUEUE_DIR`, set by the script). For Bash the file guard is
+best effort: a redirect into one of those paths, a file command (rm, mv, cp, tee, sed -i,
+...) naming one, a git command that changes a repo there, or an inline interpreter script
+naming one. A `cd` earlier in the command is followed.
 
 Exit 2 blocks the call and shows stderr to the agent; exit 0 lets it through.
 """
@@ -33,7 +35,10 @@ OPERATORS = {";", "&&", "||", "|", "&", "|&", "(", ")"}
 SHELLS = {"bash", "sh", "zsh", "dash"}
 PREFIXES = {"command", "env", "sudo", "time", "nice", "nohup"}
 GIT_OPTS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree"}
-FILE_WRITERS = {"rm", "mv", "cp", "tee", "truncate", "ln", "chmod", "dd", "install", "rsync"}
+FILE_WRITERS = {"rm", "mv", "cp", "tee", "truncate", "ln", "chmod", "dd", "install", "rsync",
+                "touch", "unlink", "rmdir"}
+GIT_READERS = {None, "status", "log", "show", "diff", "blame", "grep", "ls-files", "ls-tree", "rev-parse", "rev-list",
+               "cat-file", "describe", "merge-base", "shortlog"}
 INTERPRETERS = {"python", "python3", "node", "perl", "ruby"}
 # "Name" or "Name <email>" after the trailer's colon ("=" in `--trailer`), and the footer's link.
 ATTRIBUTION = re.compile(r"co-authored-by\s*[:=]\s*(claude\b|[^\n]*@anthropic\.com)|generated with \[claude code\]", re.I)
@@ -255,16 +260,31 @@ def queue_dir():
     return os.environ.get("WORK_QUEUE_DIR", "")
 
 
+def guarded_roots():
+    """The folders outside this repo that a queue session's instructions and tools come from."""
+    claude = os.path.expanduser("~/.claude")
+    roots = {claude}
+    try:
+        roots.update(entry.path for entry in os.scandir(os.path.join(claude, "skills")))
+    except OSError:
+        pass
+    if queue_dir():
+        repo = os.path.realpath(queue_dir())
+        while not os.path.exists(os.path.join(repo, ".git")) and os.path.dirname(repo) != repo:
+            repo = os.path.dirname(repo)
+        roots.update({queue_dir(), repo} if os.path.dirname(repo) != repo else {queue_dir()})
+    return {os.path.realpath(root) for root in roots}
+
+
 def guarded(path):
     """True when an absolute path is one only this hook can protect."""
-    if queue_dir():
-        real, root = os.path.realpath(path), os.path.realpath(queue_dir())
+    real = os.path.realpath(path)
+    for root in guarded_roots():
+        # The last case: moving or deleting a folder above it.
         if real == root or real.startswith(root + os.sep) or root.startswith(real.rstrip(os.sep) + os.sep):
-            return True  # the last case: moving or deleting a folder above it
-    home = os.path.expanduser("~")
+            return True
     return any(re.search(p, path) for p in (
         r"(^|/)CLAUDE\.md$",
-        re.escape(os.path.join(home, ".claude", "projects")) + r"/[^/]+/memory(/|$)",
         r"(^|/)\.claude/settings(\.local)?\.json$",
         r"(^|/)\.claude/hooks(/|$)",
     ))
@@ -281,7 +301,13 @@ def local_write_problem(command, project):
         targets = [words[i + 1] for i, w in enumerate(words[:-1])
                    if w.startswith(">") and not w.startswith(">&")]
         name = os.path.basename(words[0])
-        if name in FILE_WRITERS:
+        if name == "cd":
+            project = resolve(words[1] if len(words) > 1 else "~", project)
+        elif name == "git":
+            sub, _, cdir = git_subcommand(words)
+            if sub not in GIT_READERS:
+                targets.append(cdir or ".")
+        elif name in FILE_WRITERS:
             named = [w for w in words[1:] if not w.startswith("-")]
             targets += named[-1:] if name in {"cp", "ln", "install", "rsync"} else named
         elif name == "sed" and any(w.startswith("-i") or w == "--in-place" for w in words):
@@ -291,8 +317,7 @@ def local_write_problem(command, project):
         elif name in INTERPRETERS and {"-c", "-e"} & set(words):
             inline = " ".join(words)
             targets += re.findall(r"[\w~$./-]*(?:CLAUDE\.md|memory/[\w./-]*|\.claude/[\w./-]+)", inline)
-            if queue_dir() and queue_dir() in inline:
-                targets.append(queue_dir())
+            targets += [root for root in guarded_roots() if root in inline]
         elif name == "dd":
             targets += [w[3:] for w in words if w.startswith("of=")]
         for target in targets:
