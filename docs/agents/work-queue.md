@@ -59,7 +59,8 @@ Each time the user sends a ticket back, it gets one new fix round.
 The repo's `.claude/hooks/guardrails.py` blocks the moves that would get round this:
 force-push, pushing to `main`, `reset --hard`, `branch -D`, `gh pr merge --admin`,
 `gh repo edit`, and `gh api` writes to branch protection, rulesets or the repo's settings.
-In a session the script started, it also blocks merging by any route.
+In a session the script started, it also blocks merging by any route. In every session it
+blocks commits and pull requests that credit Claude (`Co-Authored-By`, "Generated with").
 
 ## When a ticket stalls
 
