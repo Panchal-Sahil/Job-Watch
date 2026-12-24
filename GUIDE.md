@@ -66,13 +66,16 @@ Fetching 696 boards (up to 32 at a time)...
   ...
   [ 12/696] Some Company                     ERROR: HTTP 403
 
-  1 board(s) failed: Some Company
-
-  4 board(s) came back incomplete:
+  1 newly failed:
+    ! Some Company: HTTP 403
+  30 still failing: 21 icims (since Dec 17), 9 phenom (since Dec 23)
+  Failing 14+ days, check the URL: Old Company, Older Company
+  4 newly incomplete:
     ~ Accenture: read 18,947 of about 39,393, stopped at the page limit
     ~ Acme: read 2,000 of an unknown total, stopped at the page limit
     ~ Globex: read 14 of an unknown total, stopped at page 2 of 3
     ~ Zed: all 21 received, 2 couldn't be read
+  8 still incomplete
 
   3 new matching job(s):
 
@@ -87,7 +90,20 @@ How to read it:
 - The numbered lines are progress — how many jobs each board returned (before filtering).
 - An `ERROR:` line means that one board failed (site down, blocked, changed). **One bad
   board never stops the run** — the others still work.
-- A board that **came back incomplete** is missing some of its jobs, or some details of
+- The **summary** after the progress lines names only the failing and incomplete boards that
+  are new, so one that has just broken stands out. A line with nothing to say is left out.
+  - `newly failed` — it didn't fail the last time it was fetched. Its error is shortened.
+  - `still failing` — it failed last time too, even with another error. These are counted
+    per `type`, each with the date the earliest of them began failing.
+  - `Failing 14+ days` — named once per outage, in the first run at least 14 days after the
+    first failure. The careers page has probably moved: check its URL (`probe.py`, §4).
+  - `newly incomplete` / `still incomplete` — the same for incomplete boards (next point).
+
+  A successful fetch ends an outage, and a full read ends an incomplete streak: the next
+  one counts as new. A failed fetch says nothing about completeness, so it leaves an
+  incomplete streak as it was. The saved log in `output/jobwatch/` always lists every
+  failed board with its full error, and every incomplete board.
+- An **incomplete** board is missing some of its jobs, or some details of
   them. Its matches are still shown (and marked seen as usual), since a partial read beats
   nothing. It's either short (the site said it had more postings than jobwatch got), had
   rows that couldn't be read as postings, or had jobs whose location or date couldn't be
@@ -117,14 +133,14 @@ How to read it:
   under 1% of the board: some sites declare a posting or two they never list, and a
   posting missed because the board changed mid-read shows up on the next run. A board
   that declares postings (or more pages) but returns none, or whose rows all came back
-  unreadable, counts as failed, not incomplete. Both blocks also go in the saved log.
+  unreadable, counts as failed, not incomplete.
 - The block at the bottom is the payoff: **new jobs that matched your filters**, since the
   last time you ran it. They're numbered, so you can pick some for your inbox (below).
 
 **Run it as often as you like.** Each run only surfaces what's new.
 
-**Ctrl+C stops it immediately.** Results fetched so far are dropped and `seen.json` is left
-as it was, so your next run still shows everything the interrupted one would have.
+**Ctrl+C stops it immediately.** Results fetched so far are dropped, and `seen.json` and
+`board_history.json` are left as they were, so your next run still shows everything the interrupted one would have.
 
 ### Sending picked jobs to an inbox folder (optional)
 
@@ -207,7 +223,7 @@ python3 jobwatch.py --board Akamai --raw         # skip the filters, list every 
 ```
 
 `--board` matches case-insensitively, so `akamai` works too. `--raw` leaves `seen.json`
-alone (see the note below).
+and `board_history.json` alone (see below).
 
 ### About `seen.json`
 This file is jobwatch's memory of every job it has already shown you. You normally never
@@ -221,6 +237,18 @@ touch it. Two useful tricks:
 > So if you loosen your filters later, previously-hidden jobs can still show up.
 > A `--raw` run marks nothing as seen — it's a read-only look, so your next normal run
 > still shows the matches it listed.
+
+### About `board_history.json`
+This file is jobwatch's memory of which boards were failing or incomplete, and since when.
+The summary uses it to tell a new problem from an old one. It's updated by every run except
+a `--raw` one, which reads it but never changes it, and leaves the `Failing 14+ days` line
+to your next normal run.
+
+- A `--board` or `--type` run updates only the boards it fetched.
+- A board is told apart by its name, type and URL together. Change one of them in
+  `config.json` and it starts with no history. A board you remove is forgotten.
+- It's safe to delete anytime: the next run reports every failing or incomplete board as
+  new, and the 14 days start again.
 
 ---
 
@@ -510,7 +538,7 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
    (`adapters/common.py`): distinct postings received, the site's latest total, rows it
    couldn't read, and whether a page limit stopped it (`distinct_postings` and
    `latest_total` there do the counting). That's what puts a board in the
-   "came back incomplete" block instead of passing a partial read off as the whole board.
+   incomplete list instead of passing a partial read off as the whole board.
 
    `adapters/adp.py` is the example to copy. Shared helpers (`HTTP`, `HEADERS`,
    `BROWSER_UA`, `_slug_from_url`) live in `adapters/common.py`.
@@ -568,9 +596,11 @@ jobwatch.py         The main program — run this to check for jobs.
 probe.py            Thin launcher for the probe tool (python3 probe.py ...).
 snapshot.py         Before/after per-job location snapshots and their diff.
 inbox.py            Previews matches, and writes the ones you pick into your inbox folder (§3).
+outages.py          Works out which failing or incomplete boards are new (§3).
 runtime.py          Ctrl+C handling and safe file writes, shared by both.
 config.json         YOUR data: the list of boards + your filters. Edit this.
 seen.json           jobwatch's memory of jobs already shown (auto-managed, deletable).
+board_history.json  Its memory of failing and incomplete boards (auto-managed, deletable).
 
 adapters/           One file per supported system; each reads that system's jobs.
   common.py         Shared request headers / helpers.
