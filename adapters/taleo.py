@@ -30,8 +30,9 @@ reads each row from its job link up to the next one, and counts a job link its r
 pattern can't read as unreadable, without touching the rows around it. A row whose
 cells don't match the columns keeps its job, without location and date; a location or
 date cell with text in a <div> inside it, or split in parts by one, leaves just that one
-out. Either row is reported as unplaced. A page that isn't a job list, or declares no total, still fails
-the board.
+out. Either row is reported as unplaced. Text in inline markup (a <span> badge) stays in
+its cell's value, a space apart, and isn't reported. A page that isn't a job list, or
+declares no total, still fails the board.
 
 Descriptions (`describe`): neither product's job page has JobPosting data. An
 Enterprise job page (jobdetail.ftl) carries the posting in its `initialHistory` field,
@@ -205,6 +206,10 @@ _TBE_ROW = re.compile(r'<a href="([^"]*viewRequisition[^"]*)" class="viewJobLink
                       r'((?:(?!</a>).)*)</a>\s*</h4>(.*)', re.S)
 _TBE_DIV_TAG = re.compile(r"<div\b[^>]*>|</div\s*>", re.I)
 _COMMENT = re.compile(r"<!--.*?-->", re.S)
+# Inline tags with text right against both sides, where dropping them would run a badge
+# into the value. Punctuation that joins its neighbour ("River<b>, ON</b>", a date's
+# slashes) needs no space.
+_TBE_INLINE_TAGS = re.compile(r"(?<=[^\s>(/-])(?:<[^>]+>)+(?=[^\s<,;:.)/-])")
 # What marks a column's cell, among whatever other attributes it has. A badge or icon
 # wrapper is a <div> without one.
 _TBE_CELL_TAG = re.compile(r'\stabindex\s*=', re.I)
@@ -238,16 +243,21 @@ def _closes(div_tag):
     return div_tag.group(0).startswith("</")
 
 
+def _inline_text(fragment):
+    """`_text`, with a space where inline markup is all that parts two pieces of text."""
+    return _text(_TBE_INLINE_TAGS.sub(" ", fragment))
+
+
 def _cell_text(cell):
     """A cell's text, or None when some of it is in a <div> inside the cell, or such a
     <div> splits it in parts: nothing declares whether that text is the column's value or
     a badge beside it, even when it is the only text there."""
     parts, depth, pos = [], 0, 0
     for tag in _TBE_DIV_TAG.finditer(cell):
-        parts.append((_text(cell[pos:tag.start()]), depth))
+        parts.append((_inline_text(cell[pos:tag.start()]), depth))
         depth += -1 if _closes(tag) else 1
         pos = tag.end()
-    parts.append((_text(cell[pos:]), depth))
+    parts.append((_inline_text(cell[pos:]), depth))
     parts = [(text, nested) for text, nested in parts if text]
     if len(parts) > 1 or any(nested for _, nested in parts):
         return None
