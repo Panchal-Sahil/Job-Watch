@@ -8,11 +8,12 @@ it), `git reset --hard`, `git branch -D`, `gh pr merge --admin`, `gh repo edit`,
 `gh` token is the owner's, so without this it could merge past CI or loosen protection.
 Commands inside `bash -c`, `sh -c` and `eval` are checked too.
 
-While the work-queue dispatcher runs (`.git/work-queue.active` holds this session's
-id), also blocks writes to files no PR diff can guard: `CLAUDE.md`, the memory folders
-under ~/.claude/projects, Claude Code settings and hooks, and the marker itself. For
-Bash this is best effort: a redirect into one of those paths, a file command (rm, mv,
-cp, tee, sed -i, ...) naming one, or an inline interpreter script naming one.
+In a session the work queue started (`WORK_QUEUE=1` in its environment), also blocks
+merging, which is the queue script's job, and writes to files no PR diff can guard:
+`CLAUDE.md`, the memory folders under ~/.claude/projects, and Claude Code settings and
+hooks. For Bash the file guard is best effort: a redirect into one of those paths, a file
+command (rm, mv, cp, tee, sed -i, ...) naming one, or an inline interpreter script naming
+one.
 
 Exit 2 blocks the call and shows stderr to the agent; exit 0 lets it through.
 """
@@ -134,6 +135,16 @@ def gh_problem(args):
     return None
 
 
+def merge_problem(args):
+    """A gh command that merges a PR or turns on auto-merge, by any route."""
+    if args[:2] == ["pr", "merge"]:
+        return "gh pr merge from a work-queue session"
+    if args[:1] == ["api"] and any(
+            re.search(r"pulls/[^/]+/merge\b|mergePullRequest|enablePullRequestAutoMerge|/merges\b", a) for a in args):
+        return "gh api merge from a work-queue session"
+    return None
+
+
 def bash_problem(command, depth=0):
     """The first forbidden git/gh action in a Bash command, or None."""
     branch_after_checkout = None
@@ -163,7 +174,7 @@ def bash_problem(command, depth=0):
                 if "D" in flags or (deleting and forcing):
                     problem = "git branch -D"
         elif name == "gh":
-            problem = gh_problem(words[1:])
+            problem = gh_problem(words[1:]) or (merge_problem(words[1:]) if queue_session() else None)
         else:
             problem = None
         if problem:
@@ -171,7 +182,7 @@ def bash_problem(command, depth=0):
     return None
 
 
-def guarded(path, project):
+def guarded(path):
     """True when an absolute path is one only this hook can protect."""
     home = os.path.expanduser("~")
     return any(re.search(p, path) for p in (
@@ -179,7 +190,6 @@ def guarded(path, project):
         re.escape(os.path.join(home, ".claude", "projects")) + r"/[^/]+/memory(/|$)",
         r"(^|/)\.claude/settings(\.local)?\.json$",
         r"(^|/)\.claude/hooks(/|$)",
-        "^" + re.escape(os.path.join(project, ".git", "work-queue.active")) + "$",
     ))
 
 
@@ -203,21 +213,17 @@ def local_write_problem(command, project):
             targets += words[1:]
         elif name in INTERPRETERS and {"-c", "-e"} & set(words):
             inline = " ".join(words)
-            targets += re.findall(r"[\w~$./-]*(?:CLAUDE\.md|memory/[\w./-]*|\.claude/[\w./-]+|work-queue\.active)", inline)
+            targets += re.findall(r"[\w~$./-]*(?:CLAUDE\.md|memory/[\w./-]*|\.claude/[\w./-]+)", inline)
         elif name == "dd":
             targets += [w[3:] for w in words if w.startswith("of=")]
         for target in targets:
-            if guarded(resolve(target, project), project):
-                return f"write to local-only file {target} while work-queue runs"
+            if guarded(resolve(target, project)):
+                return f"write to local-only file {target} from a work-queue session"
     return None
 
 
-def queue_active(project, session_id):
-    try:
-        with open(os.path.join(project, ".git", "work-queue.active"), encoding="utf-8") as fh:
-            return bool(session_id) and fh.read().strip() == session_id
-    except OSError:
-        return False
+def queue_session():
+    return os.environ.get("WORK_QUEUE") == "1"
 
 
 def problem_for(data):
@@ -228,12 +234,12 @@ def problem_for(data):
         problem = bash_problem(tool_input.get("command", ""))
         if problem:
             return problem
-    if not queue_active(project, data.get("session_id", "")):
+    if not queue_session():
         return None
     if tool in EDIT_TOOLS:
         path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
-        if guarded(resolve(path, project), project):
-            return f"edit to local-only file {path} while work-queue runs"
+        if guarded(resolve(path, project)):
+            return f"edit to local-only file {path} from a work-queue session"
     elif tool == "Bash":
         return local_write_problem(tool_input.get("command", ""), project)
     return None

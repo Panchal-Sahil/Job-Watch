@@ -1,30 +1,33 @@
 # Work queue
 
-Settings for the `work-queue` dispatcher (run as `/loop /work-queue`), and the home of this
-repo's merge and autonomy policy. The file is a protected path: a PR that changes it never
-merges itself.
+The merge and autonomy policy of this repo, and the settings of the script that works its
+tickets. The file is a protected path: a PR that changes it never merges itself.
+
+The script is `run_queue.py` in the user's `work-queue` skills folder, started by the user in
+a herdr pane. It gives each ticket a fresh session running `/mattpocock-skills:implement`, a
+second fresh session for the gate review, and does the merging itself. Agents never merge.
 
 ## Merge policy
 
 There is no human merge gate. A PR merges itself only when all three hold:
 
-1. **The gate review passes.** An Opus subagent runs `mattpocock-skills:code-review` on the
-   PR branch with fixed point `origin/main`, whoever wrote the code. It passes when:
-   - the Standards axis reports no violation of a rule documented in `CODING_STANDARDS.md`
-     or `CLAUDE.md` (baseline smells are judgement calls and don't fail it), and
-   - the Spec axis reports every acceptance criterion of the ticket met: nothing missing,
-     partial or implemented wrong.
-2. **The protected-path check passes** (`protected_paths.py --pr <n>` from the
-   `work-queue` skill, reading the blocks below).
+1. **The gate review passes.** A fresh session, which didn't write the code, follows
+   `gate.md` beside the script: every acceptance criterion of the ticket is met, no rule
+   documented in `CODING_STANDARDS.md` or `CLAUDE.md` is broken, the new tests fail on
+   `origin/main`, the full suite passes, the behaviour is checked live, and nothing outside
+   the diff breaks. A finding fails the PR only when it shows up in the ticket's own case, in
+   something a real board or user does today, or in a documented rule. Markup no live board
+   has is noted, never gating.
+2. **The protected-path check passes** (`protected_paths.py --pr <n>`, reading the blocks
+   below).
 3. **CI is green.** GitHub enforces this: branch protection on `main` requires the check
    below, with "Do not allow bypassing" (`enforce_admins`) on.
 
-The dispatcher enables auto-merge (`gh pr merge <n> --auto --squash`) only after 1 and 2
-pass, and never when a PR opens.
+The script then enables auto-merge for the exact commit that was reviewed.
 
-**When the gate review fails**, the ticket gets one fix round: a worker fixes the review's
-gating findings on the same PR, then a fresh gate review runs. The PR and its issue get
-`ready-for-human` and a brief when:
+**When the gate review fails**, the session that wrote the PR gets one fix round, then a
+fresh re-review of the earlier findings, the new commits and the full suite. The PR and its
+issue get `ready-for-human` and a brief when:
 
 - the second gate review fails too,
 - a finding needs a decision only the user can make, or
@@ -35,8 +38,7 @@ Each time the user sends a ticket back, it gets one new fix round.
 The repo's `.claude/hooks/guardrails.py` blocks the moves that would get round this:
 force-push, pushing to `main`, `reset --hard`, `branch -D`, `gh pr merge --admin`,
 `gh repo edit`, and `gh api` writes to branch protection, rulesets or the repo's settings.
-It can't tell a merge the gate approved from one it didn't, so a plain `gh pr merge` stays
-the dispatcher's discipline, with CI still enforced by GitHub.
+In a session the script started, it also blocks merging by any route.
 
 ## Labels
 
@@ -44,34 +46,20 @@ the dispatcher's discipline, with CI still enforced by GitHub.
   specs (an issue with sub-issues: its children are the work).
 - `needs-triage`: anything an agent finds outside its ticket. An agent never labels its own
   find `ready-for-agent`.
-- `needs-info`: escalation that needs an answer from the user.
-- `ready-for-human`: any other escalation, and every PR the gate hands to the user.
-- `model:opus`: send this ticket to Opus whatever the routing rules say.
+- `needs-info`: a question only the user can answer. The queue moves on.
+- `ready-for-human`: every other ticket or PR handed to the user.
 
-## CI
+## Settings
 
-Required check: `unittest`.
+Every ticket and every gate review runs on `model`. No new ticket starts at `stop-at` percent
+or more of the 5-hour window; a ticket in progress runs to the end.
 
-## Model routing
-
-- **Sonnet**: pattern work. A fix to one adapter with a clear reproduction, or work that
-  follows a shape an earlier PR set (as #165–#172 did).
-- **Opus**: specs, new shared modules, refactors across adapters, new adapters (like #114,
-  #107, #55), any ticket labelled `model:opus`, and any ticket that escalated before.
-- **Escalate to Opus** after two red CI runs, or when important review findings survive
-  one fix round. Opus resumes from the last pushed checkpoint. When Opus escalates too,
-  the ticket goes to `ready-for-human`.
-- **Gate fix round:** the model that wrote the PR, or Opus when a finding calls for a
-  different design. A failed gate review alone isn't an escalation, for routing or for the
-  trial.
-- **Haiku** for lookups, such as reading a ticket to route it.
-- **Trial:** after the fifth Sonnet ticket, report how many escalated. If more than two
-  did, route everything to Opus and say so in the report.
-
-## Usage
-
-Start no new ticket at 85% or more of the 5-hour window. A ticket in progress runs to the
-end.
+```queue-settings
+model: opus
+ci-check: unittest
+test-command: python3 -m unittest discover -s tests
+stop-at: 85
+```
 
 ## Protected paths
 
@@ -96,6 +84,5 @@ requests urllib3
 ```
 
 Local-only files that no PR diff can see (`CLAUDE.md` and the memory folder under
-`~/.claude/projects`) are guarded by the hook instead: while the dispatcher runs, its
-session can't edit them, Claude Code's settings, or the hook itself. For `Bash` that guard
-is best effort.
+`~/.claude/projects`) are guarded by the hook instead: a session the script started can't
+edit them, Claude Code's settings, or the hook itself. For `Bash` that guard is best effort.
