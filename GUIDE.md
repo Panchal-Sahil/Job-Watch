@@ -89,8 +89,9 @@ How to read it:
   board never stops the run** — the others still work.
 - A board that **came back incomplete** is missing some of its jobs. Its matches are
   still shown (and marked seen as usual), since a partial read beats nothing. It's
-  either short (the site said it had more postings than jobwatch got) or had rows that
-  couldn't be read as postings. Each line says which:
+  either short (the site said it had more postings than jobwatch got), had rows that
+  couldn't be read as postings, or had jobs whose location and date couldn't be read.
+  Each line says which:
   - `read 20 of 39` — the site declared 39 postings and 20 came back.
   - `of about 39,393` — the total is an estimate, not an exact count: the site's own,
     or, for a Workday board past 2,000 postings, jobwatch's (see below).
@@ -106,6 +107,9 @@ How to read it:
   - `2 of them unreadable` — of the rows that did arrive, 2 couldn't be read as postings.
   - `all 21 received, 2 couldn't be read` — nothing was missed, but 2 of the rows
     couldn't be read, so those 2 jobs are lost.
+  - `1 without location or date (row didn't match the columns)` — a Taleo Business
+    Edition row had more or fewer cells than the site names columns. The job is kept
+    and shown as `[location unknown]` if it matches.
 
   Boards read in full print nothing extra, and so does a gap of 1–2 postings that's
   under 1% of the board: some sites declare a posting or two they never list, and a

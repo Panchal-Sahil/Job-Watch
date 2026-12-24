@@ -61,7 +61,7 @@ class TestTakeSnapshot(unittest.TestCase):
         snap = snapshot.take_snapshot(boards, fetch, workers=1)
         self.assertEqual(snap["boards"]["Acme"]["short"],
                          {"read": 1, "total": 3, "estimate": False, "unreadable": 0,
-                          "limit": False, "stopped_at": None, "pages": None})
+                          "limit": False, "stopped_at": None, "pages": None, "unplaced": 0})
 
     def test_boards_sharing_a_name_get_distinct_keys(self):
         """config.json has these: one name on two ATS types, and one board listed

@@ -27,8 +27,10 @@ the site declares keeps them and reports the gap. Enterprise compares against th
 latest total from a page with jobs, since one past the end can declare 0; a job is
 only found by its id run, so it has no unreadable rows to report. Business Edition
 reads each row from its job link up to the next one, and counts a job link its row
-pattern can't read as unreadable, without touching the rows around it. A page that
-isn't a job list, or declares no total, still fails the board.
+pattern can't read as unreadable, without touching the rows around it. A row whose
+cells don't match the columns keeps its job, without location and date, and is
+reported as unplaced. A page that isn't a job list, or declares no total, still fails
+the board.
 
 Descriptions (`describe`): neither product's job page has JobPosting data. An
 Enterprise job page (jobdetail.ftl) carries the posting in its `initialHistory` field,
@@ -194,12 +196,15 @@ def _fetch_enterprise(board, host, section, company):
 
 # Business Edition result rows. Each job link opens one row, read or not, and the row
 # runs to the next job link: the link, its title up to its own </a>, the heading's
-# </h4>, then one <div> per configured column. _TBE_LINK is looser than _TBE_ROW on
-# purpose: the links it finds that _TBE_ROW can't read are the unreadable count.
+# </h4>, then one <div> per configured column, up to the </div> that closes the row's
+# head. _TBE_LINK is looser than _TBE_ROW on purpose: the links it finds that _TBE_ROW
+# can't read are the unreadable count.
 _TBE_LINK = re.compile(r'<a [^>]*class="viewJobLink"')
 _TBE_ROW = re.compile(r'<a href="([^"]*viewRequisition[^"]*)" class="viewJobLink">'
-                      r'((?:(?!</a>).)*)</a>\s*</h4>((?:\s*<div[^>]*>.*?</div>)*)', re.S)
-_TBE_CELL = re.compile(r"<div[^>]*>(.*?)</div>", re.S)
+                      r'((?:(?!</a>).)*)</a>\s*</h4>(.*)', re.S)
+_TBE_DIV_TAG = re.compile(r"<div\b[^>]*>|</div>")
+# How a column's cell is written. A badge or icon wrapper is a <div> written otherwise.
+_TBE_CELL_TAG = re.compile(r'<div\s+tabindex="[^"]*"\s*>')
 _TBE_NEXT = re.compile(r'<a href="([^"]+)" class="jscroll-next"')
 _TBE_TOTAL = re.compile(r'class="oracletaleocwsv2-panel-number"[^>]*>\s*(\d+)')
 # The sort picker names the columns in display order; the first is the title.
@@ -224,6 +229,25 @@ def _rows(page):
     link the row pattern can't read takes nothing from the rows around it."""
     starts = [m.start() for m in _TBE_LINK.finditer(page)]
     return [page[s:e] for s, e in zip(starts, starts[1:] + [len(page)])]
+
+
+def _cells(after_heading):
+    """A row's column cells, as inner HTML: the complete <div>s beside its heading
+    that are written as cells, or all of them on a page that writes none that way. A
+    <div> inside another is part of the outer one, and the first </div> closing none
+    of them ends the row's head."""
+    divs, open_tags = [], []
+    for tag in _TBE_DIV_TAG.finditer(after_heading):
+        if tag.group(0) != "</div>":
+            open_tags.append(tag)
+        elif not open_tags:
+            break
+        else:
+            start = open_tags.pop()
+            if not open_tags:
+                divs.append((start.group(0), after_heading[start.end():tag.start()]))
+    cells = [inner for start, inner in divs if _TBE_CELL_TAG.fullmatch(start)]
+    return cells or [inner for _, inner in divs]
 
 
 def _columns(page):
@@ -270,14 +294,15 @@ def _fetch_business(board, company):
     total = int(total.group(1))
     width, loc_col, date_col = _columns(r.text)  # fragment pages repeat neither
     date_fmt = _date_format(r.text)
-    jobs, seen, unreadable = [], set(), 0
+    jobs, seen, unreadable, unplaced = [], set(), 0, 0
     while True:
         matches = [_TBE_ROW.match(row) for row in _rows(r.text)]
         unreadable += matches.count(None)
         added = 0
-        for href, title, cells in (m.groups() for m in matches if m):
-            cells = [_text(c) for c in _TBE_CELL.findall(cells)]
-            if len(cells) != width:  # columns don't line up: guess nothing
+        for href, title, after_heading in (m.groups() for m in matches if m):
+            cells = [_text(c) for c in _cells(after_heading)]
+            matched = len(cells) == width
+            if not matched:  # columns don't line up: guess nothing
                 cells = [""] * width
             href = html.unescape(href)
             rid = parse_qs(urlparse(href).query).get("rid", [""])[0]
@@ -291,6 +316,7 @@ def _fetch_business(board, company):
                 continue
             seen.add(job["id"])
             added += 1
+            unplaced += not matched
             jobs.append(job)
         nxt = _TBE_NEXT.search(r.text)
         if not nxt or not added:
@@ -298,7 +324,8 @@ def _fetch_business(board, company):
         polite_sleep(0.3)
         r = sess.get(urljoin(f"https://{host}/", html.unescape(nxt.group(1))), timeout=TIMEOUT)
         r.raise_for_status()
-    report_read(board, read=len(seen) + unreadable, total=total, unreadable=unreadable)
+    report_read(board, read=len(seen) + unreadable, total=total, unreadable=unreadable,
+                unplaced=unplaced)
     return jobs
 
 

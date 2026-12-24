@@ -106,7 +106,7 @@ def distinct_postings(rows, key):
 
 
 def report_read(board, *, read, total, estimate=False, unreadable=0, limit=False,
-                stopped_at=None, pages=None):
+                stopped_at=None, pages=None, unplaced=0):
     """Tell the board fetch function how much of the board was read; nothing happens when
     the adapter is called without one. A paged adapter calls this once it has stopped:
 
@@ -123,12 +123,14 @@ def report_read(board, *, read, total, estimate=False, unreadable=0, limit=False
         no total to compare against.
       - `pages`: the page count the site declared, when `stopped_at` is set and it
         declared one.
+      - `unplaced`: jobs the adapter kept but couldn't give a location or date,
+        because their row didn't match the columns the site declares.
 
     A search run more than once (one per keyword) reports each run; the reports add up."""
     report = board.get("report_read")
     if report:
         report(read=read, total=total, estimate=estimate, unreadable=unreadable, limit=limit,
-               stopped_at=stopped_at, pages=pages)
+               stopped_at=stopped_at, pages=pages, unplaced=unplaced)
 
 
 def _slug_from_url(url, fallback_field, board):
