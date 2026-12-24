@@ -42,8 +42,10 @@ In a session the script started, it also blocks merging by any route.
 
 ## Labels
 
-- `ready-for-agent`: the queue. Lowest number first, skipping blocked tickets and parent
-  specs (an issue with sub-issues: its children are the work).
+- `ready-for-agent`: the queue. `work-queue` takes the lowest number first, skipping blocked
+  tickets and parent specs (an issue with sub-issues: its children are the work).
+  `work-queue 175 174` works only those tickets, in that order. They need the label too, and
+  if any of them can't be worked, nothing starts.
 - `needs-triage`: anything an agent finds outside its ticket. An agent never labels its own
   find `ready-for-agent`.
 - `needs-info`: a question only the user can answer. The queue moves on.
