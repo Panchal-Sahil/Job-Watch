@@ -6173,21 +6173,50 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
             for where, mark in (("after", "</div>\n<!--/.accordion"),
                                 ("before", first_cell), ("between", second_cell)):
                 with self.subTest(extra=extra, where=where):
-                    old = mark.replace("</div>\n", "</div>\n" + extra) if where == "after" \
-                        else extra + mark
                     result = self._fetch(self.BE._first(
-                        [one.replace(mark, old, 1), two], total=2))
+                        [one.replace(mark, extra + mark, 1), two], total=2))
                     self.assertEqual([(j["location"], j["posted"]) for j in result.jobs],
                                      [self.PLACED, self.PLACED])
                     self.assertIsNone(result.shortfall)
 
     def test_a_cell_with_more_attributes_is_still_a_column(self):
         row = self.rows(1)[0].replace('<div tabindex="0" >Term', '<div class="x" tabindex="0">Term')
-        row = row.replace("</div>\n<!--/.accordion", "</div>\n" + self.BADGE + "<!--/.accordion")
-        row = row.replace('<div tabindex="0" >Chalk', self.BADGE + '<div tabindex="0" >Chalk')
-        result = self._fetch(self.BE._first([row], total=1))
-        self.assertEqual([(j["location"], j["posted"]) for j in result.jobs], [self.PLACED])
-        self.assertIsNone(result.shortfall)
+        for where, mark in (("after", "</div>\n<!--/.accordion"),
+                            ("before", '<div tabindex="0" >Chalk')):
+            with self.subTest(where=where):
+                result = self._fetch(self.BE._first(
+                    [row.replace(mark, self.BADGE + mark, 1)], total=1))
+                self.assertEqual([(j["location"], j["posted"]) for j in result.jobs],
+                                 [self.PLACED])
+                self.assertIsNone(result.shortfall)
+
+    def test_a_cell_split_by_a_nested_div_is_not_run_together(self):
+        """Which part of a split location or date cell is the value isn't declared (#139)."""
+        one, two = self.rows(1, 2)
+        for name, old, new in (
+                ("badge after the location", "ON</div>", f"ON{self.BADGE}</div>"),
+                ("two places", "Chalk River, ON</div>",
+                 "<div>Chalk River</div>\n<div>Ottawa</div></div>"),
+                ("badge before the date", ">14/12/2026", f">{self.BADGE}14/12/2026")):
+            with self.subTest(name):
+                result = self._fetch(self.BE._first([one.replace(old, new, 1), two], total=2))
+                self.assertEqual([(j["location"], j["posted"]) for j in result.jobs],
+                                 [("", ""), self.PLACED])
+                self.assertEqual(result.shortfall,
+                                 jobwatch.Shortfall(read=2, total=2, unplaced=1))
+
+    def test_a_nested_div_that_splits_no_value_read_keeps_the_row(self):
+        row = self.rows(1)[0]
+        for name, old, new in (
+                ("empty icon in the location", "ON</div>", f"ON{self.ICON}</div>"),
+                ("wrapper around the location", "Chalk River, ON</div>",
+                 "<div>Chalk River, ON</div></div>"),
+                ("badge in a column not read", "Term</div>", f"Term{self.BADGE}</div>")):
+            with self.subTest(name):
+                result = self._fetch(self.BE._first([row.replace(old, new, 1)], total=1))
+                self.assertEqual([(j["location"], j["posted"]) for j in result.jobs],
+                                 [self.PLACED])
+                self.assertIsNone(result.shortfall)
 
     def test_cells_without_the_usual_markup_are_still_read(self):
         rows = [r.replace(' tabindex="0" ', ' class="cell"') for r in self.rows(1)]
