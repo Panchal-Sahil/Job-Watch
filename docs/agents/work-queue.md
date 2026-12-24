@@ -19,7 +19,9 @@ There is no human merge gate. A PR merges itself only when all three hold:
    something a real board or user does today, or in a documented rule. Markup no live board
    has is noted, never gating.
 2. **The protected-path check passes** (`protected_paths.py --pr <n>`, reading the blocks
-   below).
+   below). A renamed test passes it only when the gate review listed the rename: one new test
+   in the PR still checks everything the old one did, apart from what the ticket's criteria
+   change or remove.
 3. **CI is green.** GitHub enforces this: branch protection on `main` requires the check
    below, with "Do not allow bypassing" (`enforce_admins`) on.
 
@@ -66,7 +68,8 @@ stop-at: 85
 ## Protected paths
 
 A PR touching any of these, deleting or skipping a test, or adding a runtime dependency
-goes to `ready-for-human` and never merges itself.
+goes to `ready-for-human` and never merges itself. A test rename the gate review confirmed
+(rule 2 above) doesn't count as deleting a test.
 
 ```protected-paths
 CODING_STANDARDS.md
