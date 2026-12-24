@@ -6222,6 +6222,34 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
                 self.assertEqual(result.shortfall,
                                  jobwatch.Shortfall(read=2, total=2, unplaced=1))
 
+    def test_inline_markup_in_a_cell_is_kept_apart_from_the_value(self):
+        """A badge in a <span> must not run into the province, or a location filter
+        misses the job (#179)."""
+        badge = '<span class="badge">New</span>'
+        for name, cell, location in (
+                ("badge after", f"Chalk River, ON{badge}", "Chalk River, ON New"),
+                ("badge before", f"{badge}Chalk River, ON", "New Chalk River, ON"),
+                ("badge two tags deep", f"Chalk River, ON<b>{badge}</b>", "Chalk River, ON New"),
+                ("places split by a line break", "Chalk River, ON<br>Ottawa, ON",
+                 "Chalk River, ON Ottawa, ON")):
+            with self.subTest(name):
+                row = self.rows(1)[0].replace("Chalk River, ON", cell, 1)
+                result = self._fetch(self.BE._first([row], total=1))
+                self.assertEqual([(j["location"], j["posted"]) for j in result.jobs],
+                                 [(location, self.PLACED[1])])
+                self.assertIsNone(result.shortfall)
+
+    def test_inline_markup_around_part_of_a_value_adds_no_space_at_punctuation(self):
+        row = self.rows(1)[0]
+        for name, old, new in (
+                ("province in bold", "River, ON", "River<b>, ON</b>"),
+                ("whole location in a span", "Chalk River, ON", "<span>Chalk River, ON</span>"),
+                ("year in bold", "14/12/2026", "14/12/<b>2026</b>")):
+            with self.subTest(name):
+                result = self._fetch(self.BE._first([row.replace(old, new, 1)], total=1))
+                self.assertEqual([(j["location"], j["posted"]) for j in result.jobs],
+                                 [self.PLACED])
+
     def test_a_badge_alone_in_an_unmarked_location_cell_is_not_the_location(self):
         row = self.rows(1)[0].replace(' tabindex="0" ', ' class="cell"')
         result = self._fetch(self.BE._first(
