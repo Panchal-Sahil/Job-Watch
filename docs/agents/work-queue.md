@@ -119,6 +119,7 @@ tests/*
 requests urllib3
 ```
 
-Local-only files that no PR diff can see (`CLAUDE.md` and the memory folder under
-`~/.claude/projects`) are guarded by the hook instead: a session the script started can't
-edit them, Claude Code's settings, the hook itself, or the queue script's own folder. For `Bash` that guard is best effort.
+Files that no PR diff can see are guarded by the hook instead. A session the script started
+can't edit `CLAUDE.md`, the repo's Claude Code settings and hooks, anything in `~/.claude`
+(memory, skills, plugins, settings), the folders its skills link to, or the repo the queue
+script is in. For `Bash` that guard is best effort.

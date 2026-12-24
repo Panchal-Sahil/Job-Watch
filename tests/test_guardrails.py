@@ -176,6 +176,63 @@ class GuardTest(HookTestCase):
         self.assertEqual(self.run_hook("Edit", {"file_path": gate}, queue=True), 0)  # an older script sets no folder
 
 
+class QueueFilesTest(HookTestCase):
+    """What a queue session loads from disk, outside the repo, is off limits to it."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home)
+        self.skills = os.path.join(self.home, "code", "skills")
+        for folder in ("work-queue", "prove-it-works", ".git"):
+            os.makedirs(os.path.join(self.skills, folder))
+        self.elsewhere = os.path.join(self.home, "elsewhere", "teach")
+        for folder in (self.elsewhere, os.path.join(self.home, ".claude", "skills"), os.path.join(self.home, "notes")):
+            os.makedirs(folder)
+        os.symlink(self.elsewhere, os.path.join(self.home, ".claude", "skills", "teach"))
+        env = mock.patch.dict(os.environ, HOME=self.home, WORK_QUEUE_DIR=os.path.join(self.skills, "work-queue"))
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_edits_are_blocked_only_in_a_queue_session(self):
+        for path in (f"{self.skills}/prove-it-works/SKILL.md", f"{self.skills}/.git/config",
+                     "~/.claude/skills/teach/SKILL.md", f"{self.elsewhere}/SKILL.md", "~/.claude/CLAUDE.md",
+                     "~/.claude/plugins/cache/x/skills/implement/SKILL.md", "~/.claude/statusline-command.sh"):
+            with self.subTest(path):
+                tool_input = {"file_path": os.path.expanduser(path)}
+                self.assertEqual(self.run_hook("Edit", tool_input, queue=True), 2)
+                self.assertEqual(self.run_hook("Edit", tool_input), 0)
+        self.assertEqual(self.run_hook("Edit", {"file_path": f"{self.home}/notes/a.md"}, queue=True), 0)
+
+    def test_bash_writes_are_blocked(self):
+        writes = [
+            f"echo x >> {self.skills}/prove-it-works/SKILL.md",
+            "rm -rf ~/.claude/plugins",
+            "touch ~/.claude/x",
+            f"rm -rf {self.home}/code",
+            f"cd {self.skills} && sed -i s/a/b/ prove-it-works/SKILL.md",
+            "cd ~/code/skills/prove-it-works; echo x > SKILL.md",
+            f"git -C {self.skills} checkout other",
+            f"cd {self.skills}; git pull",
+            f"cd {self.skills} && git commit -am x",
+            f"python3 -c 'open(\"{self.skills}/prove-it-works/SKILL.md\", \"w\")'",
+        ]
+        self.assert_blocked(writes, queue=True)
+        self.assert_allowed(writes)
+
+    def test_reading_them_and_writing_elsewhere_is_allowed(self):
+        self.assert_allowed([
+            f"cat {self.skills}/prove-it-works/SKILL.md ~/.claude/settings.json",
+            f"cp {self.skills}/prove-it-works/SKILL.md /tmp/x",
+            f"git -C {self.skills} log -1",
+            f"cd {self.skills} && git status -s && git diff",
+            "ls ~/.claude/skills 2>/dev/null",
+            f"cd {self.skills}; cd {self.project}; git commit -m x; echo x > notes.md",
+            "git checkout -b fix/x && git commit -am x",
+            "echo x > ~/notes/a.md",
+        ], queue=True)
+
+
 class AttributionTest(HookTestCase):
     TRAILER = "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
     FOOTER = "\U0001f916 Generated with [Claude Code](https://claude.com/claude-code)"
