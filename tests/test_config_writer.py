@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import probe
+from adapters.record import make_job
 
 
 def make_config(boards):
@@ -118,9 +119,14 @@ class TestVerify(ConfigWriterCase):
             "boards": [], "request_delay_scale": 0.9, "workday_pod_limit": 2,
             "query_terms": ["intern"], "filters": {"title_any": ["intern"]}}))
         got = {}
+
+        def fake(board):
+            got.update(board)
+            return [make_job(board, "fake", 1, title="Intern")]
+
         with mock.patch.object(common, "DELAY_SCALE", common.DELAY_SCALE), \
              mock.patch.object(jobwatch.workday_mod, "POD_LIMIT", jobwatch.workday_mod.POD_LIMIT), \
-             mock.patch.dict(jobwatch.ADAPTERS, {"fake": lambda b: got.update(b) or [{}]}):
+             mock.patch.dict(jobwatch.ADAPTERS, {"fake": fake}):
             result = probe._verify({"name": "Acme", "type": "fake", "url": "https://x"})
             self.assertEqual(common.DELAY_SCALE, 0.9)
             self.assertEqual(jobwatch.workday_mod.POD_LIMIT, 2)
@@ -147,7 +153,7 @@ class TestAddShortBoard(ConfigWriterCase):
 
         def fake(board):
             common.report_read(board, read=20, total=39)
-            return [{}] * 20
+            return [make_job(board, "fake", n, title="Intern") for n in range(20)]
 
         out = io.StringIO()
         with mock.patch.object(common, "DELAY_SCALE", common.DELAY_SCALE), \

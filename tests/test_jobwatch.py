@@ -511,6 +511,38 @@ class TestMakeFetcher(unittest.TestCase):
         self.assertEqual([j["id"] for j in result.jobs], ["a:1"])
         self.assertIsNone(result.error)
 
+    def test_a_bad_record_fails_the_board_and_names_the_field(self):
+        good = posting("a:1")
+        no_url = {k: v for k, v in good.items() if k != "url"}
+        for case, record, error in (
+                ("missing key", no_url, "bad job record 'a:1': missing field 'url'"),
+                ("extra key", {**good, "salary": "1"},
+                 "bad job record 'a:1': unknown field 'salary'"),
+                ("null value", {**good, "location": None},
+                 "bad job record 'a:1': field 'location' is NoneType, not a string"),
+                ("number", {**good, "posted": 20261101},
+                 "bad job record 'a:1': field 'posted' is int, not a string"),
+                ("number as the id", {**good, "id": 7},
+                 "bad job record 7: field 'id' is int, not a string"),
+                ("empty id", {**good, "id": ""}, "bad job record '': field 'id' is blank"),
+                ("whitespace id", {**good, "id": " "}, "bad job record ' ': field 'id' is blank"),
+                ("not a dict", "a:1", "bad job record 'a:1': str, not a dict")):
+            with self.subTest(case), mock.patch.dict(
+                    jobwatch.ADAPTERS, {"fake": lambda b: [posting("a:0"), record]}):
+                result = jobwatch.make_fetcher(CONFIG)({"name": "Acme", "type": "fake"})
+                self.assertEqual(result, jobwatch.BoardResult("Acme", [], error))
+
+    def test_a_bad_record_leaves_the_other_boards_alone(self):
+        def fake(board):
+            job = posting(f"{board['name']}:1")
+            return [{**job, "id": ""} if board["name"] == "Bad" else job]
+
+        boards = [{"name": n, "type": "fake", "url": f"https://{n}"} for n in ("A", "Bad", "B")]
+        with mock.patch.dict(jobwatch.ADAPTERS, {"fake": fake}):
+            result = jobwatch.run(boards, jobwatch.make_fetcher(CONFIG), set(), FILTERS, workers=2)
+        self.assertEqual(sorted(j["id"] for j in result.new_jobs), ["A:1", "B:1"])
+        self.assertEqual(result.failed, [("Bad", "bad job record '': field 'id' is blank")])
+
 
 def posting(jid, title="Software Intern", location="Toronto, ON", company="Acme"):
     return {"id": jid, "title": title, "location": location,
