@@ -20,8 +20,17 @@ There is no human merge gate. A PR merges itself only when all three hold:
    below, with "Do not allow bypassing" (`enforce_admins`) on.
 
 The dispatcher enables auto-merge (`gh pr merge <n> --auto --squash`) only after 1 and 2
-pass, and never when a PR opens. If either fails, the PR and its issue get
-`ready-for-human` and a brief.
+pass, and never when a PR opens.
+
+**When the gate review fails**, the ticket gets one fix round: a worker fixes the review's
+gating findings on the same PR, then a fresh gate review runs. The PR and its issue get
+`ready-for-human` and a brief when:
+
+- the second gate review fails too,
+- a finding needs a decision only the user can make, or
+- the protected-path check fails, which never gets a fix round.
+
+Each time the user sends a ticket back, it gets one new fix round.
 
 The repo's `.claude/hooks/guardrails.py` blocks the moves that would get round this:
 force-push, pushing to `main`, `reset --hard`, `branch -D`, `gh pr merge --admin`,
@@ -36,7 +45,7 @@ the dispatcher's discipline, with CI still enforced by GitHub.
 - `needs-triage`: anything an agent finds outside its ticket. An agent never labels its own
   find `ready-for-agent`.
 - `needs-info`: escalation that needs an answer from the user.
-- `ready-for-human`: any other escalation, and every PR that fails the gate.
+- `ready-for-human`: any other escalation, and every PR the gate hands to the user.
 - `model:opus`: send this ticket to Opus whatever the routing rules say.
 
 ## CI
@@ -52,6 +61,9 @@ Required check: `unittest`.
 - **Escalate to Opus** after two red CI runs, or when important review findings survive
   one fix round. Opus resumes from the last pushed checkpoint. When Opus escalates too,
   the ticket goes to `ready-for-human`.
+- **Gate fix round:** the model that wrote the PR, or Opus when a finding calls for a
+  different design. A failed gate review alone isn't an escalation, for routing or for the
+  trial.
 - **Haiku** for lookups, such as reading a ticket to route it.
 - **Trial:** after the fifth Sonnet ticket, report how many escalated. If more than two
   did, route everything to Opus and say so in the report.
