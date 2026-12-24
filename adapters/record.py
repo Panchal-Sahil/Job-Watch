@@ -2,8 +2,11 @@
 
 An adapter passes a site's JSON through `drop_nulls`, builds every job with
 `make_job`, and joins the parts of a location with `join_places`. `is_blank` is what
-the whole program means by a blank location.
+the whole program means by a blank location. The board fetch function runs `check_job`
+on every job an adapter returns.
 """
+
+JOB_FIELDS = ("id", "title", "location", "posted", "url", "company")
 
 
 def _is_empty_entry(value):
@@ -67,3 +70,22 @@ def make_job(board, prefix, site_id, *, title, location="", posted="", url="", c
         "url": _text(url) or _text(board.get("url")),
         "company": _text(company),
     }
+
+
+def check_job(job):
+    """Raise a ValueError naming the bad field unless `job` is a valid job record:
+    exactly the JOB_FIELDS, all strings, and an id that isn't blank. Any other field
+    may be blank."""
+    if not isinstance(job, dict):
+        raise ValueError(f"bad job record {job!r}: {type(job).__name__}, not a dict")
+    where = f"bad job record {job.get('id')!r}"
+    for field in JOB_FIELDS:
+        if field not in job:
+            raise ValueError(f"{where}: missing field {field!r}")
+    for field, value in job.items():
+        if field not in JOB_FIELDS:
+            raise ValueError(f"{where}: unknown field {field!r}")
+        if not isinstance(value, str):
+            raise ValueError(f"{where}: field {field!r} is {type(value).__name__}, not a string")
+    if is_blank(job["id"]):
+        raise ValueError(f"{where}: field 'id' is blank")

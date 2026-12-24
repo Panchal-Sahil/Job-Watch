@@ -521,6 +521,9 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
    { "id", "title", "location", "posted", "url", "company" }
    ```
 
+   jobwatch checks this on every fetch: a job with a missing or extra key, a value that
+   isn't a string, or a blank `id` fails that board, with an error naming the field.
+
    `id` is the dedup key, so it must be stable between runs. Give `make_job` a prefix
    (usually `"<type>:<company>"`) and the site's own id for the posting, or `None` if the
    posting has no id: `make_job` then makes one from the title and location. Pass the

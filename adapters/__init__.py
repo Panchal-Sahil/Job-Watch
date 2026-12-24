@@ -4,8 +4,13 @@ ADAPTERS is the registry: config.json's `type` selects the fetcher, and its
 insertion order is the canonical group order probe --add writes config.json in.
 
 A fetcher returns a list of jobs, each built with `make_job` from adapters/record.py.
-That module holds the rules for nulls, blanks and ids, so an adapter doesn't write
-its own:
+The jobs' shape is enforced: the board fetch function runs that module's `check_job`
+on every job, and one with a missing or extra key, a value that isn't a string or a
+blank id fails the board with an error naming the field. So a lookup that fills in a
+job afterwards must return a string too ("" when it finds nothing).
+
+The record module also holds the rules for nulls, blanks and ids, so an adapter
+doesn't write its own:
 
   - Pass a site's JSON through `drop_nulls` before reading it, including JSON
     embedded in a page (but not JSON that is sent back to the site). It also drops
@@ -44,9 +49,8 @@ its own:
 Every adapter also supplies one small valid response in tests/faults.py, or one for
 each product it reads (iCIMS, SuccessFactors and Taleo have two). The shared
 fault test knocks its fields out one at a time, and for JSON also sends each field and
-list entry as "", [] and false, and checks that the board's other postings survive. Types
-still to move onto the record module are listed there in NOT_MOVED; a new adapter
-doesn't go on that list.
+list entry as "", [] and false, and checks that the board's other postings survive. A
+registered type without a sample fails the suite.
 
 An adapter module may also define one optional probe hook, used when probe
 builds a config entry for a board it detected:

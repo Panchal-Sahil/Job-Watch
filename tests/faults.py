@@ -119,16 +119,14 @@ def type_of(name):
     return name.split()[0]
 
 
-def unaccounted(adapters, samples, not_moved):
+def unaccounted(adapters, samples):
     """What's wrong with the bookkeeping, as messages: each registered type needs a
-    sample or a place on the not-moved list, and only one of the two."""
+    sample, and each sample a registered type."""
     samples = dict.fromkeys(map(type_of, samples))
     problems = [f"{t}: registered with no sample in SAMPLES"
-                for t in adapters if t not in samples and t not in not_moved]
-    problems += [f"{t}: has a sample, so take it off NOT_MOVED"
-                 for t in samples if t in not_moved]
+                for t in adapters if t not in samples]
     problems += [f"{t}: not a registered type"
-                 for t in [*samples, *not_moved] if t not in adapters]
+                 for t in samples if t not in adapters]
     return problems
 
 
@@ -825,7 +823,3 @@ SAMPLES = {
     "yello": _yello(),
     "zohorecruit": _zohorecruit(),
 }
-
-# Types not on adapters/record.py yet. Moving one means deleting its line here and
-# giving it a sample above; a new adapter starts with a sample and never goes here.
-NOT_MOVED = set()

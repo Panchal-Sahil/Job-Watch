@@ -1,8 +1,8 @@
 """The shared fault test: one odd posting must never cost a board its other jobs.
 
-Runs every registered adapter that has moved onto adapters/record.py against its
-sample response (tests/faults.py) with each field knocked out in turn, and, for JSON,
-with each field and list entry sent as an empty value of another kind.
+Runs every registered adapter against its sample response (tests/faults.py) with each
+field knocked out in turn, and, for JSON, with each field and list entry sent as an
+empty value of another kind.
 """
 
 import os
@@ -15,12 +15,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from adapters import ADAPTERS
 from tests.fakehttp import jresp
-from tests.faults import NOT_MOVED, SAMPLES, Sample, lost_postings, type_of, unaccounted
+from tests.faults import SAMPLES, Sample, lost_postings, type_of, unaccounted
 
 
 class TestEveryAdapter(unittest.TestCase):
-    def test_has_a_sample_or_is_listed_as_not_moved(self):
-        self.assertEqual(unaccounted(ADAPTERS, SAMPLES, NOT_MOVED), [])
+    def test_has_a_sample(self):
+        self.assertEqual(unaccounted(ADAPTERS, SAMPLES), [])
 
     def test_missing_field_costs_no_other_posting(self):
         for kind, sample in SAMPLES.items():
@@ -42,13 +42,12 @@ class TestEveryAdapter(unittest.TestCase):
 class TestUnaccounted(unittest.TestCase):
     def test_new_adapter_without_a_sample_is_reported(self):
         with mock.patch.dict(ADAPTERS, {"brandnew": lambda board: []}):
-            self.assertEqual(unaccounted(ADAPTERS, SAMPLES, NOT_MOVED),
+            self.assertEqual(unaccounted(ADAPTERS, SAMPLES),
                              ["brandnew: registered with no sample in SAMPLES"])
 
     def test_stale_entries_are_reported(self):
-        problems = unaccounted({"a": None}, samples={"a": None}, not_moved={"a", "gone"})
-        self.assertEqual(problems, ["a: has a sample, so take it off NOT_MOVED",
-                                    "gone: not a registered type"])
+        problems = unaccounted({"a": None}, samples={"a": None, "gone": None})
+        self.assertEqual(problems, ["gone: not a registered type"])
 
 
 HTTP = None  # the fragile adapters' session; fetch_offline puts the fake one here

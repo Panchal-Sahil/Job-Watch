@@ -18,7 +18,7 @@ import outages
 from adapters import common
 from adapters import ADAPTERS, adapter_hook
 from adapters import workday as workday_mod
-from adapters.record import is_blank
+from adapters.record import check_job, is_blank
 from runtime import run_cli, write_atomic
 
 INBOX_PROMPT = ('Add to inbox (e.g. 1 3 5-7, "all", Enter for none; '
@@ -234,7 +234,7 @@ def make_fetcher(config):
     boards fetched at the same time can't report into each other. A board that came
     back short, or with rows it couldn't read or place, keeps its jobs and gets a
     `shortfall`; one that declares postings (or pages, or that more remain), or sends only rows it
-    can't read, but returns none fails.
+    can't read, but returns none fails. So does one with a bad job record (check_job).
     """
     common.DELAY_SCALE = config["request_delay_scale"]
     workday_mod.POD_LIMIT = config["workday_pod_limit"]
@@ -268,6 +268,8 @@ def make_fetcher(config):
                 error = _nothing_read(reports)
                 if error:
                     return BoardResult(name, [], error)
+            for job in jobs:
+                check_job(job)
             return BoardResult(name, jobs, shortfall=_shortfall(reports))
         except Exception as e:
             return BoardResult(name, [], str(e))
