@@ -28,9 +28,10 @@ latest total from a page with jobs, since one past the end can declare 0; a job 
 only found by its id run, so it has no unreadable rows to report. Business Edition
 reads each row from its job link up to the next one, and counts a job link its row
 pattern can't read as unreadable, without touching the rows around it. A row whose
-cells don't match the columns, or whose location or date cell is split in parts by a
-<div> inside it, keeps its job, without location and date, and is reported as
-unplaced. A page that isn't a job list, or declares no total, still fails the board.
+cells don't match the columns keeps its job, without location and date; a location or
+date cell split in parts by a <div> inside it leaves just that one out. Either row is
+reported as unplaced. A page that isn't a job list, or declares no total, still fails
+the board.
 
 Descriptions (`describe`): neither product's job page has JobPosting data. An
 Enterprise job page (jobdetail.ftl) carries the posting in its `initialHistory` field,
@@ -309,10 +310,12 @@ def _fetch_business(board, company):
         added = 0
         for href, title, after_heading in (m.groups() for m in matches if m):
             cells = [_cell_text(c) for c in _cells(after_heading)]
-            placed = len(cells) == width and not any(
-                i is not None and cells[i] is None for i in (loc_col, date_col))
-            if not placed:  # guess nothing
+            lined_up = len(cells) == width
+            if not lined_up:  # guess nothing
                 cells = [""] * width
+            placed = lined_up and all(
+                cells[i] is not None for i in (loc_col, date_col) if i is not None)
+            cells = [c or "" for c in cells]  # a split value is left out, alone
             href = html.unescape(href)
             rid = parse_qs(urlparse(href).query).get("rid", [""])[0]
             job = make_job(

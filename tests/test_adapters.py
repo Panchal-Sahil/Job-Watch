@@ -6193,15 +6193,18 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
     def test_a_cell_split_by_a_nested_div_is_not_run_together(self):
         """Which part of a split location or date cell is the value isn't declared (#139)."""
         one, two = self.rows(1, 2)
-        for name, old, new in (
-                ("badge after the location", "ON</div>", f"ON{self.BADGE}</div>"),
+        location, posted = self.PLACED
+        for name, old, new, read in (
+                ("badge after the location", "ON</div>", f"ON{self.BADGE}</div>",
+                 ("", posted)),
                 ("two places", "Chalk River, ON</div>",
-                 "<div>Chalk River</div>\n<div>Ottawa</div></div>"),
-                ("badge before the date", ">14/12/2026", f">{self.BADGE}14/12/2026")):
+                 "<div>Chalk River</div>\n<div>Ottawa</div></div>", ("", posted)),
+                ("badge before the date", ">14/12/2026", f">{self.BADGE}14/12/2026",
+                 (location, ""))):
             with self.subTest(name):
                 result = self._fetch(self.BE._first([one.replace(old, new, 1), two], total=2))
                 self.assertEqual([(j["location"], j["posted"]) for j in result.jobs],
-                                 [("", ""), self.PLACED])
+                                 [read, self.PLACED])
                 self.assertEqual(result.shortfall,
                                  jobwatch.Shortfall(read=2, total=2, unplaced=1))
 

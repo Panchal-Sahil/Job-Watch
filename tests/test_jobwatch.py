@@ -800,7 +800,7 @@ class TestGapText(unittest.TestCase):
                          "21 received, 2 couldn't be read")
 
     def test_unplaced_rows_are_named_alone_and_beside_other_problems(self):
-        note = "without location or date (row didn't match the columns)"
+        note = "without a readable location or date"
         for shortfall, text in (
                 (dict(read=73, total=73, unplaced=1), f"all 73 received, 1 {note}"),
                 (dict(read=73, total=73, unreadable=2, unplaced=1),

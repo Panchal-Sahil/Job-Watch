@@ -188,7 +188,7 @@ def gap_text(shortfall):
     unreadable or unplaced rows gets words that claim no gap: "all 21 received, 2
     couldn't be read"."""
     s = shortfall
-    unplaced = (f", {s.unplaced:,} without location or date (row didn't match the columns)"
+    unplaced = (f", {s.unplaced:,} without a readable location or date"
                 if s.unplaced else "")
     if (s.unreadable or s.unplaced) and not s.short and (s.total is None or s.read >= s.total):
         got = f"{s.read:,} received" if s.total is None else f"all {s.read:,} received"
