@@ -78,14 +78,14 @@ def check_job(job):
     may be blank."""
     if not isinstance(job, dict):
         raise ValueError(f"bad job record {job!r}: {type(job).__name__}, not a dict")
-    bad = f"bad job record {job.get('id')!r}"
+    where = f"bad job record {job.get('id')!r}"
     for field in JOB_FIELDS:
         if field not in job:
-            raise ValueError(f"{bad}: missing field {field!r}")
+            raise ValueError(f"{where}: missing field {field!r}")
     for field, value in job.items():
         if field not in JOB_FIELDS:
-            raise ValueError(f"{bad}: unknown field {field!r}")
+            raise ValueError(f"{where}: unknown field {field!r}")
         if not isinstance(value, str):
-            raise ValueError(f"{bad}: field {field!r} is {type(value).__name__}, not a string")
+            raise ValueError(f"{where}: field {field!r} is {type(value).__name__}, not a string")
     if is_blank(job["id"]):
-        raise ValueError(f"{bad}: field 'id' is blank")
+        raise ValueError(f"{where}: field 'id' is blank")

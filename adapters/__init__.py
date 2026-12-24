@@ -4,10 +4,10 @@ ADAPTERS is the registry: config.json's `type` selects the fetcher, and its
 insertion order is the canonical group order probe --add writes config.json in.
 
 A fetcher returns a list of jobs, each built with `make_job` from adapters/record.py.
-This is enforced: the board fetch function runs that module's `check_job` on every job,
-and one with a missing or extra key, a value that isn't a string or a blank id fails the
-board with an error naming the field. So a lookup that fills in a job afterwards must
-return a string too ("" when it finds nothing).
+The jobs' shape is enforced: the board fetch function runs that module's `check_job`
+on every job, and one with a missing or extra key, a value that isn't a string or a
+blank id fails the board with an error naming the field. So a lookup that fills in a
+job afterwards must return a string too ("" when it finds nothing).
 
 The record module also holds the rules for nulls, blanks and ids, so an adapter
 doesn't write its own:
