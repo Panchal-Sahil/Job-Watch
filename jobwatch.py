@@ -445,7 +445,7 @@ def outage_lines(changes, today):
     if changes.still_failing:
         kinds = ", ".join(f"{count} {kind} (since {_day(since, today)})"
                           for kind, count, since in changes.still_failing)
-        lines.append(f"{sum(row[1] for row in changes.still_failing)} still failing: {kinds}")
+        lines.append(f"{sum(count for _, count, _ in changes.still_failing)} still failing: {kinds}")
     if changes.long_failing:
         lines.append(f"Failing {outages.LONG_DAYS}+ days, check the URL: "
                      f"{', '.join(changes.long_failing)}")

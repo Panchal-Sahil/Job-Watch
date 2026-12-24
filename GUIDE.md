@@ -241,7 +241,8 @@ touch it. Two useful tricks:
 ### About `board_history.json`
 This file is jobwatch's memory of which boards were failing or incomplete, and since when.
 The summary uses it to tell a new problem from an old one. It's updated by every run except
-a `--raw` one, which reads it but never changes it.
+a `--raw` one, which reads it but never changes it, and leaves the `Failing 14+ days` line
+to your next normal run.
 
 - A `--board` or `--type` run updates only the boards it fetched.
 - A board is told apart by its name, type and URL together. Change one of them in

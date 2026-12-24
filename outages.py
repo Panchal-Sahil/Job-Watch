@@ -5,10 +5,10 @@ compare() is the one entry point. It does no I/O: main() loads and saves the his
 The history maps a board (see _key) to the streaks it is in, and holds only boards in one:
 
     {"Acme | icims | https://...": {"failing_since": "2026-12-17",
-                                    "named_long": true,
+                                    "long_reported": true,
                                     "incomplete_since": "2026-12-20"}}
 
-`named_long` is set once the board was named as failing for LONG_DAYS. A failed fetch says
+`long_reported` is set once the board was reported as failing for LONG_DAYS. A failed fetch says
 nothing about completeness, so a board can be in both streaks.
 """
 
@@ -68,15 +68,15 @@ def compare(results, history, boards, today, *, raw=False):
             if "failing_since" in entry:
                 since = date.fromisoformat(entry["failing_since"])
                 since_by_type[board.get("type", "workday")].append(since)
-                if (today - since).days >= LONG_DAYS and not entry.get("named_long"):
-                    entry["named_long"] = True
+                if (today - since).days >= LONG_DAYS and not entry.get("long_reported"):
+                    entry["long_reported"] = True
                     long_failing.append(result.name)
             else:
                 entry["failing_since"] = today.isoformat()
                 newly_failed.append((result.name, result.error))
         else:
             entry.pop("failing_since", None)
-            entry.pop("named_long", None)
+            entry.pop("long_reported", None)
             if not result.shortfall:
                 entry.pop("incomplete_since", None)
             elif "incomplete_since" in entry:
