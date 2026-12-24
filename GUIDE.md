@@ -108,8 +108,8 @@ How to read it:
   - `all 21 received, 2 couldn't be read` — nothing was missed, but 2 of the rows
     couldn't be read, so those 2 jobs are lost.
   - `1 without location or date (row didn't match the columns)` — a Taleo Business
-    Edition row had more or fewer cells than the site names columns (or the site named none). The job is kept
-    and shown as `[location unknown]` if it matches.
+    Edition row had more or fewer cells than the site names columns (or the site named
+    none). The job is kept and shown as `[location unknown]` if it matches.
 
   Boards read in full print nothing extra, and so does a gap of 1–2 postings that's
   under 1% of the board: some sites declare a posting or two they never list, and a
