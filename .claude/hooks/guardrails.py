@@ -10,8 +10,8 @@ Commands inside `bash -c`, `sh -c` and `eval` are checked too.
 
 In a session the work queue started (`WORK_QUEUE=1` in its environment), also blocks
 merging, which is the queue script's job, and writes to files no PR diff can guard:
-`CLAUDE.md`, the memory folders under ~/.claude/projects, and Claude Code settings and
-hooks. For Bash the file guard is best effort: a redirect into one of those paths, a file
+`CLAUDE.md`, the memory folders under ~/.claude/projects, Claude Code settings and hooks,
+and the queue's own folder (`WORK_QUEUE_DIR`, set by its script). For Bash the file guard is best effort: a redirect into one of those paths, a file
 command (rm, mv, cp, tee, sed -i, ...) naming one, or an inline interpreter script naming
 one.
 
@@ -182,8 +182,16 @@ def bash_problem(command, depth=0):
     return None
 
 
+def queue_dir():
+    return os.environ.get("WORK_QUEUE_DIR", "")
+
+
 def guarded(path):
     """True when an absolute path is one only this hook can protect."""
+    if queue_dir():
+        real, root = os.path.realpath(path), os.path.realpath(queue_dir())
+        if real == root or real.startswith(root + os.sep) or root.startswith(real.rstrip(os.sep) + os.sep):
+            return True  # the last case: moving or deleting a folder above it
     home = os.path.expanduser("~")
     return any(re.search(p, path) for p in (
         r"(^|/)CLAUDE\.md$",
@@ -214,6 +222,8 @@ def local_write_problem(command, project):
         elif name in INTERPRETERS and {"-c", "-e"} & set(words):
             inline = " ".join(words)
             targets += re.findall(r"[\w~$./-]*(?:CLAUDE\.md|memory/[\w./-]*|\.claude/[\w./-]+)", inline)
+            if queue_dir() and queue_dir() in inline:
+                targets.append(queue_dir())
         elif name == "dd":
             targets += [w[3:] for w in words if w.startswith("of=")]
         for target in targets:
