@@ -428,7 +428,7 @@ def short_lines(result):
 
 def describe_job(job, board):
     """The job's description from its adapter's optional `describe` hook, or "" for a
-    type without one. It may raise: inbox.send treats that as "not fetched"."""
+    type without one. It may raise: the inbox step treats that as "not fetched"."""
     hook = adapter_hook(board.get("type", "workday"), "describe")
     return hook(job, board) if hook else ""
 

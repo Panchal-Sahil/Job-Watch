@@ -6,6 +6,7 @@ folder and what comes back are checked. No test starts a real program.
 """
 
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -381,9 +382,22 @@ class TestOpenFile(unittest.TestCase):
         for command, run, why in [
                 ("nope", dict(side_effect=FileNotFoundError(2, "No such file")), "No such file"),
                 ("code", dict(return_value=failed), "status 3"),
-                ("code 'x", {}, "quotation")]:
+                ("code 'x", {}, "quotation"),
+                ("  ", {}, "names no program"),  # never runs the preview file itself
+                (["code"], {}, "isn't a string")]:
             with self.subTest(command=command):
                 self.assertIn(why, self.open(command, **run))
+                if not run:
+                    self.run_.assert_not_called()
+
+    def test_ctrl_c_in_the_program_doesnt_end_jobwatch(self):
+        def interrupted(args):
+            signal.raise_signal(signal.SIGINT)
+            return subprocess.CompletedProcess(args, 0)
+
+        before = signal.getsignal(signal.SIGINT)
+        self.assertIsNone(self.open("less", side_effect=interrupted))
+        self.assertIs(signal.getsignal(signal.SIGINT), before)
 
 
 if __name__ == "__main__":

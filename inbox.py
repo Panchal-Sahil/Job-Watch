@@ -3,7 +3,7 @@ after any previews of their descriptions.
 
 send() writes the picks, and summary_lines() words its result. preview_numbers() tells a
 preview request from a pick, preview() writes the one file it asks for, and open_file()
-opens that. keep_descriptions() lets them share fetched descriptions. jobwatch's main()
+opens that. keep_descriptions() lets previews and the pick share fetched descriptions. jobwatch's main()
 prompts and calls them; everything else (reading the answer, naming files, rendering
 and writing them) happens here.
 """
@@ -12,6 +12,7 @@ import itertools
 import os
 import re
 import shlex
+import signal
 import subprocess
 import unicodedata
 from dataclasses import dataclass
@@ -110,11 +111,21 @@ def keep_descriptions(describe):
 
 def open_file(path, command):
     """Run `command`, split into arguments without a shell, with `path` as the last one,
-    and wait for it to exit. Returns None, or why it failed."""
+    and wait for it to exit. Returns None, or why it failed. Until it exits, Ctrl+C is
+    the program's alone: `less` uses it as a key."""
+    if not isinstance(command, str):
+        return "it isn't a string"
+    # A handler that does nothing, not SIG_IGN: the program would inherit SIG_IGN.
+    before = signal.signal(signal.SIGINT, lambda *_: None)
     try:
-        status = subprocess.run([*shlex.split(command), str(path)]).returncode
+        args = shlex.split(command)
+        if not args:
+            return "it names no program"
+        status = subprocess.run([*args, str(path)]).returncode
     except (OSError, ValueError) as e:  # ValueError: an unclosed quote
         return str(e)
+    finally:
+        signal.signal(signal.SIGINT, before)
     return f"it exited with status {status}" if status else None
 
 

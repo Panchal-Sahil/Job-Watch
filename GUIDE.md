@@ -188,7 +188,8 @@ To have the file opened for you, set the optional top-level `preview_command` in
   aren't understood.
 - jobwatch waits for the program to exit before it asks again. One that runs in the
   terminal (`less`) works; for one that keeps running until its window is closed, close
-  the window to carry on.
+  the window to carry on. Until then, Ctrl+C goes to that program and doesn't
+  end jobwatch.
 - If the program can't be started or exits with an error, jobwatch says so and carries
   on. The path printed above it still works.
 - A match whose description couldn't be fetched is in the file with its link and a note.

@@ -12,6 +12,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -944,6 +945,8 @@ class TestInboxPrompt(MainCase):
 
     def _prompt(self, *answers, returncode=0, **settings):
         """Run with matches A, B and C, type `answers`, and return stdout and the log."""
+        self.seen.write_text("[]")  # a second run in one test starts afresh
+        shutil.rmtree(self.out_dir, ignore_errors=True)
         done = subprocess.CompletedProcess([], returncode)
         with mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: True)), \
                 mock.patch("builtins.input", side_effect=answers) as self.input, \
@@ -974,15 +977,12 @@ class TestInboxPrompt(MainCase):
     def test_a_previewed_match_isnt_picked(self):
         for last in ("", EOFError()):
             with self.subTest(last=last):
-                self.seen.write_text("[]")
                 stdout, log = self._prompt("p all", last)
                 self.assertEqual(self.fetched, ["A", "B", "C"])  # it was previewed
                 self.fetched.clear()
                 self.assertEqual(self._picked(), [])
                 self.assertIn("Nothing added to the inbox.", stdout)
                 self.assertTrue(log.endswith("\nNothing added to the inbox.\n"))
-                for path in self.out_dir.iterdir():
-                    path.unlink()
 
     def test_ctrl_c_after_a_preview_ends_the_run(self):
         with self.assertRaises(KeyboardInterrupt):
@@ -993,13 +993,10 @@ class TestInboxPrompt(MainCase):
     def test_a_bad_preview_says_why_and_asks_again(self):
         for answer, why in [("p 4", "'4' is outside 1-3"), ("p", "like p 1 3 5-7")]:
             with self.subTest(answer=answer):
-                self.seen.write_text("[]")
                 stdout, _ = self._prompt(answer, "")
                 self.assertIn(why, stdout)
                 self.assertIn("Nothing was previewed; try again.", stdout)
                 self.assertFalse(self.previews.exists())
-                for path in self.out_dir.iterdir():
-                    path.unlink()
 
     def test_without_a_preview_command_the_path_is_printed(self):
         stdout, _ = self._prompt("p 1", "1")
