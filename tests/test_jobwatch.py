@@ -12,6 +12,8 @@ import contextlib
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -827,7 +829,7 @@ class TestGapText(unittest.TestCase):
             "read 14 of an unknown total, 1 of them unreadable, stopped at page 2 of 3")
 
 
-class TestMain(unittest.TestCase):
+class MainCase(unittest.TestCase):
     """A whole run through main(): what reaches stdout and the saved log. The config,
     seen.json and output folder are temp files; the boards use a fake adapter."""
 
@@ -862,11 +864,12 @@ class TestMain(unittest.TestCase):
         self.seen.write_text("[]")
         self.out_dir = self.dir / "output" / "jobwatch"
 
-    def _main(self, names):
+    def _main(self, names, **settings):
         config = self.dir / "config.json"
         config.write_text(json.dumps({
             "max_workers": 2, "request_delay_scale": 0, "workday_pod_limit": 1,
-            "boards": [{"name": n, "type": "fake", "url": f"https://{n}"} for n in names]}))
+            "boards": [{"name": n, "type": "fake", "url": f"https://{n}"} for n in names],
+            **settings}))
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), \
                 mock.patch.object(sys, "argv", ["jobwatch.py"]), \
@@ -878,6 +881,8 @@ class TestMain(unittest.TestCase):
         [log] = self.out_dir.iterdir()
         return stdout.getvalue(), log.read_text()
 
+
+class TestMain(MainCase):
     SHORT = ["4 board(s) came back incomplete:",
              "  ~ Est: read 18,947 of about 39,393",
              "  ~ Odd: read 21 of 23, 2 of them unreadable",
@@ -921,6 +926,91 @@ class TestMain(unittest.TestCase):
             "    Full — Toronto, ON  (2026-11-01)",
             "    https://x/Full:1",
             ""])
+
+
+class TestInboxPrompt(MainCase):
+    """The inbox prompt at the end of a run: typed answers in, files and stdout out. The
+    program that opens a preview is a mock."""
+
+    def setUp(self):
+        super().setUp()
+        self.inbox = self.dir / "inbox"
+        self.inbox.mkdir()
+        self.previews = self.dir / "output" / "preview"
+        self.fetched = []  # each description lookup's company, in order
+
+    def _describe(self, job, board):
+        self.fetched.append(job["company"])
+        return f"About {job['company']}."
+
+    def _prompt(self, *answers, returncode=0, **settings):
+        """Run with matches A, B and C, type `answers`, and return stdout and the log."""
+        self.seen.write_text("[]")  # a second run in one test starts afresh
+        shutil.rmtree(self.out_dir, ignore_errors=True)
+        done = subprocess.CompletedProcess([], returncode)
+        with mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: True)), \
+                mock.patch("builtins.input", side_effect=answers) as self.input, \
+                mock.patch("subprocess.run", return_value=done) as self.run_, \
+                mock.patch.object(jobwatch, "PREVIEW_DIR", self.previews), \
+                mock.patch.object(jobwatch, "adapter_hook",
+                                  lambda kind, name: self._describe):
+            result = self._main(["A", "B", "C"], inbox_dir=str(self.inbox), **settings)
+        self.assertEqual(self.input.call_count, len(answers))
+        return result
+
+    def _picked(self):
+        return sorted(p.name for p in self.inbox.iterdir())
+
+    def test_previews_then_a_pick_that_reuses_a_description(self):
+        self._prompt("p 1-2", "P 2", "2 3", preview_command="view -n")
+        self.assertIn("p 1 3", self.input.call_args.args[0])
+        self.assertEqual(self._picked(), ["B-Software.md", "C-Software.md"])
+        self.assertIn("About B.", (self.inbox / "B-Software.md").read_text("utf-8"))
+        self.assertEqual(self.fetched, ["A", "B", "C"])
+        opened = [call.args[0] for call in self.run_.call_args_list]
+        self.assertEqual([args[:-1] for args in opened], [["view", "-n"]] * 2)
+        self.assertEqual({args[-1] for args in opened},
+                         {str(p) for p in self.previews.iterdir()})
+        self.assertIn("About A.", Path(opened[0][-1]).read_text("utf-8"))
+        self.assertNotIn("About A.", Path(opened[1][-1]).read_text("utf-8"))
+
+    def test_a_previewed_match_isnt_picked(self):
+        for last in ("", EOFError()):
+            with self.subTest(last=last):
+                stdout, log = self._prompt("p all", last)
+                self.assertEqual(self.fetched, ["A", "B", "C"])  # it was previewed
+                self.fetched.clear()
+                self.assertEqual(self._picked(), [])
+                self.assertIn("Nothing added to the inbox.", stdout)
+                self.assertTrue(log.endswith("\nNothing added to the inbox.\n"))
+
+    def test_ctrl_c_after_a_preview_ends_the_run(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self._prompt("p 1", KeyboardInterrupt())
+        self.assertEqual(len(list(self.previews.iterdir())), 1)
+        self.assertEqual(self._picked(), [])
+
+    def test_a_bad_preview_says_why_and_asks_again(self):
+        for answer, why in [("p 4", "'4' is outside 1-3"), ("p", "like p 1 3 5-7")]:
+            with self.subTest(answer=answer):
+                stdout, _ = self._prompt(answer, "")
+                self.assertIn(why, stdout)
+                self.assertIn("Nothing was previewed; try again.", stdout)
+                self.assertFalse(self.previews.exists())
+
+    def test_without_a_preview_command_the_path_is_printed(self):
+        stdout, _ = self._prompt("p 1", "1")
+        [path] = self.previews.iterdir()
+        self.assertIn(str(path), stdout)
+        self.run_.assert_not_called()
+        self.assertEqual(self._picked(), ["A-Software.md"])
+
+    def test_a_failing_preview_command_prints_the_path_and_carries_on(self):
+        stdout, _ = self._prompt("p 1", "1", preview_command="view", returncode=3)
+        [path] = self.previews.iterdir()
+        self.assertIn(str(path), stdout)
+        self.assertIn("preview_command failed: it exited with status 3", stdout)
+        self.assertEqual(self._picked(), ["A-Software.md"])
 
 
 if __name__ == "__main__":
