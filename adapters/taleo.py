@@ -204,6 +204,7 @@ _TBE_LINK = re.compile(r'<a [^>]*class="viewJobLink"')
 _TBE_ROW = re.compile(r'<a href="([^"]*viewRequisition[^"]*)" class="viewJobLink">'
                       r'((?:(?!</a>).)*)</a>\s*</h4>(.*)', re.S)
 _TBE_DIV_TAG = re.compile(r"<div\b[^>]*>|</div\s*>", re.I)
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
 # What marks a column's cell, among whatever other attributes it has. A badge or icon
 # wrapper is a <div> without one.
 _TBE_CELL_TAG = re.compile(r'\stabindex\s*=', re.I)
@@ -257,7 +258,8 @@ def _cells(after_heading):
     """A row's column cells, as inner HTML: the complete <div>s beside its heading
     that are marked as cells, or all of them in a row that marks none. A
     <div> inside another is part of the outer one, and the first </div> closing none
-    of them ends the row's head."""
+    of them ends the row's head. Tags in a comment aren't markup."""
+    after_heading = _COMMENT.sub("", after_heading)
     divs, open_tags = [], []
     for tag in _TBE_DIV_TAG.finditer(after_heading):
         if not _closes(tag):

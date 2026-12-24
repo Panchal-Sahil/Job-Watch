@@ -6230,6 +6230,16 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
                          [("", self.PLACED[1])])
         self.assertEqual(result.shortfall, jobwatch.Shortfall(read=1, total=1, unplaced=1))
 
+    def test_a_div_tag_in_a_comment_is_not_markup(self):
+        """A commented </div> would close the badge early, in the row's last cell."""
+        row = self.rows(1)[0].replace('<div tabindex="0" >Term</div>\n', "").replace(
+            '<div tabindex="0" >14/12/2026</div>\n', "")
+        badge = '<div class="badge"><!-- <i></i></div> -->New</div>'
+        result = self._fetch(self.BE._first(
+            [row.replace("Chalk River, ON", badge, 1)], total=1, columns=("Title", "Location")))
+        self.assertEqual([j["location"] for j in result.jobs], [""])
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=1, total=1, unplaced=1))
+
     def test_a_nested_div_without_text_or_in_a_column_not_read_keeps_the_row(self):
         row = self.rows(1)[0]
         for name, old, new in (

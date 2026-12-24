@@ -124,7 +124,7 @@ def report_read(board, *, read, total, estimate=False, unreadable=0, limit=False
       - `pages`: the page count the site declared, when `stopped_at` is set and it
         declared one.
       - `unplaced`: jobs the adapter kept but couldn't give a location, a date or
-        either, because their row didn't match the columns the site declares, or
+        both, because their row didn't match the columns the site declares, or
         nothing declares which text in a location or date cell is the value.
 
     A search run more than once (one per keyword) reports each run; the reports add up."""

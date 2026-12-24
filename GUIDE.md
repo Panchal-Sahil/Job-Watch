@@ -90,7 +90,7 @@ How to read it:
 - A board that **came back incomplete** is missing some of its jobs, or some details of
   them. Its matches are still shown (and marked seen as usual), since a partial read beats
   nothing. It's either short (the site said it had more postings than jobwatch got), had
-  rows that couldn't be read as postings, or had jobs whose location and date couldn't be
+  rows that couldn't be read as postings, or had jobs whose location or date couldn't be
   read. Each line says which:
   - `read 20 of 39` — the site declared 39 postings and 20 came back.
   - `of about 39,393` — the total is an estimate, not an exact count: the site's own,
