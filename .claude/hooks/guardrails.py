@@ -8,6 +8,10 @@ it), `git reset --hard`, `git branch -D`, `gh pr merge --admin`, `gh repo edit`,
 `gh` token is the owner's, so without this it could merge past CI or loosen protection.
 Commands inside `bash -c`, `sh -c` and `eval` are checked too.
 
+Also blocks a commit or a pull request that credits Claude (a `Co-Authored-By` trailer or
+the "Generated with" footer), in the command itself or in the message file it names. Claude
+Code's `attribution` setting only stops asking for those lines; Claude can still add them.
+
 In a session the work queue started (`WORK_QUEUE=1` in its environment), also blocks
 merging, which is the queue script's job, and writes to files no PR diff can guard:
 `CLAUDE.md`, the memory folders under ~/.claude/projects, Claude Code settings and hooks,
@@ -31,6 +35,9 @@ PREFIXES = {"command", "env", "sudo", "time", "nice", "nohup"}
 GIT_OPTS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree"}
 FILE_WRITERS = {"rm", "mv", "cp", "tee", "truncate", "ln", "chmod", "dd", "install", "rsync"}
 INTERPRETERS = {"python", "python3", "node", "perl", "ruby"}
+# "Name" or "Name <email>" after the trailer's colon ("=" in `--trailer`), and the footer's link.
+ATTRIBUTION = re.compile(r"co-authored-by\s*[:=]\s*(claude\b|[^\n]*@anthropic\.com)|generated with \[claude code\]", re.I)
+HEREDOC = re.compile(r"""(<<-?[ \t]*(['"]?)([\w.-]+)\2[^\n]*\n).*?^[ \t]*\3[ \t]*$""", re.S | re.M)
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 
 
@@ -42,6 +49,13 @@ def tokens(command):
         return list(lex)
     except ValueError:
         return command.split()
+
+
+def readings(command):
+    """The command, and the command without its heredoc bodies when it has any. Apostrophes in
+    a body look like quotes and can hide what follows it; the body itself may be a script."""
+    bare = HEREDOC.sub(r"\1", command)
+    return [command] if bare == command else [command, bare]
 
 
 def segments(command):
@@ -182,6 +196,61 @@ def bash_problem(command, depth=0):
     return None
 
 
+def unwrapped(command, depth=0):
+    """Every simple command, with those inside `bash -c`, `sh -c` and `eval` in place of the wrapper."""
+    for words in segments(command):
+        name = os.path.basename(words[0])
+        if depth < 3 and name in SHELLS and "-c" in words[1:-1]:
+            yield from unwrapped(words[words.index("-c") + 1], depth + 1)
+        elif depth < 3 and name == "eval":
+            yield from unwrapped(" ".join(words[1:]), depth + 1)
+        else:
+            yield words
+
+
+def writes_message(words):
+    """True for a command that writes a commit message or a pull request's description."""
+    name = os.path.basename(words[0])
+    if name == "git":
+        return git_subcommand(words)[0] in {"commit", "merge"}
+    if name != "gh":
+        return False
+    return (words[1:2] == ["pr"] and words[2:3] in (["create"], ["edit"], ["merge"])) or (
+        words[1:2] == ["api"] and any(re.search(r"/pulls\b", w) for w in words))
+
+
+def message_files(words):
+    """The files a commit or `gh pr` command takes its text from."""
+    for i, word in enumerate(words):
+        if word.startswith(("--file=", "--body-file=")):
+            yield word.split("=", 1)[1]
+        elif (word in {"--file", "--body-file"} or re.match(r"^-[a-zA-Z]*F$", word)) and i + 1 < len(words):
+            yield words[i + 1]
+
+
+def attribution_problem(command, project):
+    """Does this command credit Claude in a commit or pull request? A file it names is read as
+    it is now: text the same command writes to that file is in the command."""
+    writers = [words for text in readings(command) for words in unwrapped(text) if writes_message(words)]
+    if not writers:
+        return None
+    if ATTRIBUTION.search(command):
+        return "the command holds a Claude attribution line"
+    # A shell variable doesn't outlive its command, so any that names a file is set in this one.
+    values = {name: value.strip("'\"") for name, value in
+              re.findall(r"""(?:^|[\s;&(])(\w+)=('[^']*'|"[^"]*"|[^\s;&|]+)""", command)}
+    for words in writers:
+        for name in message_files(words):
+            path = re.sub(r"\$\{?(\w+)\}?", lambda m: values.get(m[1], os.environ.get(m[1], m[0])), name.strip("'\""))
+            try:
+                with open(resolve(path, project), encoding="utf-8", errors="replace") as fh:
+                    if ATTRIBUTION.search(fh.read()):
+                        return f"{path} holds a Claude attribution line"
+            except OSError:
+                continue
+    return None
+
+
 def queue_dir():
     return os.environ.get("WORK_QUEUE_DIR", "")
 
@@ -241,9 +310,10 @@ def problem_for(data):
     tool_input = data.get("tool_input") or {}
     project = os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
     if tool == "Bash":
-        problem = bash_problem(tool_input.get("command", ""))
-        if problem:
-            return problem
+        for text in readings(tool_input.get("command", "")):
+            problem = bash_problem(text)
+            if problem:
+                return problem
     if not queue_session():
         return None
     if tool in EDIT_TOOLS:
@@ -251,7 +321,10 @@ def problem_for(data):
         if guarded(resolve(path, project)):
             return f"edit to local-only file {path} from a work-queue session"
     elif tool == "Bash":
-        return local_write_problem(tool_input.get("command", ""), project)
+        for text in readings(tool_input.get("command", "")):
+            problem = local_write_problem(text, project)
+            if problem:
+                return problem
     return None
 
 
@@ -260,6 +333,13 @@ def main():
         data = json.load(sys.stdin)
     except ValueError:
         return 0
+    if data.get("tool_name") == "Bash":
+        command = (data.get("tool_input") or {}).get("command", "")
+        problem = attribution_problem(command, data.get("cwd") or os.getcwd())
+        if problem:
+            print(f"BLOCKED by .claude/hooks/guardrails.py: {problem}. The user wants none in commits or pull "
+                  "requests: run it again without the attribution line.", file=sys.stderr)
+            return 2
     problem = problem_for(data)
     if problem:
         print(f"BLOCKED by .claude/hooks/guardrails.py: {problem}. "

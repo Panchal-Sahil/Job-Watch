@@ -22,7 +22,7 @@ guardrails = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(guardrails)
 
 
-class GuardTest(unittest.TestCase):
+class HookTestCase(unittest.TestCase):
     def setUp(self):
         self.project = self.make_repo("fix/thing")
 
@@ -58,6 +58,8 @@ class GuardTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.bash(command, **kw), 0)
 
+
+class GuardTest(HookTestCase):
     def test_blocks_dangerous_git(self):
         self.assert_blocked([
             "git push --force origin fix/thing",
@@ -79,6 +81,9 @@ class GuardTest(unittest.TestCase):
             'bash -c "git push -f"',
             "sh -c 'git reset --hard'",
             "eval git push --force",
+            "cat > n.md <<'E'\nIt's done\nE\ngit push --force",
+            "cat > n.md <<'E'\nIt's what's done\nand isn't\nE\ngit push --force && echo 'ok'",
+            "bash <<'E'\ngit push --force\nE",
         ])
 
     def test_blocks_gh_bypasses(self):
@@ -169,6 +174,70 @@ class GuardTest(unittest.TestCase):
             self.assert_allowed([f"cat {gate}", f"cp {gate} /tmp/x", f"echo hi > {folder}-notes.md",
                                  "echo hi > notes.md"], queue=True)
         self.assertEqual(self.run_hook("Edit", {"file_path": gate}, queue=True), 0)  # an older script sets no folder
+
+
+class AttributionTest(HookTestCase):
+    TRAILER = "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
+    FOOTER = "\U0001f916 Generated with [Claude Code](https://claude.com/claude-code)"
+
+    def write(self, name, text):
+        path = os.path.join(self.project, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return path
+
+    def test_blocks_attribution_written_in_the_command(self):
+        commands = [
+            f'git commit -qam "Fix it (#1)\n\n{self.TRAILER}" && git push -q',
+            f"git commit -m 'Fix it' --trailer '{self.TRAILER}'",
+            f"git commit -m 'Fix it' --trailer 'Co-authored-by=Claude <noreply@anthropic.com>'",
+            f"git -C . commit -F - <<'E'\nIt's fixed\n\n{self.TRAILER}\nE",
+            f"bash -c 'git commit -m \"{self.TRAILER}\"'",
+            f"S=/tmp/x\ncat > $S/pr.md <<'E'\nIt's fixed\n\n{self.FOOTER}\nE\ngh pr create --body-file $S/pr.md",
+            f"cat > pr.md <<'E'\nIt's what's fixed, isn't it\n{self.FOOTER}\nE\ngh pr create -F pr.md | tail -1 && echo 'ok'",
+            f"gh pr edit 12 --body '{self.FOOTER}'",
+            f"gh pr merge 12 --squash --body '{self.TRAILER}'",
+            f"gh api -X PATCH repos/o/r/pulls/12 -f body='{self.FOOTER}'",
+        ]
+        self.assert_blocked(commands)
+        self.assert_blocked(commands, queue=True)
+
+    def test_blocks_attribution_in_a_message_file_written_earlier(self):
+        bad = self.write("bad.md", f"Summary\n\n{self.FOOTER}\n")
+        self.write("bad msg.txt", f"Fix it\n\n{self.TRAILER}\n")
+        self.assert_blocked([
+            f"gh pr create --title x --body-file {bad}",
+            "gh pr create --title x --body-file=bad.md",
+            "gh pr edit 12 -F bad.md",
+            f'S={self.project}; gh pr create --body-file "$S/bad.md"',
+            f"S='{self.project}'\ngh pr create --body-file ${{S}}/bad.md",
+            "git commit -F 'bad msg.txt'",
+            "git commit -aF 'bad msg.txt'",
+            "git commit --file='bad msg.txt'",
+        ])
+
+    def test_allows_commits_and_prs_without_claude_attribution(self):
+        self.write("good.md", "Blocks the Co-Authored-By trailer in commits.\n")
+        self.assert_allowed([
+            "git commit -m 'Fix it (#1)'",
+            "git commit -m 'Fix it\n\nCo-Authored-By: Ann Lee <ann@example.com>'",
+            "git commit -m 'Guard hook: block Co-Authored-By lines and Generated with Claude Code'",
+            "gh pr create --body-file good.md",
+            "gh pr create --body-file missing.md",
+            "gh pr create --body-file",
+            f"git log --grep '{self.TRAILER}'",
+            f"grep -rn '{self.FOOTER}' .",
+            f"gh issue create --body '{self.FOOTER}'",
+        ])
+
+    def test_the_message_says_what_to_do(self):
+        err = io.StringIO()
+        payload = {"tool_name": "Bash", "tool_input": {"command": f"git commit -m '{self.TRAILER}'"},
+                   "cwd": self.project}
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), contextlib.redirect_stderr(err):
+            self.assertEqual(guardrails.main(), 2)
+        self.assertIn("without the attribution line", err.getvalue())
+        self.assertNotIn("merge policy", err.getvalue())
 
 
 if __name__ == "__main__":
