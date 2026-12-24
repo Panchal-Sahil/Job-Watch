@@ -20,12 +20,14 @@ from adapters import workday as workday_mod
 from adapters.record import is_blank
 from runtime import run_cli, write_atomic
 
-INBOX_PROMPT = 'Add to inbox (e.g. 1 3 5-7, "all", Enter for none):'
+INBOX_PROMPT = ('Add to inbox (e.g. 1 3 5-7, "all", Enter for none; '
+                'p 1 3 to preview first):')
 
 HERE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE / "config.json"
 SEEN_PATH = HERE / "seen.json"
 OUTPUT_DIR = HERE / "output" / "jobwatch"
+PREVIEW_DIR = HERE / "output" / "preview"
 
 
 def _word_match(keyword, text):
@@ -431,26 +433,42 @@ def describe_job(job, board):
     return hook(job, board) if hook else ""
 
 
-def _inbox_step(folder, result, log_path):
-    """Ask which shown matches go to `folder`, write them, and report what was written
-    on stdout and at the end of the run log. A missing folder is an error, and is
-    never created."""
+def _preview(jobs, numbers, describe, command):
+    """Write one preview file and open it with `command`, the `preview_command` setting.
+    Its path is always printed: with no command, or one that fails, that's the way in."""
+    path = inbox.preview(jobs, numbers, PREVIEW_DIR, describe)
+    print(f"  Preview: {path}", flush=True)
+    if command:
+        error = inbox.open_file(path, command)
+        if error:
+            print(f"  ! preview_command failed: {error}. Open the file above yourself.")
+
+
+def _inbox_step(folder, result, log_path, preview_command):
+    """Ask which shown matches go to `folder`, previewing any asked for first, write
+    them, and report what was written on stdout and at the end of the run log. A missing
+    folder is an error, and is never created."""
     if not folder.is_dir():
         lines = [f"! Inbox folder not found: {folder} (the inbox step is skipped)"]
         print(f"\n  {lines[0]}", file=sys.stderr)
     else:
+        describe = inbox.keep_descriptions(
+            lambda job: describe_job(job, result.boards[job["id"]]))
         print()
         while True:
             try:
                 answer = input(f"  {INBOX_PROMPT} ")
             except EOFError:  # Ctrl+D: the same as Enter
                 answer = ""
+            numbers = inbox.preview_numbers(answer)
             try:
-                written = inbox.send(result.new_jobs, answer, folder,
-                                     lambda job: describe_job(job, result.boards[job["id"]]))
-                break
+                if numbers is None:
+                    written = inbox.send(result.new_jobs, answer, folder, describe)
+                    break
+                _preview(result.new_jobs, numbers, describe, preview_command)
             except inbox.InvalidAnswer as e:
-                print(f"  {e}. Nothing was added; try again.")
+                did = "added" if numbers is None else "previewed"
+                print(f"  {e}. Nothing was {did}; try again.")
         lines = inbox.summary_lines(written, folder)
         for line in lines:
             print(f"  {line}")
@@ -529,7 +547,8 @@ def main():
     # Last, after the log and seen.json: a Ctrl+C at the prompt loses only this step.
     inbox_dir = config.get("inbox_dir")
     if inbox_dir and not args.raw and result.new_jobs and sys.stdin.isatty():
-        _inbox_step(Path(inbox_dir).expanduser(), result, out_path)
+        _inbox_step(Path(inbox_dir).expanduser(), result, out_path,
+                    config.get("preview_command"))
 
 
 if __name__ == "__main__":

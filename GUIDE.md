@@ -139,7 +139,7 @@ existing folder (a leading `~` stands for your home folder):
 After the results, jobwatch asks:
 
 ```
-  Add to inbox (e.g. 1 3 5-7, "all", Enter for none): 1 3 5-7
+  Add to inbox (e.g. 1 3 5-7, "all", Enter for none; p 1 3 to preview first): 1 3 5-7
   5 file(s) added to /path/to/inbox:
     + Shopify-SoftwareDeveloperIntern.md
     ...
@@ -168,6 +168,33 @@ After the results, jobwatch asks:
   jobwatch never creates it.
 
 Without `inbox_dir`, none of this happens.
+
+#### Reading descriptions before you pick
+
+Put a `p` in front to preview matches instead of picking them: `p 1 3 5-7` or `p all`,
+with the same rules for numbers and ranges. jobwatch fetches their descriptions, writes
+them into one new Markdown file under `output/preview/`, prints its path, and asks again.
+Preview as often as you like: nothing goes to the inbox until you answer without the `p`.
+
+To have the file opened for you, set the optional top-level `preview_command` in
+`config.json` to the program you read Markdown with, for example:
+
+```json
+"preview_command": "code"
+```
+
+- The command can carry arguments, with quotes around one that has spaces. The file's
+  path is added at the end. It doesn't go through a shell, so `~`, `$HOME` and pipes
+  aren't understood.
+- jobwatch waits for the program to exit before it asks again. One that runs in the
+  terminal (`less`) works; for one that keeps running until its window is closed, close
+  the window to carry on.
+- If the program can't be started or exits with an error, jobwatch says so and carries
+  on. The path printed above it still works.
+- A match whose description couldn't be fetched is in the file with its link and a note.
+  Previewing or picking it again retries. A description that was fetched is reused for the
+  rest of the run.
+- Preview files aren't cleaned up. Delete `output/preview/` whenever you like.
 
 ### Checking only some boards
 
@@ -539,7 +566,7 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
 jobwatch.py         The main program — run this to check for jobs.
 probe.py            Thin launcher for the probe tool (python3 probe.py ...).
 snapshot.py         Before/after per-job location snapshots and their diff.
-inbox.py            Writes the matches you pick into your inbox folder (§3).
+inbox.py            Previews matches, and writes the ones you pick into your inbox folder (§3).
 runtime.py          Ctrl+C handling and safe file writes, shared by both.
 config.json         YOUR data: the list of boards + your filters. Edit this.
 seen.json           jobwatch's memory of jobs already shown (auto-managed, deletable).

@@ -1,14 +1,17 @@
-"""The inbox step through its one entry point, inbox.send (offline, stdlib only).
+"""The inbox step through its entry points, mainly inbox.send and inbox.preview
+(offline, stdlib only).
 
 Jobs, a typed answer, a temp folder and a description lookup go in; the files in the
-folder and what send returns are checked.
+folder and what comes back are checked. No test starts a real program.
 """
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -245,6 +248,142 @@ class TestReport(InboxCase):
 
     def test_nothing_picked(self):
         self.assertEqual(inbox.summary_lines([], self.folder), ["Nothing added to the inbox."])
+
+
+class TestPreviewNumbers(unittest.TestCase):
+    def test_p_asks_for_a_preview_of_what_follows(self):
+        for answer, want in [("p 1 3 5-7", "1 3 5-7"), ("P all", "all"), ("  p\t2 ", "2"),
+                             ("p,1, 3", "1 3"), ("p", ""), (" p , ", "")]:
+            with self.subTest(answer=answer):
+                self.assertEqual(inbox.preview_numbers(answer), want)
+
+    def test_anything_else_is_a_pick(self):
+        for answer in ("", " , ", "1 3", "all", "p1", "1 p", "preview 1"):
+            with self.subTest(answer=answer):
+                self.assertIsNone(inbox.preview_numbers(answer))
+
+
+class TestPreview(InboxCase):
+    def setUp(self):
+        super().setUp()
+        self.previews = self.folder / "output" / "preview"  # preview() makes it
+
+    def preview(self, numbers, jobs=FIVE, describe=no_description):
+        return inbox.preview(jobs, numbers, self.previews, describe)
+
+    def test_one_file_holds_the_chosen_matches_in_match_order(self):
+        jobs = [job(jid="a:1"), job(jid="a:2"),
+                job(jid="a:3", title="Data Co-op", company="Bust", location=" ",
+                    posted="2026-12-02")]
+
+        def describe(j):
+            if j["company"] == "Bust":
+                raise RuntimeError("HTTP 404")
+            return "Build things.\n\n- Python\n"
+
+        path = self.preview("3, 1", jobs, describe)
+        self.assertEqual([p for p in self.previews.iterdir()], [path])
+        self.assertEqual(path.suffix, ".md")
+        self.assertEqual(path.read_text(encoding="utf-8"), (
+            "# 1. Software Intern\n"
+            "\n"
+            "- Company: Acme\n"
+            "- Location: Toronto, ON\n"
+            "- Posted: 2026-12-01\n"
+            "- URL: https://jobs.example/a:1\n"
+            "\n"
+            "Build things.\n"
+            "\n"
+            "- Python\n"
+            "\n"
+            "---\n"
+            "\n"
+            "# 3. Data Co-op\n"
+            "\n"
+            "- Company: Bust\n"
+            "- Location: location unknown\n"
+            "- Posted: 2026-12-02\n"
+            "- URL: https://jobs.example/a:3\n"
+            "\n"
+            "Description not fetched — read it at the link above.\n"))
+
+    def test_numbers_follow_the_picking_rules(self):
+        for numbers, want in [("2-4", [2, 3, 4]), ("5, 1 1-2", [1, 2, 5]),
+                              ("ALL", [1, 2, 3, 4, 5])]:
+            with self.subTest(numbers=numbers):
+                text = self.preview(numbers).read_text(encoding="utf-8")
+                shown = [int(line[2]) for line in text.splitlines() if line.startswith("# ")]
+                self.assertEqual(shown, want)
+
+    def test_a_bad_answer_previews_nothing_and_says_why(self):
+        for numbers, why in [("x", "'x'"), ("1 6", "'6' is outside 1-5"),
+                             ("4-2", "'4-2' runs backwards"), ("", "p 1 3 5-7")]:
+            with self.subTest(numbers=numbers):
+                with self.assertRaises(inbox.InvalidAnswer) as caught:
+                    self.preview(numbers)
+                self.assertIn(why, str(caught.exception))
+                self.assertFalse(self.previews.exists())
+
+    def test_each_preview_is_a_new_file(self):
+        paths = {self.preview("1") for _ in range(3)}  # within one second, too
+        self.assertEqual(len(paths), 3)
+        self.assertEqual(set(self.previews.iterdir()), paths)
+
+
+class TestKeepDescriptions(InboxCase):
+    def test_a_fetched_description_is_reused_and_a_failed_one_retried(self):
+        replies = {"Acme": ["About Acme."],
+                   "Bust": [RuntimeError("HTTP 503"), "", "About Bust."]}
+        asked = []
+
+        def describe(j):
+            asked.append(j["company"])
+            reply = replies[j["company"]].pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        jobs = [job(jid="a:1", company="Acme"), job(jid="a:2", company="Bust")]
+        keep = inbox.keep_descriptions(describe)
+        for _ in range(2):  # the error, then the blank answer
+            text = inbox.preview(jobs, "all", self.folder / "p", keep).read_text("utf-8")
+            self.assertIn("About Acme.", text)
+            self.assertIn("Description not fetched", text)
+        written = self.send(jobs, "all", keep)
+        self.assertEqual([w.described for w in written], [True, True])
+        self.assertIn("About Acme.", written[0].path.read_text("utf-8"))
+        self.assertIn("About Bust.", written[1].path.read_text("utf-8"))
+        self.assertEqual(asked, ["Acme", "Bust", "Bust", "Bust"])
+
+
+class TestOpenFile(unittest.TestCase):
+    """Every program start goes to a mock."""
+
+    PATH = Path("/tmp/a folder/preview.md")
+
+    def open(self, command, **run):
+        with mock.patch("subprocess.run", **run) as self.run_:
+            return inbox.open_file(self.PATH, command)
+
+    def test_the_command_is_split_and_the_path_comes_last(self):
+        done = subprocess.CompletedProcess([], 0)
+        for command, args in [("code", ["code"]),
+                              ("'my editor' --wait  -n", ["my editor", "--wait", "-n"]),
+                              ("view; $HOME", ["view;", "$HOME"])]:  # no shell reads it
+            with self.subTest(command=command):
+                self.assertIsNone(self.open(command, return_value=done))
+                [call] = self.run_.call_args_list
+                self.assertEqual(call.args, ([*args, str(self.PATH)],))
+                self.assertFalse(call.kwargs.get("shell"))
+
+    def test_a_failure_is_returned_not_raised(self):
+        failed = subprocess.CompletedProcess([], 3)
+        for command, run, why in [
+                ("nope", dict(side_effect=FileNotFoundError(2, "No such file")), "No such file"),
+                ("code", dict(return_value=failed), "status 3"),
+                ("code 'x", {}, "quotation")]:
+            with self.subTest(command=command):
+                self.assertIn(why, self.open(command, **run))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,9 @@
-"""The inbox step: write the matches a user picks into a folder, one Markdown file each.
+"""The inbox step: write the matches a user picks into a folder, one Markdown file each,
+after any previews of their descriptions.
 
-send() is the one entry point, and summary_lines() words its result. jobwatch's main()
+send() writes the picks, and summary_lines() words its result. preview_numbers() tells a
+preview request from a pick, preview() writes the one file it asks for, and open_file()
+opens that. keep_descriptions() lets them share fetched descriptions. jobwatch's main()
 prompts and calls them; everything else (reading the answer, naming files, rendering
 and writing them) happens here.
 """
@@ -8,14 +11,18 @@ and writing them) happens here.
 import itertools
 import os
 import re
+import shlex
+import subprocess
 import unicodedata
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from adapters.record import is_blank
 from runtime import write_atomic
 
 NOT_FETCHED = "Description not fetched — paste it from the link above."
+PREVIEW_NOT_FETCHED = "Description not fetched — read it at the link above."
 ID_DIGITS = 4  # fewer trailing digits than this aren't a requisition number (UUID tails)
 ROLE_LENGTH = 24  # the Role part is cut at the last whole word that fits
 # Words nearly every match shares, so they don't tell one pick from another: the kind
@@ -59,6 +66,58 @@ def send(jobs, answer, folder, describe):
     return written
 
 
+def preview_numbers(answer):
+    """What follows the `p` in a preview request (`p 1 3 5-7`), "" for a bare `p`, or
+    None when `answer` is a pick."""
+    first, *rest = _tokens(answer) or [""]
+    return " ".join(rest) if first.lower() == "p" else None
+
+
+def preview(jobs, numbers, folder, describe):
+    """Write the matches `numbers` names into one new file in `folder`, made if needed,
+    and return its path.
+
+    `jobs`, `numbers` and `describe` follow send's rules, including InvalidAnswer before
+    writing anything, except that a blank `numbers` is invalid too.
+    """
+    picked = _picks(numbers, len(jobs))
+    if not picked:
+        raise InvalidAnswer("Type which matches to preview after the p, like p 1 3 5-7")
+    text = "\n---\n\n".join(
+        _render_preview(i + 1, jobs[i], _description(jobs[i], describe)) for i in picked)
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = f"preview-{datetime.now():%Y-%m-%d_%H-%M-%S}"
+    names = itertools.chain([stem], (f"{stem}-{n}" for n in itertools.count(2)))
+    path = _first_free(folder, names)
+    write_atomic(path, text)
+    return path
+
+
+def keep_descriptions(describe):
+    """`describe`, asked once per job: a description it returned is kept and reused. A
+    failed lookup ("" or an exception) isn't kept, so the next call tries again."""
+    kept = {}
+
+    def lookup(job):
+        if job["id"] not in kept:
+            description = describe(job)
+            if is_blank(description):
+                return ""
+            kept[job["id"]] = description
+        return kept[job["id"]]
+    return lookup
+
+
+def open_file(path, command):
+    """Run `command`, split into arguments without a shell, with `path` as the last one,
+    and wait for it to exit. Returns None, or why it failed."""
+    try:
+        status = subprocess.run([*shlex.split(command), str(path)]).returncode
+    except (OSError, ValueError) as e:  # ValueError: an unclosed quote
+        return str(e)
+    return f"it exited with status {status}" if status else None
+
+
 def summary_lines(written, folder):
     """What send wrote, unindented, for stdout and the run log alike."""
     if not written:
@@ -68,10 +127,14 @@ def summary_lines(written, folder):
                for w in written])
 
 
+def _tokens(answer):
+    return answer.replace(",", " ").split()
+
+
 def _picks(answer, count):
     """The sorted 0-based indexes `answer` picks out of `count` matches."""
     picked = set()
-    for token in answer.replace(",", " ").split():
+    for token in _tokens(answer):
         if token.lower() == "all":
             picked.update(range(count))
             continue
@@ -106,8 +169,12 @@ def _free_path(folder, job):
     digits = re.search(r"[0-9]*$", job["id"].rpartition(":")[2])[0]
     tries = itertools.chain([stem], [stem + digits] if len(digits) >= ID_DIGITS else [],
                             (f"{stem}{n}" for n in itertools.count(2)))
+    return _first_free(folder, tries)
+
+
+def _first_free(folder, names):
     # lexists: a dangling link is taken too, or os.replace would swap it out.
-    return next(path for path in (folder / f"{name}.md" for name in tries)
+    return next(path for path in (folder / f"{name}.md" for name in names)
                 if not os.path.lexists(path))
 
 
@@ -135,14 +202,16 @@ def _words(text):
     return re.findall(r"[A-Za-z0-9]+", folded)
 
 
-def _render(job, description):
+def _fields(job):
     where = "location unknown" if is_blank(job["location"]) else job["location"]
-    return "\n".join([
-        job["title"],
-        f"Company: {job['company']}",
-        f"Location: {where}",
-        f"Posted: {job['posted']}",
-        f"URL: {job['url']}",
-        "",
-        description or NOT_FETCHED,
-    ]) + "\n"
+    return [f"Company: {job['company']}", f"Location: {where}",
+            f"Posted: {job['posted']}", f"URL: {job['url']}"]
+
+
+def _render(job, description):
+    return "\n".join([job["title"], *_fields(job), "", description or NOT_FETCHED]) + "\n"
+
+
+def _render_preview(number, job, description):
+    return "\n".join([f"# {number}. {job['title']}", "", *(f"- {f}" for f in _fields(job)),
+                      "", description or PREVIEW_NOT_FETCHED]) + "\n"
