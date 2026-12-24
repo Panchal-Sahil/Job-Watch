@@ -29,8 +29,8 @@ only found by its id run, so it has no unreadable rows to report. Business Editi
 reads each row from its job link up to the next one, and counts a job link its row
 pattern can't read as unreadable, without touching the rows around it. A row whose
 cells don't match the columns keeps its job, without location and date; a location or
-date cell split in parts by a <div> inside it leaves just that one out. Either row is
-reported as unplaced. A page that isn't a job list, or declares no total, still fails
+date cell with text in a <div> inside it, or split in parts by one, leaves just that one
+out. Either row is reported as unplaced. A page that isn't a job list, or declares no total, still fails
 the board.
 
 Descriptions (`describe`): neither product's job page has JobPosting data. An
@@ -203,10 +203,10 @@ def _fetch_enterprise(board, host, section, company):
 _TBE_LINK = re.compile(r'<a [^>]*class="viewJobLink"')
 _TBE_ROW = re.compile(r'<a href="([^"]*viewRequisition[^"]*)" class="viewJobLink">'
                       r'((?:(?!</a>).)*)</a>\s*</h4>(.*)', re.S)
-_TBE_DIV_TAG = re.compile(r"<div\b[^>]*>|</div>")
+_TBE_DIV_TAG = re.compile(r"<div\b[^>]*>|</div\s*>", re.I)
 # What marks a column's cell, among whatever other attributes it has. A badge or icon
 # wrapper is a <div> without one.
-_TBE_CELL_TAG = re.compile(r'\stabindex\s*=')
+_TBE_CELL_TAG = re.compile(r'\stabindex\s*=', re.I)
 _TBE_NEXT = re.compile(r'<a href="([^"]+)" class="jscroll-next"')
 _TBE_TOTAL = re.compile(r'class="oracletaleocwsv2-panel-number"[^>]*>\s*(\d+)')
 # The sort picker names the columns in display order; the first is the title.
@@ -233,11 +233,24 @@ def _rows(page):
     return [page[s:e] for s, e in zip(starts, starts[1:] + [len(page)])]
 
 
+def _closes(div_tag):
+    return div_tag.group(0).startswith("</")
+
+
 def _cell_text(cell):
-    """A cell's text, or None when a <div> inside it splits the text in parts: which
-    part is the column's value isn't declared."""
-    parts = [t for t in map(_text, _TBE_DIV_TAG.split(cell)) if t]
-    return None if len(parts) > 1 else "".join(parts)
+    """A cell's text, or None when some of it is in a <div> inside the cell, or such a
+    <div> splits it in parts: nothing declares whether that text is the column's value or
+    a badge beside it, even when it is the only text there."""
+    parts, depth, pos = [], 0, 0
+    for tag in _TBE_DIV_TAG.finditer(cell):
+        parts.append((_text(cell[pos:tag.start()]), depth))
+        depth += -1 if _closes(tag) else 1
+        pos = tag.end()
+    parts.append((_text(cell[pos:]), depth))
+    parts = [(text, nested) for text, nested in parts if text]
+    if len(parts) > 1 or any(nested for _, nested in parts):
+        return None
+    return parts[0][0] if parts else ""
 
 
 def _cells(after_heading):
@@ -247,7 +260,7 @@ def _cells(after_heading):
     of them ends the row's head."""
     divs, open_tags = [], []
     for tag in _TBE_DIV_TAG.finditer(after_heading):
-        if tag.group(0) != "</div>":
+        if not _closes(tag):
             open_tags.append(tag)
         elif not open_tags:
             break
@@ -315,7 +328,7 @@ def _fetch_business(board, company):
                 cells = [""] * width
             placed = lined_up and all(
                 cells[i] is not None for i in (loc_col, date_col) if i is not None)
-            cells = [c or "" for c in cells]  # a split value is left out, alone
+            cells = [c or "" for c in cells]  # an undeclared value is left out, alone
             href = html.unescape(href)
             rid = parse_qs(urlparse(href).query).get("rid", [""])[0]
             job = make_job(

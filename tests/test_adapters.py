@@ -6190,8 +6190,8 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
                                  [self.PLACED])
                 self.assertIsNone(result.shortfall)
 
-    def test_a_cell_split_by_a_nested_div_is_not_run_together(self):
-        """Which part of a split location or date cell is the value isn't declared (#139)."""
+    def test_text_in_a_div_inside_a_cell_is_never_taken_as_the_value(self):
+        """Nothing declares whether it is the location or date, or a badge (#139)."""
         one, two = self.rows(1, 2)
         location, posted = self.PLACED
         for name, old, new, read in (
@@ -6199,6 +6199,20 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
                  ("", posted)),
                 ("two places", "Chalk River, ON</div>",
                  "<div>Chalk River</div>\n<div>Ottawa</div></div>", ("", posted)),
+                ("badge alone in the location", "Chalk River, ON</div>",
+                 f"{self.BADGE}</div>", ("", posted)),
+                ("badge before the location", ">Chalk", f">{self.BADGE}Chalk", ("", posted)),
+                ("badge two divs deep", "Chalk River, ON</div>",
+                 f"<div>{self.BADGE}</div></div>", ("", posted)),
+                ("badge div inside a span", "Chalk River, ON</div>",
+                 f"<span>{self.BADGE}</span></div>", ("", posted)),
+                ("upper-case badge", "ON</div>", 'ON<DIV class="badge">New</DIV></div>',
+                 ("", posted)),
+                ("wrapper around the location", "Chalk River, ON</div>",
+                 "<div>Chalk River, ON</div></div>", ("", posted)),
+                ("places split by an empty div", "River, ON</div>",
+                 'River, ON<div class="sep"></div>Ottawa</div>', ("", posted)),
+                ("badge alone in the date", "14/12/2026", self.BADGE, (location, "")),
                 ("badge before the date", ">14/12/2026", f">{self.BADGE}14/12/2026",
                  (location, ""))):
             with self.subTest(name):
@@ -6208,12 +6222,18 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
                 self.assertEqual(result.shortfall,
                                  jobwatch.Shortfall(read=2, total=2, unplaced=1))
 
-    def test_a_nested_div_that_splits_no_value_read_keeps_the_row(self):
+    def test_a_badge_alone_in_an_unmarked_location_cell_is_not_the_location(self):
+        row = self.rows(1)[0].replace(' tabindex="0" ', ' class="cell"')
+        result = self._fetch(self.BE._first(
+            [row.replace("Chalk River, ON", self.BADGE, 1)], total=1))
+        self.assertEqual([(j["location"], j["posted"]) for j in result.jobs],
+                         [("", self.PLACED[1])])
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=1, total=1, unplaced=1))
+
+    def test_a_nested_div_without_text_or_in_a_column_not_read_keeps_the_row(self):
         row = self.rows(1)[0]
         for name, old, new in (
                 ("empty icon in the location", "ON</div>", f"ON{self.ICON}</div>"),
-                ("wrapper around the location", "Chalk River, ON</div>",
-                 "<div>Chalk River, ON</div></div>"),
                 ("badge in a column not read", "Term</div>", f"Term{self.BADGE}</div>")):
             with self.subTest(name):
                 result = self._fetch(self.BE._first([row.replace(old, new, 1)], total=1))
