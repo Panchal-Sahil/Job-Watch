@@ -143,10 +143,10 @@ class Shortfall:
 
 def _shortfall(reports):
     """The board's Shortfall from its adapter's reports, or None when it was read in
-    full with every row readable and placed. A search run once per keyword reports each run: the
-    board is incomplete when any run came up short against its own total or had
-    unreadable or unplaced rows, and the numbers add up. Where pages ran out early, the first run
-    that says so names the page."""
+    full with every row readable and placed. A search run once per keyword reports each
+    run: the board is incomplete when any run came up short against its own total or had
+    unreadable or unplaced rows, and the numbers add up. Where pages ran out early, the
+    first run that says so names the page."""
     if not any(r.short or r.unreadable or r.unplaced for r in reports):
         return None
     totals = [r.total for r in reports]
@@ -228,8 +228,8 @@ def make_fetcher(config):
     board dict: `query` (from `query_terms`), `resolve_multi_location`, `title_ok`.
     It also hands each fetch its own `report_read` callable (common.report_read), so
     boards fetched at the same time can't report into each other. A board that came
-    back short, or with rows it couldn't read or place, keeps its jobs and gets a `shortfall`;
-    one that declares postings (or pages, or that more remain), or sends only rows it
+    back short, or with rows it couldn't read or place, keeps its jobs and gets a
+    `shortfall`; one that declares postings (or pages, or that more remain), or sends only rows it
     can't read, but returns none fails.
     """
     common.DELAY_SCALE = config["request_delay_scale"]

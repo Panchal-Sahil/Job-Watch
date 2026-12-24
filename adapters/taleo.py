@@ -203,8 +203,9 @@ _TBE_LINK = re.compile(r'<a [^>]*class="viewJobLink"')
 _TBE_ROW = re.compile(r'<a href="([^"]*viewRequisition[^"]*)" class="viewJobLink">'
                       r'((?:(?!</a>).)*)</a>\s*</h4>(.*)', re.S)
 _TBE_DIV_TAG = re.compile(r"<div\b[^>]*>|</div>")
-# How a column's cell is written. A badge or icon wrapper is a <div> written otherwise.
-_TBE_CELL_TAG = re.compile(r'<div\s+tabindex="[^"]*"\s*>')
+# What marks a column's cell, among whatever other attributes it has. A badge or icon
+# wrapper is a <div> without one.
+_TBE_CELL_TAG = re.compile(r'\stabindex\s*=')
 _TBE_NEXT = re.compile(r'<a href="([^"]+)" class="jscroll-next"')
 _TBE_TOTAL = re.compile(r'class="oracletaleocwsv2-panel-number"[^>]*>\s*(\d+)')
 # The sort picker names the columns in display order; the first is the title.
@@ -233,7 +234,7 @@ def _rows(page):
 
 def _cells(after_heading):
     """A row's column cells, as inner HTML: the complete <div>s beside its heading
-    that are written as cells, or all of them on a page that writes none that way. A
+    that are marked as cells, or all of them in a row that marks none. A
     <div> inside another is part of the outer one, and the first </div> closing none
     of them ends the row's head."""
     divs, open_tags = [], []
@@ -246,7 +247,7 @@ def _cells(after_heading):
             start = open_tags.pop()
             if not open_tags:
                 divs.append((start.group(0), after_heading[start.end():tag.start()]))
-    cells = [inner for start, inner in divs if _TBE_CELL_TAG.fullmatch(start)]
+    cells = [inner for start, inner in divs if _TBE_CELL_TAG.search(start)]
     return cells or [inner for _, inner in divs]
 
 
@@ -301,8 +302,8 @@ def _fetch_business(board, company):
         added = 0
         for href, title, after_heading in (m.groups() for m in matches if m):
             cells = [_text(c) for c in _cells(after_heading)]
-            matched = len(cells) == width
-            if not matched:  # columns don't line up: guess nothing
+            lined_up = len(cells) == width
+            if not lined_up:  # guess nothing
                 cells = [""] * width
             href = html.unescape(href)
             rid = parse_qs(urlparse(href).query).get("rid", [""])[0]
@@ -316,7 +317,7 @@ def _fetch_business(board, company):
                 continue
             seen.add(job["id"])
             added += 1
-            unplaced += not matched
+            unplaced += not lined_up
             jobs.append(job)
         nxt = _TBE_NEXT.search(r.text)
         if not nxt or not added:

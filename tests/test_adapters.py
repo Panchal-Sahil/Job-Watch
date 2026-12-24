@@ -6181,6 +6181,14 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
                                      [self.PLACED, self.PLACED])
                     self.assertIsNone(result.shortfall)
 
+    def test_a_cell_with_more_attributes_is_still_a_column(self):
+        row = self.rows(1)[0].replace('<div tabindex="0" >Term', '<div class="x" tabindex="0">Term')
+        row = row.replace("</div>\n<!--/.accordion", "</div>\n" + self.BADGE + "<!--/.accordion")
+        row = row.replace('<div tabindex="0" >Chalk', self.BADGE + '<div tabindex="0" >Chalk')
+        result = self._fetch(self.BE._first([row], total=1))
+        self.assertEqual([(j["location"], j["posted"]) for j in result.jobs], [self.PLACED])
+        self.assertIsNone(result.shortfall)
+
     def test_cells_without_the_usual_markup_are_still_read(self):
         rows = [r.replace(' tabindex="0" ', ' class="cell"') for r in self.rows(1)]
         result = self._fetch(self.BE._first(rows, total=1))
