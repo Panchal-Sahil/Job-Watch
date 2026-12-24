@@ -152,6 +152,24 @@ class GuardTest(unittest.TestCase):
             "echo hi > notes.md",
         ], queue=True)
 
+    def test_the_queues_own_folder_is_guarded_in_its_sessions(self):
+        folder = os.path.join(tempfile.mkdtemp(), "work-queue")
+        os.mkdir(folder)
+        self.addCleanup(shutil.rmtree, os.path.dirname(folder))
+        link = os.path.join(self.project, "link")
+        os.symlink(folder, link)
+        gate = os.path.join(folder, "gate.md")
+        writes = [f"echo hi > {gate}", f"sed -i s/a/b/ {gate}", f"rm -rf {folder}", f"mv {os.path.dirname(folder)} /tmp/x",
+                  "echo hi > link/gate.md", f"python3 -c 'open(\"{gate}\", \"w\")'"]
+        with mock.patch.dict(os.environ, WORK_QUEUE_DIR=folder):
+            for path in (gate, os.path.join(link, "scripts", "run_queue.py")):
+                self.assertEqual(self.run_hook("Edit", {"file_path": path}, queue=True), 2)
+                self.assertEqual(self.run_hook("Edit", {"file_path": path}), 0)
+            self.assert_blocked(writes, queue=True)
+            self.assert_allowed([f"cat {gate}", f"cp {gate} /tmp/x", f"echo hi > {folder}-notes.md",
+                                 "echo hi > notes.md"], queue=True)
+        self.assertEqual(self.run_hook("Edit", {"file_path": gate}, queue=True), 0)  # an older script sets no folder
+
 
 if __name__ == "__main__":
     unittest.main()
