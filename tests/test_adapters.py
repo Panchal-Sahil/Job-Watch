@@ -2475,7 +2475,7 @@ class TestSuccessFactorsModern(AdapterTestCase):
         self.assertEqual(len(jobs), 10)
         self.assertEqual(reports, [{"read": 10, "total": 20, "estimate": False,
                                     "unreadable": 0, "limit": False,
-                                    "stopped_at": None, "pages": None}])
+                                    "stopped_at": None, "pages": None, "unplaced": 0}])
 
     def _replicas(self, total=30, size=10):
         """Live CSB sits behind replicas that order the same jobs differently, and
@@ -2545,7 +2545,7 @@ class TestSuccessFactorsModern(AdapterTestCase):
         self.assertEqual(len(jobs), 10)
         self.assertEqual(reports, [{"read": 10, "total": 12, "estimate": False,
                                     "unreadable": 0, "limit": False,
-                                    "stopped_at": None, "pages": None}])
+                                    "stopped_at": None, "pages": None, "unplaced": 0}])
         self.assertEqual(posts, [0, 1] + [0, 1] * (successfactors._MAX_PASSES - 1))
 
     def test_transport_failure_past_page0_fails_the_board(self):
@@ -6160,6 +6160,120 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
         one, three = self.rows(1, 3)
         one = one.replace("</div>\n<!--/.accordion", self.GARBLED + "</div>\n<!--/.accordion", 1)
         self.assert_broken_link_costs_no_neighbour([one, three])
+
+    PLACED = ("Chalk River, ON", "2026-12-14")
+    BADGE = '<div class="badge">New</div>\n'
+    ICON = '<div class="icon-wrap"><div class="icon"></div></div>\n'
+
+    def test_an_extra_div_is_not_a_column(self):
+        """A badge or icon wrapper after, before or between the column cells (#139)."""
+        one, two = self.rows(1, 2)
+        first_cell, second_cell = '<div tabindex="0" >Chalk', '<div tabindex="0" >Term'
+        for extra in (self.BADGE, self.ICON):
+            for where, mark in (("after", "</div>\n<!--/.accordion"),
+                                ("before", first_cell), ("between", second_cell)):
+                with self.subTest(extra=extra, where=where):
+                    result = self._fetch(self.BE._first(
+                        [one.replace(mark, extra + mark, 1), two], total=2))
+                    self.assertEqual([(j["location"], j["posted"]) for j in result.jobs],
+                                     [self.PLACED, self.PLACED])
+                    self.assertIsNone(result.shortfall)
+
+    def test_a_cell_with_more_attributes_is_still_a_column(self):
+        row = self.rows(1)[0].replace('<div tabindex="0" >Term', '<div class="x" tabindex="0">Term')
+        for where, mark in (("after", "</div>\n<!--/.accordion"),
+                            ("before", '<div tabindex="0" >Chalk')):
+            with self.subTest(where=where):
+                result = self._fetch(self.BE._first(
+                    [row.replace(mark, self.BADGE + mark, 1)], total=1))
+                self.assertEqual([(j["location"], j["posted"]) for j in result.jobs],
+                                 [self.PLACED])
+                self.assertIsNone(result.shortfall)
+
+    def test_text_in_a_div_inside_a_cell_is_never_taken_as_the_value(self):
+        """Nothing declares whether it is the location or date, or a badge (#139)."""
+        one, two = self.rows(1, 2)
+        location, posted = self.PLACED
+        for name, old, new, read in (
+                ("badge after the location", "ON</div>", f"ON{self.BADGE}</div>",
+                 ("", posted)),
+                ("two places", "Chalk River, ON</div>",
+                 "<div>Chalk River</div>\n<div>Ottawa</div></div>", ("", posted)),
+                ("badge alone in the location", "Chalk River, ON</div>",
+                 f"{self.BADGE}</div>", ("", posted)),
+                ("badge before the location", ">Chalk", f">{self.BADGE}Chalk", ("", posted)),
+                ("badge two divs deep", "Chalk River, ON</div>",
+                 f"<div>{self.BADGE}</div></div>", ("", posted)),
+                ("badge div inside a span", "Chalk River, ON</div>",
+                 f"<span>{self.BADGE}</span></div>", ("", posted)),
+                ("upper-case badge", "ON</div>", 'ON<DIV class="badge">New</DIV></div>',
+                 ("", posted)),
+                ("wrapper around the location", "Chalk River, ON</div>",
+                 "<div>Chalk River, ON</div></div>", ("", posted)),
+                ("places split by an empty div", "River, ON</div>",
+                 'River, ON<div class="sep"></div>Ottawa</div>', ("", posted)),
+                ("badge alone in the date", "14/12/2026", self.BADGE, (location, "")),
+                ("badge before the date", ">14/12/2026", f">{self.BADGE}14/12/2026",
+                 (location, ""))):
+            with self.subTest(name):
+                result = self._fetch(self.BE._first([one.replace(old, new, 1), two], total=2))
+                self.assertEqual([(j["location"], j["posted"]) for j in result.jobs],
+                                 [read, self.PLACED])
+                self.assertEqual(result.shortfall,
+                                 jobwatch.Shortfall(read=2, total=2, unplaced=1))
+
+    def test_a_badge_alone_in_an_unmarked_location_cell_is_not_the_location(self):
+        row = self.rows(1)[0].replace(' tabindex="0" ', ' class="cell"')
+        result = self._fetch(self.BE._first(
+            [row.replace("Chalk River, ON", self.BADGE, 1)], total=1))
+        self.assertEqual([(j["location"], j["posted"]) for j in result.jobs],
+                         [("", self.PLACED[1])])
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=1, total=1, unplaced=1))
+
+    def test_a_div_tag_in_a_comment_is_not_markup(self):
+        """A commented </div> would close the badge early, in the row's last cell."""
+        row = self.rows(1)[0].replace('<div tabindex="0" >Term</div>\n', "").replace(
+            '<div tabindex="0" >14/12/2026</div>\n', "")
+        badge = '<div class="badge"><!-- <i></i></div> -->New</div>'
+        result = self._fetch(self.BE._first(
+            [row.replace("Chalk River, ON", badge, 1)], total=1, columns=("Title", "Location")))
+        self.assertEqual([j["location"] for j in result.jobs], [""])
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=1, total=1, unplaced=1))
+
+    def test_a_nested_div_without_text_or_in_a_column_not_read_keeps_the_row(self):
+        row = self.rows(1)[0]
+        for name, old, new in (
+                ("empty icon in the location", "ON</div>", f"ON{self.ICON}</div>"),
+                ("badge in a column not read", "Term</div>", f"Term{self.BADGE}</div>")):
+            with self.subTest(name):
+                result = self._fetch(self.BE._first([row.replace(old, new, 1)], total=1))
+                self.assertEqual([(j["location"], j["posted"]) for j in result.jobs],
+                                 [self.PLACED])
+                self.assertIsNone(result.shortfall)
+
+    def test_cells_without_the_usual_markup_are_still_read(self):
+        rows = [r.replace(' tabindex="0" ', ' class="cell"') for r in self.rows(1)]
+        result = self._fetch(self.BE._first(rows, total=1))
+        self.assertEqual([(j["location"], j["posted"]) for j in result.jobs], [self.PLACED])
+
+    def test_a_row_that_does_not_match_the_columns_is_kept_and_reported(self):
+        # A column is missing and a badge takes its place: 3 divs, but only 2 cells.
+        odd = self.rows(1)[0].replace('<div tabindex="0" >Term</div>\n', self.BADGE)
+        result = self._fetch(self.BE._first([odd] + self.rows(2), total=2))
+        self.assertIsNone(result.error)
+        self.assertEqual([(j["location"], j["posted"]) for j in result.jobs],
+                         [("", ""), self.PLACED])
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=2, total=2, unplaced=1))
+        self.assertFalse(result.shortfall.short)
+
+    def test_a_board_with_no_matching_row_keeps_its_jobs(self):
+        first = self.BE._first(self.rows(1, 2), total=3, columns=("Title", "Location"),
+                               nxt=self.BE._next(1))
+        result = self._fetch(first, self.BE._fragment(self.rows(2, 3)))
+        self.assertIsNone(result.error)
+        self.assertEqual(len(result.jobs), 3)
+        # Job 2 came twice and is counted once.
+        self.assertEqual(result.shortfall, jobwatch.Shortfall(read=3, total=3, unplaced=3))
 
     def test_declared_postings_but_none_returned_fails(self):
         result = self._fetch(self.BE._first([], total=4))

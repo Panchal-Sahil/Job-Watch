@@ -127,6 +127,7 @@ class Shortfall:
     limit: bool = False
     stopped_at: int = None
     pages: int = None
+    unplaced: int = 0
 
     @property
     def short(self):
@@ -142,11 +143,11 @@ class Shortfall:
 
 def _shortfall(reports):
     """The board's Shortfall from its adapter's reports, or None when it was read in
-    full with every row readable. A search run once per keyword reports each run: the
-    board is incomplete when any run came up short against its own total or had
-    unreadable rows, and the numbers add up. Where pages ran out early, the first run
-    that says so names the page."""
-    if not any(r.short or r.unreadable for r in reports):
+    full with every row readable and placed. A search run once per keyword reports each
+    run: the board is incomplete when any run came up short against its own total or had
+    unreadable or unplaced rows, and the numbers add up. Where pages ran out early, the
+    first run that says so names the page."""
+    if not any(r.short or r.unreadable or r.unplaced for r in reports):
         return None
     totals = [r.total for r in reports]
     early = _early_stop(reports)
@@ -155,7 +156,8 @@ def _shortfall(reports):
                      estimate=any(r.estimate for r in reports),
                      unreadable=sum(r.unreadable for r in reports),
                      limit=any(r.limit for r in reports),
-                     stopped_at=early and early.stopped_at, pages=early and early.pages)
+                     stopped_at=early and early.stopped_at, pages=early and early.pages,
+                     unplaced=sum(r.unplaced for r in reports))
 
 
 def _early_stop(reports):
@@ -183,12 +185,15 @@ def _nothing_read(reports):
 def gap_text(shortfall):
     """An incomplete board's gap in words: "read 18,947 of about 39,393", or "read 14 of
     an unknown total, stopped at page 2 of 3". A board that missed nothing but had
-    unreadable rows gets words that claim no gap: "all 21 received, 2 couldn't be
-    read"."""
+    unreadable or unplaced rows gets words that claim no gap: "all 21 received, 2
+    couldn't be read"."""
     s = shortfall
-    if s.unreadable and not s.short and (s.total is None or s.read >= s.total):
+    unplaced = (f", {s.unplaced:,} without a readable location or date"
+                if s.unplaced else "")
+    if (s.unreadable or s.unplaced) and not s.short and (s.total is None or s.read >= s.total):
         got = f"{s.read:,} received" if s.total is None else f"all {s.read:,} received"
-        return f"{got}, {s.unreadable:,} couldn't be read"
+        bad = f", {s.unreadable:,} couldn't be read" if s.unreadable else ""
+        return got + bad + unplaced
     of = "an unknown total" if s.total is None else f"{'about ' if s.estimate else ''}{s.total:,}"
     text = f"read {s.read:,} of {of}"
     if s.unreadable:
@@ -198,14 +203,14 @@ def gap_text(shortfall):
     if s.stopped_at is not None:
         text += (f", stopped at page {s.stopped_at:,} of {s.pages:,}" if s.pages
                  else f", stopped at page {s.stopped_at:,} with more left")
-    return text
+    return text + unplaced
 
 
 @dataclass
 class BoardResult:
     """What one board's fetch came back with. `jobs` is empty when `error` is set;
     `shortfall` is set only when the board came back incomplete: short, or with rows
-    it couldn't read."""
+    it couldn't read or place."""
     name: str
     jobs: list
     error: str = None
@@ -223,8 +228,8 @@ def make_fetcher(config):
     board dict: `query` (from `query_terms`), `resolve_multi_location`, `title_ok`.
     It also hands each fetch its own `report_read` callable (common.report_read), so
     boards fetched at the same time can't report into each other. A board that came
-    back short, or with rows it couldn't read, keeps its jobs and gets a `shortfall`;
-    one that declares postings (or pages, or that more remain), or sends only rows it
+    back short, or with rows it couldn't read or place, keeps its jobs and gets a
+    `shortfall`; one that declares postings (or pages, or that more remain), or sends only rows it
     can't read, but returns none fails.
     """
     common.DELAY_SCALE = config["request_delay_scale"]

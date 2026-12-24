@@ -799,6 +799,16 @@ class TestGapText(unittest.TestCase):
         self.assertEqual(jobwatch.gap_text(jobwatch.Shortfall(read=21, unreadable=2)),
                          "21 received, 2 couldn't be read")
 
+    def test_unplaced_rows_are_named_alone_and_beside_other_problems(self):
+        note = "without a readable location or date"
+        for shortfall, text in (
+                (dict(read=73, total=73, unplaced=1), f"all 73 received, 1 {note}"),
+                (dict(read=73, total=73, unreadable=2, unplaced=1),
+                 f"all 73 received, 2 couldn't be read, 1 {note}"),
+                (dict(read=18, total=39, unplaced=3), f"read 18 of 39, 3 {note}")):
+            with self.subTest(shortfall=shortfall):
+                self.assertEqual(jobwatch.gap_text(jobwatch.Shortfall(**shortfall)), text)
+
     def test_a_page_limit_without_a_total(self):
         self.assertEqual(jobwatch.gap_text(jobwatch.Shortfall(read=41, limit=True)),
                          "read 41 of an unknown total, stopped at the page limit")
