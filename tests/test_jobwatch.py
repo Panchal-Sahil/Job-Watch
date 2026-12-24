@@ -18,12 +18,14 @@ import sys
 import tempfile
 import threading
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import jobwatch
+import outages
 from adapters import common
 
 # Shaped like the real config: (early-career) AND (tech domain), minus senior roles.
@@ -831,7 +833,7 @@ class TestGapText(unittest.TestCase):
 
 class MainCase(unittest.TestCase):
     """A whole run through main(): what reaches stdout and the saved log. The config,
-    seen.json and output folder are temp files; the boards use a fake adapter."""
+    the state files and output folder are temp files; the boards use a fake adapter."""
 
     REPORTS = {  # board name: what its adapter reports, if anything
         "Est": dict(read=18947, total=39393, estimate=True),
@@ -862,9 +864,10 @@ class MainCase(unittest.TestCase):
         self.dir = Path(tmp.name)
         self.seen = self.dir / "seen.json"
         self.seen.write_text("[]")
+        self.history = self.dir / "board_history.json"
         self.out_dir = self.dir / "output" / "jobwatch"
 
-    def _main(self, names, **settings):
+    def _main(self, names, args=(), **settings):
         config = self.dir / "config.json"
         config.write_text(json.dumps({
             "max_workers": 2, "request_delay_scale": 0, "workday_pod_limit": 1,
@@ -872,14 +875,18 @@ class MainCase(unittest.TestCase):
             **settings}))
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), \
-                mock.patch.object(sys, "argv", ["jobwatch.py"]), \
+                mock.patch.object(sys, "argv", ["jobwatch.py", *args]), \
                 mock.patch.object(jobwatch, "HERE", self.dir), \
                 mock.patch.object(jobwatch, "CONFIG_PATH", config), \
                 mock.patch.object(jobwatch, "SEEN_PATH", self.seen), \
+                mock.patch.object(jobwatch, "HISTORY_PATH", self.history), \
                 mock.patch.object(jobwatch, "OUTPUT_DIR", self.out_dir):
             jobwatch.main()
+        self.assertEqual(stderr.getvalue(), "")
         [log] = self.out_dir.iterdir()
-        return stdout.getvalue(), log.read_text()
+        text = log.read_text()
+        log.unlink()  # so a test can run main() again
+        return stdout.getvalue(), text
 
 
 class TestMain(MainCase):
@@ -889,14 +896,52 @@ class TestMain(MainCase):
              "  ~ Unknown: read 2,000 of an unknown total, stopped at the page limit",
              "  ~ Zed: all 21 received, 2 couldn't be read"]
 
-    def test_short_boards_are_listed_on_stdout_and_in_the_log(self):
+    def test_new_problems_are_listed_on_stdout_and_in_the_log(self):
         stdout, log = self._main(["Full", "Est", "Unknown", "Odd", "Zed", "Bust"])
-        self.assertIn("\n".join(["", *(f"  {line}" for line in self.SHORT), ""]), stdout)
+        self.assertIn("\n".join([
+            "",
+            "  1 newly failed:",
+            "    ! Bust: HTTP 503",
+            "  4 newly incomplete:",
+            *(f"  {line}" for line in self.SHORT[1:]),
+            ""]), stdout)
         self.assertIn("\n".join(["", *self.SHORT, ""]), log)
         self.assertNotIn("~ Full", stdout + log)
         self.assertNotIn("~ Bust", stdout + log)  # failed, so not short
-        self.assertIn("1 board(s) failed: Bust", stdout)
         self.assertIn("  ! Bust: HTTP 503", log)
+
+    def test_repeats_collapse_on_stdout_but_not_in_the_log(self):
+        names = ["Est", "Odd", "Bust"]
+        self._main(names)
+        stdout, log = self._main(names)
+        today = date.today()
+        self.assertEqual(self._summary(stdout), [
+            f"  1 still failing: 1 fake (since {today:%b} {today.day})",
+            "  2 still incomplete"])
+        self.assertIn("1 board(s) failed:\n  ! Bust: HTTP 503\n", log)
+        self.assertIn("\n".join(["2 board(s) came back incomplete:", *self.SHORT[1:3], ""]), log)
+
+    def test_a_partial_run_keeps_the_other_boards_history(self):
+        names = ["Est", "Bust"]
+        self._main(names)
+        before = json.loads(self.history.read_text())
+        stdout, _ = self._main(names, ["--board", "Est"])
+        self.assertEqual(self._summary(stdout), ["  1 still incomplete"])
+        self.assertEqual(json.loads(self.history.read_text()), before)
+
+    def test_a_raw_run_never_writes_the_history(self):
+        stdout, _ = self._main(["Bust"], ["--raw"])
+        self.assertIn("  1 newly failed:", stdout)
+        self.assertFalse(self.history.exists())
+        self._main(["Bust", "Est"])
+        before = self.history.read_text()
+        stdout, _ = self._main(["Est"], ["--raw"])  # Bust is out of the config
+        self.assertEqual(self._summary(stdout), ["  1 still incomplete"])
+        self.assertEqual(self.history.read_text(), before)
+
+    def _summary(self, stdout):
+        """The lines between the progress lines and the new-matches block."""
+        return stdout.split("\n\n")[1].splitlines()
 
     def test_matches_on_a_short_board_are_shown_and_marked_seen(self):
         stdout, _ = self._main(["Full", "Est"])
@@ -905,9 +950,10 @@ class TestMain(MainCase):
 
     def test_full_reads_print_what_they_did_before(self):
         stdout, log = self._main(["Full", "Bust"])
-        self.assertEqual(stdout.splitlines()[-10:-1], [
+        self.assertEqual(stdout.splitlines()[-11:-1], [
             "",
-            "  1 board(s) failed: Bust",
+            "  1 newly failed:",
+            "    ! Bust: HTTP 503",
             "",
             "  1 new matching job(s):",
             "",
@@ -926,6 +972,41 @@ class TestMain(MainCase):
             "    Full — Toronto, ON  (2026-11-01)",
             "    https://x/Full:1",
             ""])
+
+
+class TestOutageLines(unittest.TestCase):
+    """The summary's wording, from the example in #175."""
+
+    TODAY = date(2027, 1, 5)
+    NONE = dict(newly_failed=[], still_failing=[], long_failing=[], newly_short=[],
+                still_short=0)
+
+    def _lines(self, **changes):
+        return jobwatch.outage_lines(outages.Changes(**{**self.NONE, **changes}), self.TODAY)
+
+    def test_every_block_in_order(self):
+        self.assertEqual(self._lines(
+            newly_failed=[("Example A", "429 Client Error"), ("Example B", "timed out")],
+            still_failing=[("icims", 21, date(2026, 12, 17)), ("phenom", 9, date(2027, 1, 3))],
+            long_failing=["Example C", "Example D"],
+            newly_short=[("Example E", jobwatch.Shortfall(read=636, total=641))],
+            still_short=8), [
+            "2 newly failed:",
+            "  ! Example A: 429 Client Error",
+            "  ! Example B: timed out",
+            "30 still failing: 21 icims (since Dec 17, 2026), 9 phenom (since Jan 3)",
+            "Failing 14+ days, check the URL: Example C, Example D",
+            "1 newly incomplete:",
+            "  ~ Example E: read 636 of 641",
+            "8 still incomplete"])
+
+    def test_nothing_to_say(self):
+        self.assertEqual(self._lines(), [])
+
+    def test_a_long_error_is_shortened(self):
+        [_, line] = self._lines(newly_failed=[("A", "host " + "x" * 500 + " timed out")])
+        self.assertLess(len(line), 160)
+        self.assertTrue(line.startswith("  ! A: host x") and line.endswith("x timed out"))
 
 
 class TestInboxPrompt(MainCase):

@@ -8,12 +8,13 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from itertools import zip_longest
 from pathlib import Path
 from urllib.parse import urlparse
 
 import inbox
+import outages
 from adapters import common
 from adapters import ADAPTERS, adapter_hook
 from adapters import workday as workday_mod
@@ -26,6 +27,7 @@ INBOX_PROMPT = ('Add to inbox (e.g. 1 3 5-7, "all", Enter for none; '
 HERE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE / "config.json"
 SEEN_PATH = HERE / "seen.json"
+HISTORY_PATH = HERE / "board_history.json"  # failing and incomplete boards (outages.py)
 OUTPUT_DIR = HERE / "output" / "jobwatch"
 PREVIEW_DIR = HERE / "output" / "preview"
 
@@ -325,7 +327,7 @@ def _parse_args():
     p = argparse.ArgumentParser(description="Poll ATS boards and print new matching jobs.")
     p.add_argument("--board", "-b", help="Only fetch boards whose name contains this string (case-insensitive)")
     p.add_argument("--type", "-t", help="Only fetch boards of this ATS type (e.g. greenhouse, workday)")
-    p.add_argument("--raw", action="store_true", help="Skip filtering — show all unseen jobs, not just matches; doesn't update seen.json")
+    p.add_argument("--raw", action="store_true", help="Skip filtering — show all unseen jobs, not just matches; doesn't update seen.json or board_history.json")
     return p.parse_args()
 
 
@@ -336,6 +338,7 @@ class RunResult:
     seen: set        # seen ids to persist after this run
     short: list = field(default_factory=list)  # [(board name, Shortfall)], sorted
     boards: dict = field(default_factory=dict)  # {shown job id: the board dict it came from}
+    results: list = field(default_factory=list)  # fetch_boards' [(board, BoardResult)]
 
 
 def fetch_boards(boards, fetch, *, workers, on_board=None):
@@ -392,7 +395,8 @@ def choose_jobs(results, seen, filters, *, raw=False):
 
     new_jobs.sort(key=lambda j: (j["company"], j["title"]))
     return RunResult(new_jobs=new_jobs, failed=sorted(failed), seen=seen_after,
-                     short=sorted(short, key=lambda s: s[0]), boards=shown)
+                     short=sorted(short, key=lambda s: s[0]), boards=shown,
+                     results=results)
 
 
 def run(boards, fetch, seen, filters, *, workers, raw=False, on_board=None):
@@ -418,12 +422,39 @@ def report_lines(result):
 
 
 def short_lines(result):
-    """The incomplete-board block, unindented; [] when every board was read in full.
-    Shared by stdout and the saved log."""
+    """The saved log's incomplete-board block, naming every one; [] when every board was
+    read in full."""
     if not result.short:
         return []
     return ([f"{len(result.short)} board(s) came back incomplete:"]
             + [f"  ~ {name}: {gap_text(gap)}" for name, gap in result.short])
+
+
+def _day(day, today):
+    """A date as "Dec 5", with the year when it isn't this year's."""
+    return f"{day:%b} {day.day}" + (f", {day.year}" if day.year != today.year else "")
+
+
+def outage_lines(changes, today):
+    """stdout's summary of the failing and incomplete boards, unindented: what's new in
+    detail, repeats as counts. [] when there are none. The saved log names them all."""
+    lines = []
+    if changes.newly_failed:
+        lines.append(f"{len(changes.newly_failed)} newly failed:")
+        lines += [f"  ! {name}: {_short_error(error)}" for name, error in changes.newly_failed]
+    if changes.still_failing:
+        kinds = ", ".join(f"{count} {kind} (since {_day(since, today)})"
+                          for kind, count, since in changes.still_failing)
+        lines.append(f"{sum(row[1] for row in changes.still_failing)} still failing: {kinds}")
+    if changes.long_failing:
+        lines.append(f"Failing {outages.LONG_DAYS}+ days, check the URL: "
+                     f"{', '.join(changes.long_failing)}")
+    if changes.newly_short:
+        lines.append(f"{len(changes.newly_short)} newly incomplete:")
+        lines += [f"  ~ {name}: {gap_text(gap)}" for name, gap in changes.newly_short]
+    if changes.still_short:
+        lines.append(f"{changes.still_short} still incomplete")
+    return lines
 
 
 def describe_job(job, board):
@@ -484,12 +515,13 @@ def main():
 
     args = _parse_args()
     config = load_json(CONFIG_PATH, {})
-    boards = config.get("boards", [])
+    all_boards = config.get("boards", [])
     workers = config["max_workers"]
     fetch = make_fetcher(config)
     seen = set(load_json(SEEN_PATH, []))
+    history = load_json(HISTORY_PATH, {})
 
-    boards = select_boards(boards, board=args.board, kind=args.type)
+    boards = select_boards(all_boards, board=args.board, kind=args.type)
     if not boards:
         sys.exit("No boards matched the filter.")
 
@@ -502,17 +534,12 @@ def main():
     result = run(boards, fetch, seen, config.get("filters", {}),
                  workers=workers, raw=args.raw, on_board=progress)
 
-    for name, error in result.failed:
-        print(f"  ! {name}: {error}", file=sys.stderr)
-    # Restate failures on stdout — stderr goes elsewhere in a redirected run.
-    if result.failed:
-        print(f"\n  {len(result.failed)} board(s) failed: "
-              f"{', '.join(n for n, _ in result.failed)}")
-
-    short = short_lines(result)
-    if short:
+    today = date.today()
+    changes, history = outages.compare(result.results, history, all_boards, today, raw=args.raw)
+    summary = outage_lines(changes, today)
+    if summary:
         print()
-        for line in short:
+        for line in summary:
             print(f"  {line}")
 
     body = report_lines(result)
@@ -535,6 +562,7 @@ def main():
     if result.failed:
         lines.append(f"\n{len(result.failed)} board(s) failed:")
         lines += [f"  ! {name}: {error}" for name, error in result.failed]
+    short = short_lines(result)
     if short:
         lines += [""] + short
     lines += [""] + body
@@ -543,8 +571,10 @@ def main():
     print(f"  Saved to {out_path.relative_to(HERE)}")
 
     write_atomic(SEEN_PATH, json.dumps(sorted(result.seen), indent=0))
+    if not args.raw:
+        write_atomic(HISTORY_PATH, json.dumps(history, indent=1, sort_keys=True))
 
-    # Last, after the log and seen.json: a Ctrl+C at the prompt loses only this step.
+    # Last, after the log and the state files: a Ctrl+C at the prompt loses only this step.
     inbox_dir = config.get("inbox_dir")
     if inbox_dir and not args.raw and result.new_jobs and sys.stdin.isatty():
         _inbox_step(Path(inbox_dir).expanduser(), result, out_path,
