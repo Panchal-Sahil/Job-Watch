@@ -6244,6 +6244,49 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
                                  [(location, self.PLACED[1])])
                 self.assertIsNone(result.shortfall)
 
+    def test_inline_markup_in_a_title_is_kept_apart_from_it(self):
+        """A badge must not run into the title's last word, or a whole-word title filter
+        misses the job (#187)."""
+        badge = '<span class="badge">New</span>'
+        for name, link_text, title in (
+                ("badge after", f"Data Intern{badge}", "Data Intern New"),
+                ("badge before", f"{badge}Data Intern", "New Data Intern"),
+                ("badge two tags deep", f"Data Intern<b>{badge}</b>", "Data Intern New"),
+                ("title split by a line break", "Data Intern<br>Summer", "Data Intern Summer")):
+            with self.subTest(name):
+                row = self.rows(1)[0].replace("Job 1", link_text, 1)
+                result = self._fetch(self.BE._first([row], total=1))
+                self.assertEqual([j["title"] for j in result.jobs], [title])
+                self.assertIsNone(result.shortfall)
+
+    def test_a_comment_or_wrap_point_inside_a_title_word_does_not_split_it(self):
+        for markup in ("<wbr>", "<!-- c -->"):
+            with self.subTest(markup):
+                row = self.rows(1)[0].replace("Job 1", f"Intern{markup}ship", 1)
+                result = self._fetch(self.BE._first([row], total=1))
+                self.assertEqual([j["title"] for j in result.jobs], ["Internship"])
+
+    def test_dates_of_a_site_declaring_no_format_are_not_reported(self):
+        result = self._fetch(self.BE._first(self.rows(1), total=1, date_format=None))
+        self.assertEqual([j["posted"] for j in result.jobs], [""])
+        self.assertIsNone(result.shortfall)
+
+    def test_a_date_cell_whose_text_is_not_a_date_is_reported(self):
+        """Inline markup leaves a badge in the cell's text, which then doesn't parse
+        (#187)."""
+        one, two = self.rows(1, 2)
+        badge = '<span class="badge">New</span>'
+        for name, cell in (("badge after", f"14/12/2026{badge}"),
+                           ("badge before", f"{badge}14/12/2026"),
+                           ("badge alone", badge)):
+            with self.subTest(name):
+                result = self._fetch(self.BE._first(
+                    [one.replace("14/12/2026", cell, 1), two], total=2))
+                self.assertEqual([(j["location"], j["posted"]) for j in result.jobs],
+                                 [(self.PLACED[0], ""), self.PLACED])
+                self.assertEqual(result.shortfall,
+                                 jobwatch.Shortfall(read=2, total=2, unplaced=1))
+
     def test_inline_markup_around_part_of_a_value_adds_no_space_at_punctuation(self):
         row = self.rows(1)[0]
         for name, old, new in (

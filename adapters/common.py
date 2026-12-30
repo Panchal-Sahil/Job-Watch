@@ -134,7 +134,8 @@ def report_read(board, *, read, total, estimate=False, unreadable=0, limit=False
         declared one.
       - `unplaced`: jobs the adapter kept but couldn't give a location, a date or
         both, because their row didn't match the columns the site declares, or
-        nothing declares which text in a location or date cell is the value.
+        nothing declares which text in a location or date cell is the value, or a date
+        cell's text isn't a date in the format the site declares.
 
     A search run more than once (one per keyword) reports each run; the reports add up."""
     report = board.get("report_read")
