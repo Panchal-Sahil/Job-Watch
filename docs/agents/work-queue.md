@@ -17,8 +17,13 @@ second fresh session for the gate review, and does the merging itself. Agents ne
   one-time code the script gave that gate session.
 - The script reads this file (from `main`) and its own instructions once, at startup.
 
+- Every session is locked down by the script. Its commands run in a sandbox that can't be left,
+  its token works on this repo alone, and it can't read the user's credentials or start MCP
+  servers. The script tests this with a real session before each run, and doesn't start if
+  anything gets through.
+
 These lower the risk of a hijacked session without removing it. The protected paths and the
-required CI check are the backstop.
+required checks are the backstop.
 
 ## Merge policy
 
@@ -35,10 +40,15 @@ There is no human merge gate. A PR merges itself only when all three hold:
    below). A renamed test passes it only when the gate review listed the rename: one new test
    in the PR still checks everything the old one did, apart from what the ticket's criteria
    change or remove.
-3. **CI is green.** GitHub enforces this: branch protection on `main` requires the check
-   below, with "Do not allow bypassing" (`enforce_admins`) on.
+3. **CI is green.**
 
-The script then enables auto-merge for the exact commit that was reviewed.
+After the first two, the script sets the commit status `queue/gate` on the exact commit that
+was reviewed, and enables auto-merge for it. GitHub enforces the policy: branch protection on
+`main` requires both `queue/gate` and the CI check below, with "Do not allow bypassing"
+(`enforce_admins`) on. A session's GitHub token can't set that status.
+
+**A PR the user merges by hand** needs the status too. The user looks at it and runs
+`approve_pr.py <n>`, beside the queue script, in a terminal. A later push needs a new approval.
 
 **When `main` has moved** by the time a PR is ready, the session that wrote it merges `main`
 into the branch and CI reruns before the gate review. If `main` moves during the review, the
@@ -119,7 +129,7 @@ tests/*
 requests urllib3
 ```
 
-Files that no PR diff can see are guarded by the hook instead. A session the script started
+Files that no PR diff can see are guarded by the hook and the sandbox instead. A session the script started
 can't edit `CLAUDE.md`, the repo's Claude Code settings and hooks, anything in `~/.claude`
 (memory, skills, plugins, settings), the folders its skills link to, or the repo the queue
-script is in. For `Bash` that guard is best effort.
+script is in. For `Bash` the hook is best effort, and the sandbox is what holds.
