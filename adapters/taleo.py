@@ -34,9 +34,10 @@ pattern can't read as unreadable, without touching the rows around it. A row who
 cells don't match the columns keeps its job, without location and date; a location or
 date cell with text in a <div> inside it, or split in parts by one, leaves just that one
 out. Either row is reported as unplaced, unless its job's page completes both values.
-Text in inline markup (a <span> badge) stays in its cell's value, a space apart, and
-isn't reported. With no declared total, a next page that adds no new job ends the read
-and is reported as where it stopped.
+Text in inline markup (a <span> badge) stays in its title's or cell's value, a space
+apart, and isn't reported, except in a date cell: text that isn't a date in the declared
+format leaves the date out, and the row is unplaced. With no declared total, a next page
+that adds no new job ends the read and is reported as where it stopped.
 
 A page that isn't a job list fails the board, as does an Enterprise one without a total.
 A Business Edition results page without a total is known by the container its rows sit
@@ -387,12 +388,16 @@ def _fetch_business(board, company):
             placed = lined_up and all(
                 cells[i] is not None for i in (loc_col, date_col) if i is not None)
             cells = [c or "" for c in cells]  # an undeclared value is left out, alone
+            date_text = cells[date_col] if date_col is not None else ""
+            posted = _parse_date(date_text, date_fmt)
+            if date_fmt and date_text and not posted:  # such as a date with a badge beside it
+                placed = False
             href = html.unescape(href)
             rid = parse_qs(urlparse(href).query).get("rid", [""])[0]
             job = make_job(
-                board, f"taleo:{host}:{org}", rid, title=_text(title),
+                board, f"taleo:{host}:{org}", rid, title=_inline_text(title),
                 location=cells[loc_col] if loc_col is not None else "",
-                posted=_parse_date(cells[date_col], date_fmt) if date_col is not None else "",
+                posted=posted,
                 url=href if rid else "",  # without its rid the link opens no job
                 company=company)
             if job["id"] in seen:
