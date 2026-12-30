@@ -6259,6 +6259,18 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
                 self.assertEqual([j["title"] for j in result.jobs], [title])
                 self.assertIsNone(result.shortfall)
 
+    def test_a_comment_or_wrap_point_inside_a_title_word_does_not_split_it(self):
+        for markup in ("<wbr>", "<!-- c -->"):
+            with self.subTest(markup):
+                row = self.rows(1)[0].replace("Job 1", f"Intern{markup}ship", 1)
+                result = self._fetch(self.BE._first([row], total=1))
+                self.assertEqual([j["title"] for j in result.jobs], ["Internship"])
+
+    def test_dates_of_a_site_declaring_no_format_are_not_reported(self):
+        result = self._fetch(self.BE._first(self.rows(1), total=1, date_format=None))
+        self.assertEqual([j["posted"] for j in result.jobs], [""])
+        self.assertIsNone(result.shortfall)
+
     def test_a_date_cell_whose_text_is_not_a_date_is_reported(self):
         """Inline markup leaves a badge in the cell's text, which then doesn't parse
         (#187)."""

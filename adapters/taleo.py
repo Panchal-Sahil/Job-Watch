@@ -221,6 +221,8 @@ _COMMENT = re.compile(r"<!--.*?-->", re.S)
 # into the value. Punctuation that joins its neighbour ("River<b>, ON</b>", a date's
 # slashes) needs no space.
 _TBE_INLINE_TAGS = re.compile(r"(?<=[^\s>(/-])(?:<[^>]+>)+(?=[^\s<,;:.)/-])")
+# Markup that never parts text: a comment, or a place where a long word may wrap.
+_TBE_NO_BREAK = re.compile(r"<!--.*?-->|<wbr\b[^>]*>", re.S | re.I)
 # What marks a column's cell, among whatever other attributes it has. A badge or icon
 # wrapper is a <div> without one.
 _TBE_CELL_TAG = re.compile(r'\stabindex\s*=', re.I)
@@ -259,7 +261,7 @@ def _closes(div_tag):
 
 def _inline_text(fragment):
     """`_text`, with a space where inline markup is all that parts two pieces of text."""
-    return _text(_TBE_INLINE_TAGS.sub(" ", fragment))
+    return _text(_TBE_INLINE_TAGS.sub(" ", _TBE_NO_BREAK.sub("", fragment)))
 
 
 def _cell_text(cell):
