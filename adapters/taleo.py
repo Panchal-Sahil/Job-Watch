@@ -339,7 +339,7 @@ def _fetch_business(board, company):
     width, loc_col, date_col = _columns(r.text)  # fragment pages repeat neither
     date_fmt = _date_format(r.text)
     jobs, seen, unreadable, unplaced = [], set(), 0, 0
-    page, stopped_at = 1, None
+    page_no, stopped_at = 1, None
     while True:
         matches = [_TBE_ROW.match(row) for row in _rows(r.text)]
         unreadable += matches.count(None)
@@ -367,11 +367,11 @@ def _fetch_business(board, company):
             unplaced += not placed
             jobs.append(job)
         nxt = _TBE_NEXT.search(r.text)
-        if not added and total is None and (nxt or page > 1):
-            stopped_at = page  # a link promised more jobs, and none came
+        if not added and total is None and (nxt or page_no > 1):
+            stopped_at = page_no  # a link promised more jobs, and none came
         if not nxt or not added:
             break
-        page += 1
+        page_no += 1
         polite_sleep(0.3)
         r = sess.get(urljoin(f"https://{host}/", html.unescape(nxt.group(1))), timeout=TIMEOUT)
         r.raise_for_status()
