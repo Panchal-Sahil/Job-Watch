@@ -741,7 +741,8 @@ def taleo_business_rules(rows):
         f'class="viewJobLink">{r["title"]}</a></h4>\n'
         f'<div tabindex="0" >{r["location"]}</div>\n<div tabindex="0" >{r["posted"]}</div>\n'
         '</div>' for r in rows)
-    return [("POST", "tre.tbe.taleo.net/tre01/ats/careers/v2/searchResults", fakehttp.jresp(text=(
+    return [("GET", "viewRequisition", fakehttp.jresp()),  # a job page without a JobPosting
+            ("POST", "tre.tbe.taleo.net/tre01/ats/careers/v2/searchResults", fakehttp.jresp(text=(
         f'<span class="oracletaleocwsv2-panel-number" tabindex="0">{len(rows)}</span>{picker}'
         f'<div class="scroll">{results}</div>'
         "<script>$('#d').datepicker({dateFormat:'dd/mm/yy'});</script>")))]

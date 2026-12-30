@@ -126,8 +126,9 @@ How to read it:
   - `1 without a readable location or date` — in a Taleo Business Edition row. If the row
     had more or fewer cells than the site names columns (or the site named none), both
     are left out. If the location or date cell held text that may not be its value, such
-    as a badge, just that one is. The job is kept, and shown as `[location unknown]` when the location is the part
-    left out and it matches.
+    as a badge, just that one is. A job whose own page fills in what was left out isn't
+    counted. The job is kept, and shown as `[location unknown]` when the location is the
+    part left out and it matches.
 
   Boards read in full print nothing extra, and so does a gap of 1–2 postings that's
   under 1% of the board: some sites declare a posting or two they never list, and a

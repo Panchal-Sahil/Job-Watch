@@ -44,7 +44,8 @@ doesn't write its own:
   - Join the parts of a location with `join_places`.
   - Give `make_job` the id prefix and the site's own id separately, and None for a
     posting that has no id. Set locations from the listing first; any lookup
-    (`common.fill_blank_locations`) comes after the job is built.
+    (`common.fill_blank_locations`, or `common.fill_blank_fields` when one request can
+    fill more than the location) comes after the job is built.
 
 Every adapter also supplies one small valid response in tests/faults.py, or one for
 each product it reads (iCIMS, SuccessFactors and Taleo have two). The shared

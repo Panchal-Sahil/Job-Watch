@@ -5992,6 +5992,7 @@ class TestTaleoBusinessEdition(AdapterTestCase):
     def _run(self, first, *fragments):
         rules = [("POST", "searchResults?org=", first)]
         rules += [("GET", f"rowFrom={i + 1}&", frag) for i, frag in enumerate(fragments)]
+        rules.append(("GET", "viewRequisition", jresp()))  # no JobPosting on a job's page
         return self.run_adapter(taleo, taleo.fetch_taleo, {"url": self.URL}, rules)
 
     def test_location_and_date_come_from_the_declared_columns(self):
@@ -6056,7 +6057,7 @@ class TestTaleoBusinessEdition(AdapterTestCase):
 
 
 class TestTaleoBusinessDescribe(MarkupDescribeCase, unittest.TestCase):
-    """A Business Edition job page (viewRequisition) has no JobPosting; the description
+    """A Business Edition job page (viewRequisition) may have no JobPosting; the description
     is its `cwsJobDescription` div, not the summary beside it whose class also ends in
     `job-description` (CNL, 2026-12-21)."""
 
@@ -6110,6 +6111,7 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
     def _fetch(self, first, *fragments):
         rules = [("POST", "searchResults?org=", first)]
         rules += [("GET", f"rowFrom={i + 1}&", frag) for i, frag in enumerate(fragments)]
+        rules.append(("GET", "viewRequisition", jresp()))  # no JobPosting on a job's page
         return faults.fetch_offline(self.BOARD, rules)
 
     def test_an_empty_later_page_keeps_the_jobs_and_reports_the_gap(self):
@@ -6374,6 +6376,100 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
             '<div class="oracletaleocwsv2-accordion-group-head"></div><form></form>')))
         self.assertEqual(result.jobs, [])
         self.assertIn("not a job list", result.error)
+
+
+class TestTaleoBusinessJobPage(unittest.TestCase):
+    """A Business Edition job whose results row leaves out its location or posting date
+    gets it from its own page's JobPosting. Shaped like CATSA's site (2026-12-29), whose
+    rows carry only a title (#193)."""
+
+    BE = TestTaleoBusinessEdition
+    TITLE_ONLY = {"total": None, "columns": ("Title",), "date_format": None}
+    FILLED = ("Ottawa - Head Office, Ontario, CA", "2026-12-29")
+
+    @staticmethod
+    def _page(posted="2026-12-29 00:00:00.0"):
+        data = {"title": "Student", "datePosted": posted,
+                "jobLocation": {"@type": "Place", "address": {
+                    "@type": "PostalAddress", "addressLocality": "Ottawa - Head Office",
+                    "addressRegion": "Ontario", "streetAddress": "99 Bank St., 13th Floor",
+                    "addressCountry": {"@type": "Country", "name": "CA"}}},
+                "@context": "http://schema.org", "@type": "JobPosting"}
+        return jresp(text=f'<script type="application/ld+json">{json.dumps(data)}</script>')
+
+    def _fetch(self, first, pages, title_ok=lambda title: True):
+        """The board's jobs, what it reported, and the rids of the job pages it asked
+        for. `pages` maps a rid to its job page."""
+        reports = []
+        board = {"url": self.BE.URL, "title_ok": title_ok,
+                 "report_read": lambda **report: reports.append(report)}
+        rules = [("POST", "searchResults?org=", first)]
+        rules += [("GET", f"&rid={rid}", page) for rid, page in pages.items()]
+        with fakehttp.offline(taleo, rules) as fake:
+            jobs = taleo.fetch_taleo(board)
+        asked = [url.rsplit("rid=", 1)[1] for method, url, _ in fake.calls if method == "GET"]
+        return jobs, reports[0], asked
+
+    @staticmethod
+    def _values(jobs):
+        return [(j["location"], j["posted"]) for j in jobs]
+
+    def test_one_request_fills_both_values(self):
+        """CATSA's own job pages write the date both ways."""
+        for posted in ("2026-12-29 00:00:00.0", "Tue Dec 29 00:00:00 GMT 2026"):
+            with self.subTest(posted):
+                jobs, _, asked = self._fetch(
+                    self.BE._first([self.BE._row("2556", "Student")], **self.TITLE_ONLY),
+                    {"2556": self._page(posted)})
+                self.assertEqual(self._values(jobs), [self.FILLED])
+                self.assertEqual(asked, ["2556"])
+
+    def test_a_value_from_the_row_is_kept(self):
+        for name, cells, values in (
+                ("location", ("Chalk River, ON", "Term", ""), ("Chalk River, ON", self.FILLED[1])),
+                ("date", ("", "Term", "14/12/2026"), (self.FILLED[0], "2026-12-14"))):
+            with self.subTest(name):
+                jobs, _, _ = self._fetch(
+                    self.BE._first([self.BE._row("1", "Student", *cells)], total=1),
+                    {"1": self._page()})
+                self.assertEqual(self._values(jobs), [values])
+
+    def test_only_blank_jobs_that_could_match_are_looked_up(self):
+        """Nor is a row whose link names no job: it has no page of its own."""
+        rows = [self.BE._row("1", "Student", "Chalk River, ON", "Term", "14/12/2026"),
+                self.BE._row("2", "Director", "", "Term", ""),
+                self.BE._row("", "Student", "", "Term", ""),
+                self.BE._row("4", "Student", "", "Term", "")]
+        jobs, _, asked = self._fetch(self.BE._first(rows, total=4), {"4": self._page()},
+                                     title_ok=lambda title: title == "Student")
+        self.assertEqual(asked, ["4"])
+        self.assertEqual(self._values(jobs), [("Chalk River, ON", "2026-12-14"), ("", ""),
+                                              ("", ""), self.FILLED])
+
+    def test_a_lookup_that_finds_nothing_leaves_the_job_blank(self):
+        def unreachable(url, **kw):
+            raise OSError("connection reset")
+
+        no_date = (self.FILLED[0], "")
+        for name, page, values in (
+                ("error status", jresp(status=500), ("", "")),
+                ("failed request", unreachable, ("", "")),
+                ("no JobPosting", jresp(text="<html>Apply</html>"), ("", "")),
+                ("a date in no known form", self._page("29/12/2026"), no_date),
+                ("a date that isn't text", self._page(20261229), no_date)):
+            with self.subTest(name):
+                rows = [self.BE._row("1", "Student"), self.BE._row("2", "Student")]
+                jobs, _, _ = self._fetch(self.BE._first(rows, **self.TITLE_ONLY),
+                                         {"1": page, "2": self._page()})
+                self.assertEqual(self._values(jobs), [values, self.FILLED])
+
+    def test_a_misread_row_its_page_fills_is_not_reported(self):
+        """Rows short of a cell: only the one whose page has no data is still unplaced."""
+        rows = [self.BE._row("1", "Student", "Term"), self.BE._row("2", "Student", "Term")]
+        jobs, report, _ = self._fetch(self.BE._first(rows, total=2),
+                                      {"1": self._page(), "2": jresp()})
+        self.assertEqual(self._values(jobs), [self.FILLED, ("", "")])
+        self.assertEqual(report["unplaced"], 1)
 
 
 class TestTeamtailor(AdapterTestCase):
