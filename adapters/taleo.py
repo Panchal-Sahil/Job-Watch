@@ -33,7 +33,7 @@ reads each row from its job link up to the next one, and counts a job link its r
 pattern can't read as unreadable, without touching the rows around it. A row whose
 cells don't match the columns keeps its job, without location and date; a location or
 date cell with text in a <div> inside it, or split in parts by one, leaves just that one
-out. Either row is reported as unplaced, unless the job's page gave what was missing.
+out. Either row is reported as unplaced, unless its job's page completes both values.
 Text in inline markup (a <span> badge) stays in its cell's value, a space apart, and
 isn't reported. With no declared total, a next page that adds no new job ends the read
 and is reported as where it stopped.
@@ -43,8 +43,8 @@ A Business Edition results page without a total is known by the container its ro
 in, which an empty list keeps and the site's other pages don't have.
 
 Descriptions (`describe`): an Enterprise job page has no JobPosting data, and only some
-Business Edition tenants' do (CATSA's; not Canadian Nuclear Laboratories'), so neither
-product's description is read from it. An Enterprise job page (jobdetail.ftl) carries
+Business Edition tenants' do (CATSA's; not Canadian Nuclear Laboratories'), so both
+products' descriptions come from the page's own markup. An Enterprise job page (jobdetail.ftl) carries
 the posting in its `initialHistory` field, in jobsearch.ajax's encoding but with each
 segment's `!$!` written `!%24!`. The posting is the segment before the one declaring
 descRequisition.size, and its description is that record's rich-text fields (marked

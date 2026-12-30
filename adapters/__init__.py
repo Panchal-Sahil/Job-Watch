@@ -30,7 +30,7 @@ doesn't write its own:
     the paging stops: distinct postings received (as the site identifies them, not by
     job id, and before the adapter filters any out), the latest total the site declared
     (or None), whether that total is an estimate, rows received but unreadable (they
-    count as received too), jobs kept whose location or date the row didn't let it read (`unplaced`),
+    count as received too), jobs kept whose location or date the row didn't let it read, and no lookup filled (`unplaced`),
     and whether a fixed page limit stopped the read with pages left. A site with no total to
     compare against reports instead the page that came back with no new postings before the
     end it declared (a page count, or a flag that more remain). `common.distinct_postings`
