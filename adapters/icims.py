@@ -15,7 +15,7 @@ import re
 from datetime import datetime
 from urllib.parse import parse_qsl, urlparse
 
-from adapters.common import (BROWSER_UA, declared_total, fill_blank_locations,
+from adapters.common import (BROWSER_UA, declared_total, fill_blank_locations, ld_location,
                              name_from_slug, new_session, TIMEOUT)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
@@ -55,18 +55,14 @@ def _location(fragment):
 
 
 def _ld_location(page_html):
-    """jobLocation addresses from the job page's JSON-LD; iCIMS pads unknown parts
-    with the literal "UNAVAILABLE"."""
+    """jobLocation addresses from the job page's JSON-LD."""
     places = []
     for blob in _LD_JSON.findall(page_html):
         try:
             data = drop_nulls(json.loads(blob))
         except ValueError:
             continue
-        for node in _ld_nodes(data):
-            locs = node.get("jobLocation")
-            for place in locs if isinstance(locs, list) else [locs] if locs else []:
-                places.append(_ld_place_text(place))
+        places.extend(map(ld_location, _ld_nodes(data)))
     return join_places("; ", places)
 
 
@@ -78,26 +74,6 @@ def _ld_nodes(data):
     elif isinstance(data, dict):
         yield data
         yield from _ld_nodes(data.get("@graph"))
-
-
-def _ld_place_text(place):
-    """A jobLocation Place as text. schema.org allows the Place, or its address, to
-    be a plain string instead of an object."""
-    addr = place.get("address") if isinstance(place, dict) else place
-    if isinstance(addr, str):
-        return addr.strip()
-    if not isinstance(addr, dict):
-        return ""
-    parts = [_ld_text(addr.get(k))
-             for k in ("addressLocality", "addressRegion", "addressCountry")]
-    return join_places(", ", (p for p in parts if p != "UNAVAILABLE"))
-
-
-def _ld_text(value):
-    """An address part as text; region and country may be {"name": ...} objects."""
-    if isinstance(value, dict):
-        value = value.get("name")
-    return value.strip() if isinstance(value, str) else ""
 
 
 def _job_page_location(sess, url):

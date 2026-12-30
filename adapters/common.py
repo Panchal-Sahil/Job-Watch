@@ -12,7 +12,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from adapters.record import drop_nulls, is_blank
+from adapters.record import drop_nulls, is_blank, join_places
 
 TIMEOUT = (5, 20)  # (connect, read) — split so reads stay generous
 
@@ -62,17 +62,26 @@ def polite_sleep(seconds):
         time.sleep(seconds * DELAY_SCALE)
 
 
-def fill_blank_locations(board, jobs, lookup):
-    """Last-resort location fallback, in place: each job whose location is blank
-    and whose title the advisory `board["title_ok"]` says could pass the filters
-    gets `lookup(job)`. That is one request per job, so a pause follows each.
-    Jobs that already have a location are left untouched. `lookup` returns ""
-    rather than raising when its source fails, so the fallback can't sink a board."""
+def fill_blank_fields(board, jobs, fields, lookup):
+    """Last-resort fallback, in place: each job with one of `fields` blank and a title
+    the advisory `board["title_ok"]` says could pass the filters gets `lookup(job)`, a
+    dict of the values its source has. That is one request per job, however many fields
+    are blank, so a pause follows each. A field that already has a value is left
+    untouched. `lookup` returns {} rather than raising when its source fails, so the
+    fallback can't sink a board."""
     title_ok = board.get("title_ok") or (lambda _t: True)
     for job in jobs:
-        if is_blank(job["location"]) and title_ok(job["title"]):
-            job["location"] = lookup(job)
+        blank = [f for f in fields if is_blank(job[f])]
+        if blank and title_ok(job["title"]):
+            found = lookup(job)
+            job.update((f, found.get(f, "")) for f in blank)
             polite_sleep(0.5)
+
+
+def fill_blank_locations(board, jobs, lookup):
+    """`fill_blank_fields` for the location alone: `lookup(job)` returns the location
+    itself, or "" when its source fails."""
+    fill_blank_fields(board, jobs, ("location",), lambda job: {"location": lookup(job)})
 
 
 def declared_total(value, received, page_size):
@@ -189,18 +198,51 @@ def job_page_html(job, board):
     return page_html(job["url"])
 
 
-def ld_description(page):
-    """The description of the first schema.org JobPosting in `page`'s ld+json, as
-    plain text, or "" when it has none. For a hook that has the page already."""
+def ld_posting(page):
+    """The first schema.org JobPosting in `page`'s ld+json, or {} when it has none."""
     for block in _LD_JSON.findall(page):
         try:
             data = drop_nulls(json.loads(block))
         except ValueError:
             continue  # a malformed block: a later one may still hold the posting
-        for item in _job_postings(data):
-            description = item.get("description")
-            return html_to_text(description) if isinstance(description, str) else ""
-    return ""
+        for posting in _job_postings(data):
+            return posting
+    return {}
+
+
+def ld_location(posting):
+    """The places in a JobPosting's `jobLocation`, as text, or "" when it has none."""
+    places = posting.get("jobLocation")
+    return join_places("; ", map(_ld_place_text,
+                                 places if isinstance(places, list) else [places]))
+
+
+def _ld_place_text(place):
+    """A jobLocation Place as text. schema.org allows the Place, or its address, to
+    be a plain string instead of an object. iCIMS pads unknown parts with the literal
+    "UNAVAILABLE"."""
+    addr = place.get("address") if isinstance(place, dict) else place
+    if isinstance(addr, str):
+        return addr.strip()
+    if not isinstance(addr, dict):
+        return ""
+    parts = [_ld_text(addr.get(k))
+             for k in ("addressLocality", "addressRegion", "addressCountry")]
+    return join_places(", ", (p for p in parts if p != "UNAVAILABLE"))
+
+
+def _ld_text(value):
+    """An address part as text; region and country may be {"name": ...} objects."""
+    if isinstance(value, dict):
+        value = value.get("name")
+    return value.strip() if isinstance(value, str) else ""
+
+
+def ld_description(page):
+    """The description of the first schema.org JobPosting in `page`'s ld+json, as
+    plain text, or "" when it has none. For a hook that has the page already."""
+    description = ld_posting(page).get("description")
+    return html_to_text(description) if isinstance(description, str) else ""
 
 
 def page_description(url):
