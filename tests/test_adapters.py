@@ -5939,7 +5939,8 @@ class TestTaleoBusinessEdition(AdapterTestCase):
 
     @classmethod
     def _first(cls, rows, total, nxt="", columns=COLUMNS, date_format="dd/mm/yy"):
-        """The search POST's answer: total callout, sort picker, rows, datepicker."""
+        """The search POST's answer: total callout (left out when `total` is None), then
+        the results container with the sort picker and rows, then the datepicker."""
         options = "".join(f'<option value="{cls.BASE}/searchResults?org=CNLLTD&cws=42'
                           f'&act=sort&sortColumn={i}">{c}</option>\n'
                           for i, c in enumerate(columns))
@@ -5948,10 +5949,12 @@ class TestTaleoBusinessEdition(AdapterTestCase):
         datepicker = (f"<script>$(function(){{$('#d').datepicker({{closeText:'Close',"
                       f"dateFormat:'{date_format}',firstDay:0}});}});</script>"
                       if date_format else "")
+        callout = ("" if total is None else
+                   '<div class="panel panel-default oracletaleocwsv2-totals-callout">'
+                   f'<span class="oracletaleocwsv2-panel-number" tabindex="0">{total}</span></div>')
         return jresp(text=(
-            '<div class="panel panel-default oracletaleocwsv2-totals-callout">'
-            f'<span class="oracletaleocwsv2-panel-number" tabindex="0">{total}</span></div>'
-            f'{picker}<div class="scroll">{"".join(rows)}{nxt}</div>{datepicker}'))
+            f'{callout}<div class="oracletaleocwsv2-accordion-group oracletaleocwsv2-has-footer">'
+            f'{picker}<div class="scroll">{"".join(rows)}{nxt}</div></div>{datepicker}'))
 
     @staticmethod
     def _fragment(rows, nxt=""):
@@ -6314,9 +6317,63 @@ class TestTaleoBusinessShortfall(unittest.TestCase):
         self.assertEqual((result.jobs, result.error), ([], "HTTP 500"))
 
     def test_a_results_page_without_a_total_fails(self):
+        """Job links alone don't make a job list: nothing holds them as results."""
         result = self._fetch(jresp(text="".join(self.rows(1, 2))))
         self.assertEqual(result.jobs, [])
         self.assertIn("no job total", result.error)
+
+    # A results page with no total callout anywhere (CATSA, #192).
+
+    def test_without_a_total_paging_follows_the_next_links_to_the_end(self):
+        result = self._fetch(self.BE._first(self.rows(1, 2), total=None, nxt=self.BE._next(1)),
+                             self.BE._fragment(self.rows(3, 4), nxt=self.BE._next(2)),
+                             self.BE._fragment(self.rows(5)))
+        self.assertEqual((result.error, result.shortfall), (None, None))
+        self.assertEqual([j["title"] for j in result.jobs], [f"Job {i}" for i in range(1, 6)])
+
+    def test_without_a_total_rows_with_only_a_title_are_read(self):
+        """CATSA's sort picker names the title alone, and its rows have no cells."""
+        rows = [self.BE._row("2551", "Advisor"), self.BE._row("2558", "Officer")]
+        result = self._fetch(self.BE._first(rows, total=None, columns=("Title",),
+                                            date_format=None))
+        self.assertEqual((result.error, result.shortfall), (None, None))
+        self.assertEqual([(j["title"], j["location"], j["posted"]) for j in result.jobs],
+                         [("Advisor", "", ""), ("Officer", "", "")])
+
+    def test_without_a_total_a_next_page_with_no_new_job_is_reported(self):
+        for name, page in (("empty", self.BE._fragment([])),
+                           ("repeats", self.BE._fragment(self.rows(2))),
+                           ("repeats, naming a next page",
+                            self.BE._fragment(self.rows(2), nxt=self.BE._next(2)))):
+            with self.subTest(name):
+                result = self._fetch(
+                    self.BE._first(self.rows(1, 2), total=None, nxt=self.BE._next(1)), page)
+                self.assertIsNone(result.error)
+                self.assertEqual([j["title"] for j in result.jobs], ["Job 1", "Job 2"])
+                self.assertEqual(result.shortfall,
+                                 jobwatch.Shortfall(read=2, total=None, stopped_at=2))
+                self.assertTrue(result.shortfall.short)
+
+    def test_without_a_total_a_first_page_with_no_job_but_a_next_link_fails(self):
+        result = self._fetch(self.BE._first([], total=None, nxt=self.BE._next(1)))
+        self.assertEqual(result.jobs, [])
+        self.assertEqual(result.error, "says more postings remain but returned none")
+
+    def test_without_a_total_an_empty_job_list_is_an_empty_board(self):
+        """An empty results page keeps its container, and drops the sort picker."""
+        result = self._fetch(jresp(text=(
+            '<section><div class="oracletaleocwsv2-accordion-group oracletaleocwsv2-has-footer">'
+            '\n</div><!--accordion-group has-footer --></section>')))
+        self.assertEqual((result.jobs, result.error, result.shortfall), ([], None, None))
+
+    def test_a_page_that_is_not_a_job_list_fails(self):
+        """The search and login pages have no results container, though their styles name
+        it, and other elements' classes start with its name."""
+        result = self._fetch(jresp(text=(
+            "<style>.oracletaleocwsv2-accordion-group.oracletaleocwsv2-has-footer:after {}</style>"
+            '<div class="oracletaleocwsv2-accordion-group-head"></div><form></form>')))
+        self.assertEqual(result.jobs, [])
+        self.assertIn("not a job list", result.error)
 
 
 class TestTeamtailor(AdapterTestCase):

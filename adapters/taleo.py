@@ -15,7 +15,8 @@ Business Edition: the same `taleo` type, chosen when the URL is on
 *.tbe.taleo.net. The board URL must be the career website's, carrying the pod path
 (/tre01/), `org` and `cws`; any of its pages works (jobSearch, searchResults, the
 old .jsp pages). Jobs come from the search results HTML in one session, paged
-through the next-page link each page names. The pod
+through the next-page link each page names. A site can leave the job total off its
+results page (CATSA); paging then ends at the page that names no next one. The pod
 host serves many companies, so job ids include the `org`. Location and posting
 date come from the columns the page's sort picker names, and dates are parsed in
 the format its date picker declares. A company page that only links to a
@@ -31,8 +32,12 @@ pattern can't read as unreadable, without touching the rows around it. A row who
 cells don't match the columns keeps its job, without location and date; a location or
 date cell with text in a <div> inside it, or split in parts by one, leaves just that one
 out. Either row is reported as unplaced. Text in inline markup (a <span> badge) stays in
-its cell's value, a space apart, and isn't reported. A page that isn't a job list, or
-declares no total, still fails the board.
+its cell's value, a space apart, and isn't reported. With no declared total, a next
+page that adds no new job ends the read and is reported as where it stopped.
+
+A page that isn't a job list fails the board, as does an Enterprise one without a total.
+A Business Edition results page without a total is known by the container its rows sit
+in, which an empty list keeps and the site's other pages don't have.
 
 Descriptions (`describe`): neither product's job page has JobPosting data. An
 Enterprise job page (jobdetail.ftl) carries the posting in its `initialHistory` field,
@@ -215,6 +220,9 @@ _TBE_INLINE_TAGS = re.compile(r"(?<=[^\s>(/-])(?:<[^>]+>)+(?=[^\s<,;:.)/-])")
 _TBE_CELL_TAG = re.compile(r'\stabindex\s*=', re.I)
 _TBE_NEXT = re.compile(r'<a href="([^"]+)" class="jscroll-next"')
 _TBE_TOTAL = re.compile(r'class="oracletaleocwsv2-panel-number"[^>]*>\s*(\d+)')
+# The results page's container, there even with no jobs in it. The class is matched whole:
+# "...-accordion-group-head" is another element's.
+_TBE_LIST = re.compile(r'<div\b[^>]*\sclass="(?:[^"]*\s)?oracletaleocwsv2-accordion-group[\s"]')
 # The sort picker names the columns in display order; the first is the title.
 _TBE_PICKER = re.compile(r'<select[^>]*class="[^"]*orderbyPicker[^"]*"[^>]*>(.*?)</select>', re.S)
 _TBE_OPTION = re.compile(r"<option[^>]*>(.*?)</option>", re.S)
@@ -309,7 +317,8 @@ def _parse_date(text, fmt):
 
 def _fetch_business(board, company):
     """A Business Edition career website. The search POST opens a session; each
-    page then names the next one in its `jscroll-next` link, until none is left."""
+    page then names the next one in its `jscroll-next` link, until none is left or one
+    adds no new job."""
     url = board["url"]
     parsed = urlparse(url)
     host, query = parsed.netloc, parse_qs(parsed.query)
@@ -323,12 +332,14 @@ def _fetch_business(board, company):
                   data={"act": "search", "org": org, "cws": cws}, timeout=TIMEOUT)
     r.raise_for_status()
     total = _TBE_TOTAL.search(r.text)
-    if not total:
-        raise RuntimeError(f"Taleo {host} {org}: no job total on the results page")
-    total = int(total.group(1))
+    if not total and not _TBE_LIST.search(r.text):
+        raise RuntimeError(f"Taleo {host} {org}: not a job list "
+                           "(no job total and no results container)")
+    total = int(total.group(1)) if total else None
     width, loc_col, date_col = _columns(r.text)  # fragment pages repeat neither
     date_fmt = _date_format(r.text)
     jobs, seen, unreadable, unplaced = [], set(), 0, 0
+    page, stopped_at = 1, None
     while True:
         matches = [_TBE_ROW.match(row) for row in _rows(r.text)]
         unreadable += matches.count(None)
@@ -356,13 +367,16 @@ def _fetch_business(board, company):
             unplaced += not placed
             jobs.append(job)
         nxt = _TBE_NEXT.search(r.text)
+        if not added and total is None and (nxt or page > 1):
+            stopped_at = page  # a link promised more jobs, and none came
         if not nxt or not added:
             break
+        page += 1
         polite_sleep(0.3)
         r = sess.get(urljoin(f"https://{host}/", html.unescape(nxt.group(1))), timeout=TIMEOUT)
         r.raise_for_status()
     report_read(board, read=len(seen) + unreadable, total=total, unreadable=unreadable,
-                unplaced=unplaced)
+                stopped_at=stopped_at, unplaced=unplaced)
     return jobs
 
 
