@@ -8,7 +8,10 @@ one, the adapter reads the real *.oraclecloud.com backend out of the vanity page
 before the first API call. A board can pin that backend as `"host"`; probe does
 this, and it saves the extra page fetch. When an *.oraclecloud.com host (pinned or
 from the URL) answers HTML instead of JSON (a stale pod), the adapter reads the
-backend from the board URL's page once and retries.
+backend from the board URL's page once and retries. A site that is down answers HTML too
+(JP Morgan Chase, 2026-12-24: a 302 with no redirect to follow, titled "Unplanned
+Outage"), so when no other host turns up, or on a later page, the error says what the site
+sent (`_json`).
 
 Page 0 settles the host and the total; the pages that total calls for are then
 fetched at once across a shared pool. The read is reported (common.report_read)
@@ -36,8 +39,11 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
+import requests
+
 from adapters.common import (BROWSER_UA, HTTP, TIMEOUT, declared_total, distinct_postings,
-                             latest_total, polite_sleep, report_read, sections_text)
+                             element_text, latest_total, polite_sleep, report_read,
+                             sections_text)
 from adapters.record import drop_nulls, is_blank, join_places, make_job
 
 # Vanity domains proxy the UI but not /hcmRestApi; the real API host is on
@@ -102,6 +108,23 @@ def _get_page(host, site, offset):
     return r
 
 
+def _json(r):
+    """The decoded JSON of an API response. When it isn't JSON, raises ValueError saying
+    what the site sent instead: the HTTP status and, for a web page, its title."""
+    try:
+        return r.json()
+    except ValueError:
+        pass
+    content_type = r.headers.get("Content-Type", "").lower()
+    if "charset" not in content_type:
+        r.encoding = "utf-8"  # requests would read an undeclared charset as Latin-1
+    if "html" not in content_type and "<html" not in r.text.lower():
+        raise ValueError(f"site sent an answer that isn't JSON (HTTP {r.status_code})")
+    title = element_text(r.text, lambda tag, attrs: tag == "title")
+    quoted = f', "{title}"' if title else ""
+    raise ValueError(f"site sent a web page, not job data (HTTP {r.status_code}{quoted})")
+
+
 def _search_result(data):
     """The one item a page of decoded JSON holds: the postings and their total."""
     return (data.get("items") or [{}])[0] or {}
@@ -118,7 +141,7 @@ def _read_page(data):
 def _fetch_page(host, site, offset):
     """One later page from the pool — host is already settled by page 0."""
     polite_sleep(0.3)
-    return _read_page(_get_page(host, site, offset).json())
+    return _read_page(_json(_get_page(host, site, offset)))
 
 
 def _parse_reqs(reqs, board, host, site, company):
@@ -157,14 +180,17 @@ def fetch_oracle(board):
     while True:
         r = _get_page(host, site, 0)
         try:
-            data = r.json()
+            data = _json(r)
             break
         except ValueError:
             # HTML instead of JSON = stale pod; re-resolve once and retry.
             if tried_resolve:
                 raise
             tried_resolve = True
-            real = _resolve_vanity_host(board["url"])
+            try:
+                real = _resolve_vanity_host(board["url"])
+            except requests.RequestException:
+                real = None  # the page can't be reached: page 0's own error says more
             if not real or real == host:
                 raise
             host = real
@@ -215,7 +241,7 @@ def describe(job, board):
     r = HTTP.get(_rest(host, "recruitingCEJobRequisitionDetails"),
                  headers={"User-Agent": BROWSER_UA}, params=params, timeout=TIMEOUT)
     r.raise_for_status()
-    items = drop_nulls(r.json())["items"]
+    items = drop_nulls(_json(r))["items"]
     if not items:
         raise LookupError(f"Oracle has no requisition {req_id} on {host}")
     detail = items[0]

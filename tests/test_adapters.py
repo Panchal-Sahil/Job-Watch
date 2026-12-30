@@ -1129,6 +1129,76 @@ class TestOracle(AdapterTestCase):
         self.assert_contract(jobs)
         self.assertEqual(jobs[0]["id"], "oracle:new.fa.us2.oraclecloud.com:3")
 
+    # What JP Morgan Chase's API and career page both sent on 2026-12-24, as a 302 with
+    # no redirect to follow.
+    OUTAGE = jresp(status=302, headers={"Content-Type": "text/html"},
+                   text="<!DOCTYPE html><html><head><title>\n  Unplanned Outage\n</title></head>"
+                        "<body><p>We'll be back soon.</p></body></html>")
+    OUTAGE_ERROR = 'site sent a web page, not job data (HTTP 302, "Unplanned Outage")'
+
+    def _fetch_board(self, rules, board=None):
+        """The BoardResult of a fetch through make_fetcher, as a run does it."""
+        board = {"name": "Acme", "type": "oracle",
+                 "url": "https://acme.fa.ca2.oraclecloud.com/hcmUI/CandidateExperience/en/"
+                        "sites/CX_1/jobs", **(board or {})}
+        fetch = jobwatch.make_fetcher({"request_delay_scale": 1, "workday_pod_limit": 4})
+        with fakehttp.offline(oracle, rules):
+            return fetch(board)
+
+    def test_outage_page_is_named_in_the_boards_error(self):
+        """A site that is down fails its board with what it sent, not a JSON parsing
+        error (#191), whichever host the board's API is on."""
+        vanity = {"url": "https://careers.acme.com/en/sites/CX_1/jobs"}
+        for label, board in (("oraclecloud host", {}), ("vanity host", vanity),
+                             ("pinned host", {**vanity, "host": "acme.fa.ca2.oraclecloud.com"})):
+            with self.subTest(label):
+                result = self._fetch_board([("GET", "", self.OUTAGE)], board)
+                self.assertEqual((result.jobs, result.error), ([], self.OUTAGE_ERROR))
+
+    def test_outage_page_on_a_later_page_is_named_in_the_boards_error(self):
+        reqs = [{"Id": i, "Title": f"Job {i}"} for i in range(200)]
+
+        def route(url, **kw):
+            if kw["params"]["finder"].endswith("offset=0"):
+                return jresp(payload={"items": [{"TotalJobsCount": 250,
+                                                 "requisitionList": reqs}]})
+            return self.OUTAGE
+
+        result = self._fetch_board([("GET", "/hcmRestApi", route)])
+        self.assertEqual((result.jobs, result.error), ([], self.OUTAGE_ERROR))
+
+    def test_outage_page_on_the_re_resolved_host_is_named_in_the_boards_error(self):
+        result = self._fetch_board(
+            [("GET", "acme.fa.ca2.oraclecloud.com/hcmRestApi", jresp(text="<html>gone</html>")),
+             ("GET", "new.fa.us2.oraclecloud.com/hcmRestApi", self.OUTAGE),
+             ("GET", "/sites/CX_1/jobs", jresp(text='<a href="//new.fa.us2.oraclecloud.com">'))])
+        self.assertEqual((result.jobs, result.error), ([], self.OUTAGE_ERROR))
+
+    def test_outage_page_is_named_when_the_career_page_cannot_be_reached(self):
+        """The career page is only asked for a newer host: failing to reach it doesn't
+        replace what the API sent."""
+        def unreachable(url, **kw):
+            raise fakehttp.RequestException("career page is down")
+
+        result = self._fetch_board([("GET", "/hcmRestApi", self.OUTAGE),
+                                    ("GET", "/sites/CX_1/jobs", unreachable)])
+        self.assertEqual((result.jobs, result.error), ([], self.OUTAGE_ERROR))
+
+    def test_other_non_json_answers_give_the_status(self):
+        """No title to quote, an undeclared charset, and an answer that isn't a page."""
+        html = {"Content-Type": "text/html"}
+        for label, answer, error in (
+                ("page with no title", jresp(text="<html>gone</html>"),
+                 "site sent a web page, not job data (HTTP 200)"),
+                ("title in undeclared UTF-8",
+                 jresp(status=302, headers=html, body="<title>Site – R&amp;D</title>".encode()),
+                 'site sent a web page, not job data (HTTP 302, "Site – R&D")'),
+                ("empty answer", jresp(status=202),
+                 "site sent an answer that isn't JSON (HTTP 202)")):
+            with self.subTest(label):
+                result = self._fetch_board([("GET", "", answer)])
+                self.assertEqual((result.jobs, result.error), ([], error))
+
     def test_extract_oracle_host(self):
         self.assertEqual(
             oracle.extract_oracle_host('x //fa-extu-saasfaprod1.fa.ocs.oraclecloud.com/y'),
@@ -1221,6 +1291,12 @@ class TestOracleDescribe(ApiDescribeCase):
         with self.assertRaises(RuntimeError):  # FakeResponse.raise_for_status
             self.describe(oracle, self.job(), self.BOARD,
                           [("GET", self.DETAILS, jresp(status=500))])
+
+    def test_outage_page_is_named_in_the_error(self):
+        with self.assertRaises(ValueError) as raised:
+            self.describe(oracle, self.job(), self.BOARD,
+                          [("GET", self.DETAILS, TestOracle.OUTAGE)])
+        self.assertEqual(str(raised.exception), TestOracle.OUTAGE_ERROR)
 
     def test_posting_with_no_id_is_blank_without_a_request(self):
         job = self.job(req_id=None)
