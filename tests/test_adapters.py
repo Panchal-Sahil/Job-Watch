@@ -1137,13 +1137,9 @@ class TestOracle(AdapterTestCase):
     OUTAGE_ERROR = 'site sent a web page, not job data (HTTP 302, "Unplanned Outage")'
 
     def _fetch_board(self, rules, board=None):
-        """The BoardResult of a fetch through make_fetcher, as a run does it."""
-        board = {"name": "Acme", "type": "oracle",
+        return faults.fetch_offline({"name": "Acme", "type": "oracle",
                  "url": "https://acme.fa.ca2.oraclecloud.com/hcmUI/CandidateExperience/en/"
-                        "sites/CX_1/jobs", **(board or {})}
-        fetch = jobwatch.make_fetcher({"request_delay_scale": 1, "workday_pod_limit": 4})
-        with fakehttp.offline(oracle, rules):
-            return fetch(board)
+                        "sites/CX_1/jobs", **(board or {})}, rules)
 
     def test_outage_page_is_named_in_the_boards_error(self):
         """A site that is down fails its board with what it sent, not a JSON parsing
@@ -1167,6 +1163,21 @@ class TestOracle(AdapterTestCase):
         result = self._fetch_board([("GET", "/hcmRestApi", route)])
         self.assertEqual((result.jobs, result.error), ([], self.OUTAGE_ERROR))
 
+    def test_outage_page_with_an_error_status_is_named_in_the_boards_error(self):
+        page = jresp(status=503, text="<html><title>Down for Maintenance</title></html>")
+        named = 'site sent a web page, not job data (HTTP 503, "Down for Maintenance")'
+        for label, first in (("page 0", page), ("later page", None)):
+            def route(url, **kw):
+                if kw["params"]["finder"].endswith("offset=0"):
+                    return first or jresp(payload={"items": [{
+                        "TotalJobsCount": 250,
+                        "requisitionList": [{"Id": i, "Title": "Job"} for i in range(200)]}]})
+                return page
+
+            with self.subTest(label):
+                result = self._fetch_board([("GET", "/hcmRestApi", route)])
+                self.assertEqual((result.jobs, result.error), ([], named))
+
     def test_outage_page_on_the_re_resolved_host_is_named_in_the_boards_error(self):
         result = self._fetch_board(
             [("GET", "acme.fa.ca2.oraclecloud.com/hcmRestApi", jresp(text="<html>gone</html>")),
@@ -1178,7 +1189,7 @@ class TestOracle(AdapterTestCase):
         """The career page is only asked for a newer host: failing to reach it doesn't
         replace what the API sent."""
         def unreachable(url, **kw):
-            raise fakehttp.RequestException("career page is down")
+            raise OSError("career page is down")
 
         result = self._fetch_board([("GET", "/hcmRestApi", self.OUTAGE),
                                     ("GET", "/sites/CX_1/jobs", unreachable)])
