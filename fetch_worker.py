@@ -13,6 +13,7 @@ import os
 import signal
 import sys
 import threading
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 
@@ -32,10 +33,17 @@ def main():
             print(json.dumps(message), file=replies, flush=True)
 
     def serve(request):
-        result = fetch(request["board"])
-        gap = result.shortfall
-        reply({"n": request["n"], "jobs": result.jobs, "error": result.error,
-               "incomplete": jobwatch.gap_text(gap) if gap else None})
+        try:
+            result = fetch(request["board"])
+            gap = result.shortfall
+            reply({"n": request["n"], "jobs": result.jobs, "error": result.error,
+                   "incomplete": jobwatch.gap_text(gap) if gap else None})
+        except BaseException:
+            # A failed fetch comes back in `error`, so this code can't be used at all. End
+            # the process: a request left without a reply would keep the parent waiting.
+            traceback.print_exc()
+            sys.stderr.flush()
+            os._exit(1)
 
     reply("ready")
     pool = ThreadPoolExecutor(config["max_workers"])

@@ -256,6 +256,18 @@ class TestCompareCommand(unittest.TestCase):
         self.assertIn("broken on main", done.stderr)
         self.assertIn("didn't start", done.stderr)
 
+    def test_stops_when_a_version_breaks_outside_a_fetch(self):
+        """fetch_board never raises, but a commit can lack what the worker reads from it."""
+        self.adapter.write_text(ADAPTER.format(fails=False, total=3, title="old"))
+        code = (self.repo / "jobwatch.py").read_text()
+        (self.repo / "jobwatch.py").write_text(code + "\ndel gap_text\n")
+        self.commit_as_main()
+        (self.repo / "jobwatch.py").write_text(code)
+        done = self.run_it("--compare", "--type", "lever")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("has no attribute 'gap_text'", done.stderr)
+        self.assertIn("fetch_worker.py ended early", done.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
