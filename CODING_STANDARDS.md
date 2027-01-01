@@ -29,9 +29,11 @@ in `tests/test_standards.py` instead, so the test suite enforces them:
 
 Tickets link here instead of repeating these.
 
-- **Verify live through `make_fetcher(config)`**, from a scratch script kept outside the
-  repo. That fetches the board with the same knobs and defaults a real run uses. The
-  script stays uncommitted.
+- **Verify live with `python3 snapshot.py --compare`**, with `--type` and `--board` to pick
+  the boards, in place of a scratch script. It fetches each board with the code of
+  `origin/main` (or another commit you name) and with the checkout's, both through
+  `make_fetcher(config)`, so with the knobs and defaults a real run uses, and prints what
+  differs. Run `git fetch origin` first.
 - **Leave `seen.json` as you found it.** It is the user's record of which jobs they have
   already been shown.
 - **Ask before editing `config.json`.** It is the live board list. `probe.py --add` is the

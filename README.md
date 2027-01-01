@@ -48,5 +48,6 @@ run before. A posting with a matching title but no location is listed too, marke
 ## Guide
 
 [GUIDE.md](GUIDE.md) covers the rest: choosing boards with `--board`, `--type` and
-`--raw`, before/after snapshots with `snapshot.py`, the filter rules, pinning a display
-name in probe, running on a schedule, and writing an adapter for a new platform.
+`--raw`, checking a code change on live boards with `snapshot.py`, the filter rules,
+pinning a display name in probe, running on a schedule, and writing an adapter for a new
+platform.
