@@ -484,7 +484,26 @@ normal run: your filters and `query_terms` apply, and the matches get marked see
 
 ### Checking an adapter change didn't break other boards
 
-`snapshot.py` records, for every selected board, each job's id and location (plus the
+`snapshot.py --compare` fetches the selected boards with the code of `origin/main` and with
+your checkout's, uncommitted edits included, and prints the differences:
+
+```bash
+git fetch origin
+python3 snapshot.py --compare --type successfactors          # same --type / --board as jobwatch
+python3 snapshot.py --compare HEAD~1 --board Akamai          # against another commit
+```
+
+It compares all six fields of every job, fetch errors, and what an incomplete board missed.
+Both sides use your `config.json`. Live boards change, so each board's two fetches follow
+each other directly, and a board that differs is fetched again with both: a difference
+seen for the same job both times is listed, and one that went away is only noted. A line
+starting with `!` marks a difference to look into: the second fetch failed, or it showed the
+same kind of difference for other jobs. The report lists the first 5 jobs per kind of difference
+(`--examples N` for more). It changes no files: not `seen.json`, `config.json` or
+`board_history.json`.
+
+To compare two points in time instead, record snapshots and diff them. A snapshot
+records, for every selected board, each job's id and location (plus the
 board's fetch error, if it failed, and what it missed, if it came back incomplete).
 Take one before your change and one after, then diff them:
 
@@ -500,7 +519,7 @@ location changed (first 5; `--examples N` for more), and blank/total locations o
 side. A board that failed to fetch on one side shows its error, and its ids aren't
 compared. A side that came back incomplete is marked on the board's line, e.g.
 `(incomplete before: read 20 of 39)`, so ids missing from a partial read aren't mistaken
-for removed jobs. Snapshots taken before this was recorded read as `unknown`. Both modes
+for removed jobs. Snapshots taken before this was recorded read as `unknown`. Both steps
 are read-only: they never touch `seen.json` or `config.json`. Without `-o`, snapshots go
 to `output/snapshot/`.
 
@@ -599,7 +618,8 @@ probe reports a system as `[NOT SUPPORTED — no adapter]` and you want it. The 
 ```
 jobwatch.py         The main program — run this to check for jobs.
 probe.py            Thin launcher for the probe tool (python3 probe.py ...).
-snapshot.py         Before/after per-job location snapshots and their diff.
+snapshot.py         Compares live boards between two versions of the code; snapshots and their diff.
+fetch_worker.py     Fetches boards with one version's code, for snapshot.py --compare.
 inbox.py            Previews matches, and writes the ones you pick into your inbox folder (§3).
 outages.py          Works out which failing or incomplete boards are new (§3).
 runtime.py          Ctrl+C handling and safe file writes, shared by both.
