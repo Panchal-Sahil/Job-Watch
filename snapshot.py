@@ -261,14 +261,17 @@ class Comparison:
     are the fetches they come from.
 
     `passing` counts the differences one round showed and its confirming round didn't,
-    and `others` are the rounds that were no use for confirming. `settled` is False when
-    no second round could confirm the differences."""
+    and `others` are the rounds that were no use for confirming. `unsteady` has the kinds
+    of difference both rounds showed but never for the same job, {what: (jobs in one
+    round, jobs in the other)}: code that drops other jobs on every fetch looks like that.
+    `settled` is False when no second round could confirm the differences."""
     key: str
     base: Fetched
     checkout: Fetched
     differences: dict
     passing: int
     others: list
+    unsteady: dict
     settled: bool
 
     @property
@@ -317,9 +320,10 @@ def _compare_board(key, board, base, checkout):
     """Fetch a board with both versions, and again when they differ: live boards change
     between two fetches and fail now and then, so a difference counts only when a second
     round shows it too. Two rounds can confirm each other when the same sides failed in
-    both; when a failure came or went, a third round decides."""
+    both; when a failure came or went, a third round decides. Rounds that failed with both
+    confirm nothing about one that worked."""
     rounds = []
-    settled = True
+    unsteady, settled = {}, True
     while True:
         this = _Round(base(board), checkout(board))
         same_sides = [r for r in rounds if r.failed == this.failed]
@@ -327,19 +331,24 @@ def _compare_board(key, board, base, checkout):
         if not this.found and (len(rounds) == 1 or not any(this.failed)):
             used, confirmed = [this, *same_sides], {}
             break
-        if same_sides:
+        worked = next((r for r in rounds if not any(r.failed)), None)
+        if same_sides and not (all(this.failed) and worked):
             used = [this, *same_sides]
             confirmed = {k: v for k, v in this.found.items() if k in same_sides[0].found}
+            first, second = (Counter(what for what, _ in r.found) for r in (same_sides[0], this))
+            unsteady = {what: (first[what], second[what]) for what in sorted(first & second)
+                        if what not in {w for w, _ in confirmed}}
             break
         if len(rounds) == 3:
-            # No two rounds alike. One that worked with both says the most.
-            this = next((r for r in rounds if not any(r.failed)), this)
+            # Nothing to confirm with. A round that worked with both says the most.
+            this = worked or this
             used, confirmed, settled = [this], this.found, False
             break
 
     passing = {k for r in used for k in r.found} - confirmed.keys()
     others = [r for r in rounds if not any(r is u for u in used)]
-    return Comparison(key, this.base, this.checkout, confirmed, len(passing), others, settled)
+    return Comparison(key, this.base, this.checkout, confirmed, len(passing), others,
+                      unsteady, settled)
 
 
 def compare_boards(boards, base, checkout, *, workers, pod_limit=COMPARE_POD_LIMIT,
@@ -351,12 +360,12 @@ def compare_boards(boards, base, checkout, *, workers, pod_limit=COMPARE_POD_LIM
     boards = _unique(boards)
     key_of = {id(b): k for b, k in zip(boards, _board_keys(boards))}
     pods = defaultdict(lambda: threading.Semaphore(pod_limit))
-    turn = {id(b): pods[jobwatch._lane(b)] if b.get("type", "workday") == "workday"
-            else nullcontext() for b in boards}
+    pod_slot = {id(b): pods[jobwatch._lane(b)] if b.get("type", "workday") == "workday"
+                else nullcontext() for b in boards}
     out = []
 
     def fetch(board):
-        with turn[id(board)]:
+        with pod_slot[id(board)]:
             c = _compare_board(key_of[id(board)], board, base, checkout)
         out.append(c)
         return jobwatch.BoardResult(c.key, c.checkout.jobs, c.checkout.error)
@@ -370,7 +379,7 @@ def _notes(comparison, names):
     notes = []
     if comparison.passing:
         notes.append(f"{comparison.passing} difference(s) in one fetch but not in another, "
-                     "so not counted")
+                     "so not listed")
     for r in comparison.others:
         if not any(r.failed):
             notes.append(f"another fetch worked with both, with {len(r.found)} difference(s)")
@@ -397,7 +406,7 @@ def compare_lines(comparisons, base_name, examples=5):
         elif c.failed_with_both:
             failed += 1
             lines.append(f"{c.key}: not compared, fetch failed with both: {c.checkout.error}")
-        elif groups:
+        elif groups or c.unsteady:
             lines.append(f"{c.key}: DIFFERENT, {len(c.base.jobs)} -> "
                          f"{len(c.checkout.jobs)} jobs")
         else:
@@ -407,6 +416,11 @@ def compare_lines(comparisons, base_name, examples=5):
             lines[-1] += f"  (incomplete with both: {c.checkout.incomplete})"
         if groups and not c.settled:
             lines.append("  ! seen in one fetch only: the others failed, so run it again")
+        for what, (first, second) in c.unsteady.items():
+            kind = (f"only in {names[what.removeprefix('only in ')]}"
+                    if what.startswith("only in ") else f"{what} differs")
+            lines.append(f"  ! {kind}: {first} job(s) in one fetch, {second} in another, "
+                         "none of them the same")
         for what, rows in groups.items():
             if what == "error":
                 continue

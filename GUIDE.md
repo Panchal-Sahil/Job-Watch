@@ -495,8 +495,10 @@ python3 snapshot.py --compare HEAD~1 --board Akamai          # against another c
 
 It compares all six fields of every job, fetch errors, and what an incomplete board missed.
 Both sides use your `config.json`. Live boards change, so each board's two fetches follow
-each other directly, and a board that differs is fetched again with both: only a difference
-that shows up twice counts. The report lists the first 5 jobs per kind of difference
+each other directly, and a board that differs is fetched again with both: a difference
+seen for the same job both times is listed, and one that went away is only noted. A line
+starting with `!` marks a difference to look into: the second fetch failed, or it showed the
+same kind of difference for other jobs. The report lists the first 5 jobs per kind of difference
 (`--examples N` for more). It changes no files: not `seen.json`, `config.json` or
 `board_history.json`.
 

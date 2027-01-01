@@ -33,7 +33,8 @@ Tickets link here instead of repeating these.
   the boards, in place of a scratch script. It fetches each board with the code of
   `origin/main` (or another commit you name) and with the checkout's, both through
   `make_fetcher(config)`, so with the knobs and defaults a real run uses, and prints what
-  differs. Run `git fetch origin` first.
+  differs. Run `git fetch origin` first. It reads boards from `config.json`; for one that
+  isn't there yet, call `make_fetcher(config)` from a scratch script kept outside the repo.
 - **Leave `seen.json` as you found it.** It is the user's record of which jobs they have
   already been shown.
 - **Ask before editing `config.json`.** It is the live board list. `probe.py --add` is the

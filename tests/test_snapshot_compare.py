@@ -79,7 +79,7 @@ class TestCompareBoards(unittest.TestCase):
         one, two = [posting("1")], [posting("1"), posting("2")]
         self.assertEqual(self.report([one, two], [two, two])[:2], [
             "Acme: same, 2 jobs",
-            "  note: 1 difference(s) in one fetch but not in another, so not counted"])
+            "  note: 1 difference(s) in one fetch but not in another, so not listed"])
 
     def test_a_repeated_id_does_not_hide_its_other_copy(self):
         old, new = [posting("1")], [posting("1"), posting("1", title="Zoo Intern")]
@@ -109,6 +109,25 @@ class TestCompareBoards(unittest.TestCase):
     def test_differences_no_second_fetch_could_confirm_are_still_shown(self):
         old, new = [posting("1")], [posting("2")]
         lines = self.report([old, "HTTP 503", "HTTP 503"], [new, new, "HTTP 503"])
+        self.assertEqual(lines[:4], [
+            "Acme: DIFFERENT, 1 -> 1 jobs",
+            "  ! seen in one fetch only: the others failed, so run it again",
+            "  1 only in origin/main: 1", "  1 only in checkout: 2"])
+
+    def test_losing_other_jobs_on_every_fetch_is_a_difference(self):
+        """No one job is missing twice, but the checkout reads too few each time."""
+        one, two, three = posting("1"), posting("2"), posting("3")
+        full = [one, two, three]
+        self.assertEqual(self.report([full, full], [[one, two], [three]]), [
+            "Acme: DIFFERENT, 3 -> 1 jobs",
+            "  ! only in origin/main: 1 job(s) in one fetch, 2 in another, none of them the same",
+            "  note: 3 difference(s) in one fetch but not in another, so not listed",
+            "",
+            "1 board(s): 0 same, 1 different, 0 failed with both"])
+
+    def test_later_failures_with_both_do_not_hide_a_difference(self):
+        old, new = [posting("1")], [posting("2")]
+        lines = self.report([old, "HTTP 429", "HTTP 429"], [new, "HTTP 429", "HTTP 429"])
         self.assertEqual(lines[:4], [
             "Acme: DIFFERENT, 1 -> 1 jobs",
             "  ! seen in one fetch only: the others failed, so run it again",
